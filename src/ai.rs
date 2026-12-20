@@ -236,6 +236,7 @@ pub fn generate_and_install_widget(
         height: parsed.height.clamp(60, 1200),
         enabled: true,
         locked: false,
+        monitor: None,
         permissions: safe_perms,
     };
 

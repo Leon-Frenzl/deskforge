@@ -1,3 +1,4 @@
+use crate::win_desktop::{MonitorRect, get_wallpaper_for_monitor};
 use base64::Engine;
 use image::imageops::FilterType;
 use image::{GenericImageView, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
@@ -10,11 +11,6 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
-
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-};
 
 const BIREFNET_MODEL_URL: &str =
     "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx";
@@ -87,13 +83,15 @@ impl DepthService {
         y: i32,
         width: u32,
         height: u32,
-        screen_w: u32,
-        screen_h: u32,
+        monitor: &MonitorRect,
         mode: &str,
         sensitivity: u32,
     ) -> Result<DepthMaskSnapshot, String> {
-        let sw = screen_w.max(1);
-        let sh = screen_h.max(1);
+        let sw = monitor.width.max(1);
+        let sh = monitor.height.max(1);
+        // Convert virtual desktop coordinates into monitor-local pixel coordinates
+        let local_x = x - monitor.x;
+        let local_y = y - monitor.y;
         let custom_path = widget_dir.join("foreground.png");
 
         let (full_mask, source) = if custom_path.is_file() {
@@ -124,7 +122,7 @@ impl DepthService {
             }
             (&self.mask_cache.as_ref().unwrap().image, "custom".to_string())
         } else {
-            let wp_path = get_wallpaper_path()?;
+            let wp_path = get_wallpaper_for_monitor(monitor)?;
             let mtime = std::fs::metadata(&wp_path)
                 .ok()
                 .and_then(|m| m.modified().ok());
@@ -225,12 +223,12 @@ impl DepthService {
         let mh = full_mask.height() as i32;
 
         for dy in 0..ch as i32 {
-            let sy = y + dy;
+            let sy = local_y + dy;
             if sy < 0 || sy >= mh {
                 continue;
             }
             for dx in 0..cw as i32 {
-                let sx = x + dx;
+                let sx = local_x + dx;
                 if sx < 0 || sx >= mw {
                     continue;
                 }
@@ -763,37 +761,6 @@ fn build_fast_foreground_mask(wp: &RgbaImage, sensitivity: u32) -> RgbaImage {
         }
     }
     out
-}
-
-#[cfg(windows)]
-fn get_wallpaper_path() -> Result<PathBuf, String> {
-    let mut buf = vec![0u16; 520];
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETDESKWALLPAPER,
-            buf.len() as u32,
-            Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    };
-    if ok.is_err() {
-        return Err("Konnte Windows-Wallpaper-Pfad nicht abfragen".into());
-    }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    let path_str = String::from_utf16_lossy(&buf[..len]).trim().to_string();
-    if path_str.is_empty() {
-        return Err("Kein Bild-Wallpaper aktiv".into());
-    }
-    let path = PathBuf::from(path_str);
-    if !path.is_file() {
-        return Err(format!("Wallpaper nicht gefunden: {}", path.display()));
-    }
-    Ok(path)
-}
-
-#[cfg(not(windows))]
-fn get_wallpaper_path() -> Result<PathBuf, String> {
-    Err("Nur unter Windows unterstützt".into())
 }
 
 fn resize_fill(src: &RgbaImage, target_w: u32, target_h: u32) -> RgbaImage {

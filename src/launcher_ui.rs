@@ -820,29 +820,44 @@ async function setGrid(grid) {
 }
 
 async function refreshWidgets() {
-  const list = await call('listWidgets');
+  const [list, monitors] = await Promise.all([call('listWidgets'), call('listMonitors')]);
   const el = document.getElementById('widgetList');
   if (!list.length) {
     el.innerHTML = '<div class="hint">Noch keine Widgets im Ordner <code>widgets/</code>.</div>';
     return;
   }
-  el.innerHTML = list.map(w => `
+  const hasMulti = monitors && monitors.length > 1;
+  el.innerHTML = list.map(w => {
+    const monIdx = typeof w.active_monitor === 'number' ? w.active_monitor : (w.monitor || 0);
+    const monBtns = hasMulti
+      ? `<div class="seg" style="margin-right:4px;">${monitors.map(m =>
+          `<button class="${m.index === monIdx ? 'active' : ''}" title="${escapeHtml(m.name)} (${m.width}×${m.height})" onclick='moveToMonitor(${JSON.stringify(w.id)}, ${m.index})'>M${m.index + 1}</button>`
+        ).join('')}</div>`
+      : '';
+    return `
     <div class="widget-item">
       <div class="widget-left">
         <div class="dot ${w.enabled ? 'on' : 'off'}"></div>
         <div>
           <div class="w-name">${escapeHtml(w.name)}</div>
-          <div class="w-meta">${escapeHtml(w.id)} · ${w.width}×${w.height} @ ${w.x}, ${w.y}</div>
+          <div class="w-meta">${escapeHtml(w.id)} · M${monIdx + 1} · ${w.width}×${w.height} @ ${w.x}, ${w.y}</div>
         </div>
       </div>
       <div class="w-actions">
+        ${monBtns}
         ${w.id === 'clock-glass' ? `<button class="btn sm" onclick="openClockSettings()">Anpassen</button>` : ''}
         <button class="btn sm" onclick='toggleWidget(${JSON.stringify(w.id)}, ${!w.enabled})'>${w.enabled ? 'Ausblenden' : 'Aktivieren'}</button>
         <button class="btn sm" onclick='reloadWidget(${JSON.stringify(w.id)})'>Reload</button>
         <button class="btn sm danger" onclick='deleteWidget(${JSON.stringify(w.id)})'>Löschen</button>
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
+}
+
+async function moveToMonitor(id, monitor) {
+  await call('moveWidgetToMonitor', { id, monitor });
+  refreshWidgets();
 }
 
 let wsTimer = null;

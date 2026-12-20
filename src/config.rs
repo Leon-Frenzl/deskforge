@@ -43,6 +43,9 @@ pub struct WidgetManifest {
     pub enabled: bool,
     #[serde(default)]
     pub locked: bool,
+    /// Optional target monitor index (0 = primary, 1 = second display, etc.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<usize>,
     #[serde(default)]
     pub permissions: WidgetPermissions,
 }
