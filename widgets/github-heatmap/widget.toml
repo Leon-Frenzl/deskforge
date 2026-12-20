@@ -1,0 +1,14 @@
+id = "github-heatmap"
+name = "GitHub Heatmap"
+x = 1520
+y = 320
+width = 352
+height = 160
+enabled = true
+locked = false
+
+[permissions]
+system_stats = false
+http = true
+storage = true
+shell = []

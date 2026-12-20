@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.56);
+    --df-accent: #e8ecf2;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font-family: "Space Mono", Consolas, monospace;
+  }
+
+  .card {
+    width: 100%; height: 100%;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    cursor: grab;
+    color: var(--df-fg);
+  }
+  .card:active { cursor: grabbing; }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+  }
+  .gpu-name { font-weight: 700; color: var(--df-fg); }
+  .power { color: var(--df-fg-muted); }
+
+  .cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr 0.85fr;
+    gap: 16px;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .lbl {
+    font-size: 9.5px;
+    letter-spacing: 1.6px;
+    color: var(--df-fg-muted);
+  }
+  .val {
+    font-size: 26px;
+    line-height: 1;
+    letter-spacing: -1px;
+    color: var(--df-fg);
+  }
+  .sub {
+    font-size: 9.5px;
+    color: var(--df-fg-muted);
+  }
+  .seg-bar {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 3px;
+    height: 5px;
+  }
+  .seg {
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .seg.on { background: var(--df-accent); }
+</style>
+</head>
+<body>
+  <div class="card" data-deskforge-drag>
+    <div class="head">
+      <span class="gpu-name" id="gpuName">GPU</span>
+      <span class="power" id="gpuPower">-- W</span>
+    </div>
+
+    <div class="cols">
+      <div class="col">
+        <span class="lbl">LOAD</span>
+        <span class="val" id="gpuUtil">00%</span>
+        <div class="seg-bar" id="utilSegs"></div>
+      </div>
+
+      <div class="col">
+        <span class="lbl">VRAM</span>
+        <span class="val" id="vramPct">00%</span>
+        <div class="seg-bar" id="vramSegs"></div>
+        <span class="sub" id="vramSub">0 / 0 GB</span>
+      </div>
+
+      <div class="col">
+        <span class="lbl">TEMP</span>
+        <span class="val" id="gpuTemp">--°</span>
+        <span class="sub" id="tempState">COOL</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    ['utilSegs', 'vramSegs'].forEach(id => {
+      document.getElementById(id).innerHTML = Array.from({ length: 8 }, () => '<span class="seg"></span>').join('');
+    });
+    function setSegs(id, pct) {
+      const lit = Math.round((Math.max(0, Math.min(100, pct)) / 100) * 8);
+      const nodes = document.getElementById(id).children;
+      for (let i = 0; i < nodes.length; i++) nodes[i].classList.toggle('on', i < lit);
+    }
+
+    async function poll() {
+      try {
+        const g = await window.deskforge.getGpuStats();
+        document.getElementById('gpuName').textContent = g.name || 'GPU';
+        document.getElementById('gpuPower').textContent = `${g.power_w.toFixed(0)} W`;
+        document.getElementById('gpuUtil').textContent = `${String(Math.round(g.util_percent)).padStart(2,'0')}%`;
+        setSegs('utilSegs', g.util_percent);
+        document.getElementById('vramPct').textContent = `${String(Math.round(g.mem_percent)).padStart(2,'0')}%`;
+        setSegs('vramSegs', g.mem_percent);
+        document.getElementById('vramSub').textContent = `${(g.mem_used_mb / 1024).toFixed(1)}/${(g.mem_total_mb / 1024).toFixed(0)}G`;
+        const t = Math.round(g.temp_c);
+        document.getElementById('gpuTemp').textContent = `${t}°`;
+        document.getElementById('tempState').textContent = t >= 80 ? 'HOT' : (t >= 65 ? 'WARM' : 'COOL');
+      } catch (e) {
+        document.getElementById('gpuName').textContent = 'KEINE GPU';
+      }
+    }
+
+    poll();
+    setInterval(poll, 2000);
+  </script>
+</body>
+</html>

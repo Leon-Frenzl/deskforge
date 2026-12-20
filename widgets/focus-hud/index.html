@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.58);
+    --df-accent: #e8ecf2;
+    --df-line: rgba(255, 255, 255, 0.11);
+    --df-shadow: rgba(0, 0, 0, 0.45);
+    --df-surface: rgba(14, 16, 20, 0.78);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font-family: "Inter", "Segoe UI Variable", system-ui, sans-serif;
+  }
+
+  .wrap { width: 100%; height: 100%; padding: 6px; }
+  .card {
+    width: 100%; height: 100%;
+    padding: 10px 14px;
+    background: transparent;
+    border: none;
+    display: flex;
+    gap: 20px;
+    align-items: stretch;
+    filter: drop-shadow(0 1px 8px rgba(0, 0, 0, 0.45));
+  }
+
+  .focus-col {
+    width: 104px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .orb {
+    position: relative;
+    width: 88px;
+    height: 88px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: transform 0.15s ease;
+  }
+  .orb:hover { transform: scale(1.04); }
+  .orb svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .orb-time {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 17px;
+    color: var(--df-fg);
+  }
+  .orb-state {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 8.5px;
+    letter-spacing: 2px;
+    color: var(--df-fg-muted);
+    margin-top: 2px;
+    text-align: center;
+  }
+  .focus-controls { display: flex; gap: 8px; }
+  .mini-link {
+    background: transparent;
+    border: none;
+    color: var(--df-fg-muted);
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 10px;
+    cursor: pointer;
+    padding: 2px 5px;
+  }
+  .mini-link:hover { color: var(--df-fg); }
+
+  .tasks-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-left: 1px solid var(--df-line);
+    padding-left: 18px;
+  }
+  .tasks-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    cursor: grab;
+  }
+  .tasks-head:active { cursor: grabbing; }
+  .tasks-title {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--df-fg-muted);
+  }
+  .tasks-count {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--df-accent);
+  }
+
+  .task-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-right: 4px;
+  }
+  .task-list::-webkit-scrollbar { width: 2px; }
+  .task-list::-webkit-scrollbar-thumb { background: var(--df-line); }
+
+  .task {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--df-fg);
+    cursor: pointer;
+  }
+  .check {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 1.4px solid var(--df-fg-muted);
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    transition: all 0.15s ease;
+  }
+  .task.done .check { border-color: var(--df-accent); background: var(--df-accent); }
+  .task.done .t-text { text-decoration: line-through; color: var(--df-fg-muted); opacity: 0.55; }
+  .t-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t-del {
+    opacity: 0;
+    background: transparent;
+    border: none;
+    color: var(--df-fg-muted);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0 3px;
+  }
+  .task:hover .t-del { opacity: 1; }
+  .t-del:hover { color: #fb7185; }
+
+  .add-input {
+    margin-top: 8px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--df-line);
+    color: var(--df-fg);
+    font-family: inherit;
+    font-size: 12px;
+    padding: 4px 2px;
+    outline: none;
+  }
+  .add-input::placeholder { color: var(--df-fg-muted); opacity: 0.7; }
+  .add-input:focus { border-color: var(--df-accent); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="focus-col">
+        <div class="orb" id="orbBtn" title="Klick: Start / Pause">
+          <svg width="88" height="88" viewBox="0 0 88 88">
+            <circle cx="44" cy="44" r="38" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="2.5"/>
+            <circle id="focusArc" cx="44" cy="44" r="38" fill="none" stroke="var(--df-accent)" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="0" style="transition: stroke-dashoffset 0.4s ease;"/>
+          </svg>
+          <div>
+            <div class="orb-time" id="timerVal">25:00</div>
+            <div class="orb-state" id="timerState">READY</div>
+          </div>
+        </div>
+        <div class="focus-controls">
+          <button class="mini-link" onclick="resetTimer(25)">25m</button>
+          <button class="mini-link" onclick="resetTimer(5)">5m</button>
+        </div>
+      </div>
+
+      <div class="tasks-col">
+        <div class="tasks-head" data-deskforge-drag>
+          <span class="tasks-title">FOCUS</span>
+          <span class="tasks-count" id="taskCount">0/0</span>
+        </div>
+        <div class="task-list" id="taskList"></div>
+        <input id="addInput" class="add-input" type="text" placeholder="+ Aufgabe & Enter…" />
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CIRC = 2 * Math.PI * 38;
+    let totalSecs = 25 * 60, leftSecs = totalSecs, running = false, timerHandle = null;
+
+    function renderTimer() {
+      const m = Math.floor(leftSecs / 60), s = leftSecs % 60;
+      document.getElementById('timerVal').textContent = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+      document.getElementById('timerState').textContent = running ? 'ACTIVE' : (leftSecs === 0 ? 'DONE' : 'READY');
+      document.getElementById('focusArc').style.strokeDashoffset = CIRC * (1 - (totalSecs > 0 ? leftSecs / totalSecs : 0));
+    }
+
+    function resetTimer(mins) {
+      running = false; clearInterval(timerHandle);
+      totalSecs = mins * 60; leftSecs = totalSecs;
+      renderTimer();
+    }
+
+    document.getElementById('orbBtn').addEventListener('click', () => {
+      if (running) { running = false; clearInterval(timerHandle); }
+      else {
+        if (leftSecs <= 0) leftSecs = totalSecs;
+        running = true;
+        timerHandle = setInterval(() => {
+          if (leftSecs > 0) leftSecs--;
+          else { running = false; clearInterval(timerHandle); }
+          renderTimer();
+        }, 1000);
+      }
+      renderTimer();
+    });
+
+    let tasks = [
+      { id: 1, text: 'Ctrl+Alt+W → Design für Themes & Layouts', done: false },
+      { id: 2, text: 'Mit Alt+Ziehen frei positionieren', done: false },
+    ];
+    async function saveTasks() { try { await window.deskforge.storage.set('tasks', tasks); } catch (e) {} }
+    function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function renderTasks() {
+      const done = tasks.filter(t => t.done).length;
+      document.getElementById('taskCount').textContent = `${done}/${tasks.length}`;
+      document.getElementById('taskList').innerHTML = tasks.map(t => `
+        <div class="task ${t.done ? 'done' : ''}" onclick="toggleTask(${t.id})">
+          <span class="check">${t.done ? '<svg width="8" height="8" viewBox="0 0 12 12" fill="none" stroke="#0b0e14" stroke-width="2.4"><polyline points="2 6 5 9 10 3"/></svg>' : ''}</span>
+          <span class="t-text">${escapeHtml(t.text)}</span>
+          <button class="t-del" onclick="event.stopPropagation(); deleteTask(${t.id})">×</button>
+        </div>
+      `).join('');
+    }
+    function toggleTask(id) { tasks = tasks.map(t => t.id === id ? { ...t, done: !t.done } : t); renderTasks(); saveTasks(); }
+    function deleteTask(id) { tasks = tasks.filter(t => t.id !== id); renderTasks(); saveTasks(); }
+
+    document.getElementById('addInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const v = e.target.value.trim();
+        if (!v) return;
+        tasks.push({ id: Date.now(), text: v, done: false });
+        e.target.value = '';
+        renderTasks(); saveTasks();
+      }
+    });
+
+    (async () => {
+      try {
+        const saved = await window.deskforge.storage.get('tasks');
+        if (Array.isArray(saved) && saved.length > 0) tasks = saved;
+      } catch (e) {}
+      renderTasks(); renderTimer();
+    })();
+  </script>
+</body>
+</html>

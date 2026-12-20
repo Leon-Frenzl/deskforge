@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.58);
+    --df-accent: #e8ecf2;
+    --df-accent-2: #9ca3af;
+    --df-line: rgba(255, 255, 255, 0.11);
+    --df-shadow: rgba(0, 0, 0, 0.45);
+    --df-surface: rgba(14, 16, 20, 0.78);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font-family: "Inter", "Segoe UI Variable", system-ui, sans-serif;
+  }
+
+  .wrap { width: 100%; height: 100%; padding: 4px; }
+  .card {
+    width: 100%; height: 100%;
+    padding: 8px 12px;
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .city-btn {
+    background: transparent;
+    border: none;
+    color: var(--df-fg);
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2.2px;
+    text-transform: uppercase;
+    cursor: pointer;
+    padding: 0;
+    border-bottom: 1px dashed transparent;
+  }
+  .city-btn:hover { border-bottom-color: var(--df-accent); }
+  .city-input {
+    display: none;
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid var(--df-accent);
+    border-radius: 6px;
+    color: var(--df-fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    padding: 3px 8px;
+    width: 150px;
+    outline: none;
+  }
+  .city-input.show { display: inline-block; }
+
+  .cond-pill {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    color: var(--df-fg);
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: grab;
+  }
+
+  .main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .temp-col {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    cursor: grab;
+  }
+  .wx-icon {
+    width: 44px;
+    height: 44px;
+    color: var(--df-accent);
+    flex-shrink: 0;
+  }
+  .temp-val {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 46px;
+    font-weight: 400;
+    letter-spacing: -2px;
+    line-height: 0.95;
+    color: var(--df-fg);
+  }
+  .temp-sub {
+    font-size: 11.5px;
+    color: var(--df-fg-muted);
+    margin-top: 4px;
+  }
+
+  .curve-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .curve-head {
+    display: flex;
+    justify-content: space-between;
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 10px;
+    color: var(--df-fg-muted);
+  }
+  canvas#tempCurve {
+    width: 100%;
+    height: 46px;
+    display: block;
+  }
+
+  .sun-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 2px;
+    cursor: grab;
+  }
+  .sun-time {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--df-fg-muted);
+  }
+  .sun-arc-box { flex: 1; height: 22px; }
+  .sun-arc-box svg { width: 100%; height: 22px; overflow: visible; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="header">
+        <div>
+          <button class="city-btn" id="cityBtn" title="Stadt ändern">BERLIN</button>
+          <input class="city-input" id="cityInput" type="text" placeholder="Stadt + Enter" />
+        </div>
+        <span class="cond-pill" id="condLbl" data-deskforge-drag>LÄDT…</span>
+      </div>
+
+      <div class="main">
+        <div class="temp-col" data-deskforge-drag>
+          <div class="wx-icon" id="wxIcon"></div>
+          <div>
+            <div class="temp-val" id="tempVal">--°</div>
+            <div class="temp-sub" id="tempSub">Gefühlt --° · -- km/h</div>
+          </div>
+        </div>
+
+        <div class="curve-col" data-deskforge-drag>
+          <div class="curve-head">
+            <span>12H</span>
+            <span id="minMax">--° / --°</span>
+          </div>
+          <canvas id="tempCurve" width="170" height="46"></canvas>
+        </div>
+      </div>
+
+      <div class="sun-row" data-deskforge-drag>
+        <span class="sun-time" id="sunrise">--:--</span>
+        <div class="sun-arc-box">
+          <svg viewBox="0 0 200 22" preserveAspectRatio="none">
+            <path d="M 6 19 Q 100 -6 194 19" fill="none" stroke="var(--df-line)" stroke-width="1.4" stroke-dasharray="2 4"/>
+            <path id="sunProg" d="M 6 19 Q 100 -6 194 19" fill="none" stroke="var(--df-accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="210" stroke-dashoffset="210"/>
+            <circle id="sunDot" cx="100" cy="7" r="3.4" fill="var(--df-fg)"/>
+          </svg>
+        </div>
+        <span class="sun-time" id="sunset">--:--</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let accent = '#e8ecf2';
+    let lastHourly = [];
+
+    function syncTheme() {
+      const cs = getComputedStyle(document.documentElement);
+      accent = cs.getPropertyValue('--df-accent').trim() || '#e8ecf2';
+      if (lastHourly.length) drawCurve(lastHourly);
+    }
+    window.addEventListener('deskforge:theme', syncTheme);
+    syncTheme();
+
+    function withAlpha(col, alpha) {
+      const c = (col || '#e8ecf2').trim();
+      const m = /^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(c);
+      if (m) return `rgba(${parseInt(m[1],16)}, ${parseInt(m[2],16)}, ${parseInt(m[3],16)}, ${alpha})`;
+      const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/i.exec(c);
+      if (rgb) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})`;
+      return `rgba(232, 236, 242, ${alpha})`;
+    }
+
+    async function fetchJson(url) {
+      try {
+        if (window.deskforge && window.deskforge.httpGet) {
+          const resp = await window.deskforge.httpGet(url);
+          if (resp && resp.status >= 200 && resp.status < 300 && resp.body) return JSON.parse(resp.body);
+        }
+      } catch (e) {}
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    }
+
+    function describeWmo(code) {
+      if (code === 0) return ['Klar', 'sun'];
+      if (code <= 2) return ['Leicht bewölkt', 'partly'];
+      if (code === 3) return ['Bewölkt', 'cloud'];
+      if (code === 45 || code === 48) return ['Nebel', 'cloud'];
+      if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return ['Regen', 'rain'];
+      if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ['Schnee', 'snow'];
+      if (code >= 95) return ['Gewitter', 'storm'];
+      return ['Wechselhaft', 'partly'];
+    }
+
+    function iconSvg(kind) {
+      const s = 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
+      if (kind === 'sun') return `<svg viewBox="0 0 48 48" ${s}><circle cx="24" cy="24" r="8.5"/><path d="M24 6v4M24 38v4M6 24h4M38 24h4M11.3 11.3l2.8 2.8M33.9 33.9l2.8 2.8M36.7 11.3l-2.8 2.8M14.1 33.9l-2.8 2.8"/></svg>`;
+      if (kind === 'rain') return `<svg viewBox="0 0 48 48" ${s}><path d="M13 29h22a7 7 0 0 0 1-13.9A10 10 0 0 0 16.5 13 7.5 7.5 0 0 0 13 29Z"/><path d="M17 34l-2 6M24 34l-2 6M31 34l-2 6"/></svg>`;
+      if (kind === 'snow') return `<svg viewBox="0 0 48 48" ${s}><path d="M13 28h22a7 7 0 0 0 1-13.9A10 10 0 0 0 16.5 12 7.5 7.5 0 0 0 13 28Z"/><circle cx="17" cy="36" r="1.4" fill="currentColor"/><circle cx="24" cy="38" r="1.4" fill="currentColor"/><circle cx="31" cy="36" r="1.4" fill="currentColor"/></svg>`;
+      if (kind === 'storm') return `<svg viewBox="0 0 48 48" ${s}><path d="M13 27h22a7 7 0 0 0 1-13.9A10 10 0 0 0 16.5 11 7.5 7.5 0 0 0 13 27Z"/><path d="M25 27l-4 8h6l-3 7"/></svg>`;
+      if (kind === 'cloud') return `<svg viewBox="0 0 48 48" ${s}><path d="M12 32h24a8 8 0 0 0 1-15.9A11 11 0 0 0 15.8 14 8.5 8.5 0 0 0 12 32Z"/></svg>`;
+      return `<svg viewBox="0 0 48 48" ${s}><circle cx="19" cy="18" r="5.5"/><path d="M19 8v2.5M9 18h2.5M11.8 10.8l1.8 1.8M26.2 10.8l-1.8 1.8"/><path d="M16 34h20a6.5 6.5 0 0 0 .8-12.9A8.5 8.5 0 0 0 20.5 20a6.5 6.5 0 0 0-4.5 14Z"/></svg>`;
+    }
+
+    function drawCurve(temps) {
+      const c = document.getElementById('tempCurve');
+      const ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      if (temps.length < 2) return;
+
+      const min = Math.min(...temps), max = Math.max(...temps);
+      const span = Math.max(2, max - min);
+      const padY = 8;
+      const step = w / (temps.length - 1);
+      const pts = temps.map((t, i) => ({ x: i * step, y: h - padY - ((t - min) / span) * (h - padY * 2) }));
+
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, withAlpha(accent, 0.28));
+      grad.addColorStop(1, withAlpha(accent, 0.0));
+
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        const xc = (pts[i - 1].x + pts[i].x) / 2;
+        const yc = (pts[i - 1].y + pts[i].y) / 2;
+        ctx.quadraticCurveTo(pts[i - 1].x, pts[i - 1].y, xc, yc);
+      }
+      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    function updateSunArc(sunriseIso, sunsetIso) {
+      const sr = new Date(sunriseIso), ss = new Date(sunsetIso), now = new Date();
+      const fmt = d => `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+      document.getElementById('sunrise').textContent = fmt(sr);
+      document.getElementById('sunset').textContent = fmt(ss);
+
+      const frac = Math.max(0, Math.min(1, (now - sr) / Math.max(1, ss - sr)));
+      const inv = 1 - frac;
+      const x = inv * inv * 6 + 2 * inv * frac * 100 + frac * frac * 194;
+      const y = inv * inv * 19 + 2 * inv * frac * (-6) + frac * frac * 19;
+
+      const dot = document.getElementById('sunDot');
+      dot.setAttribute('cx', x.toFixed(1));
+      dot.setAttribute('cy', y.toFixed(1));
+      dot.setAttribute('opacity', (now >= sr && now <= ss) ? '1' : '0.35');
+      document.getElementById('sunProg').setAttribute('stroke-dashoffset', (210 * (1 - frac)).toFixed(1));
+    }
+
+    async function fetchWeather(loc) {
+      try {
+        document.getElementById('cityBtn').textContent = loc.name.toUpperCase();
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m&daily=sunrise,sunset&forecast_days=2&timezone=auto`;
+        const data = await fetchJson(url);
+        const cur = data.current;
+        const [label, icon] = describeWmo(cur.weather_code);
+        document.getElementById('wxIcon').innerHTML = iconSvg(icon);
+        document.getElementById('tempVal').textContent = `${Math.round(cur.temperature_2m)}°`;
+        document.getElementById('condLbl').textContent = label;
+        document.getElementById('tempSub').textContent = `Gefühlt ${Math.round(cur.apparent_temperature)}° · ${Math.round(cur.wind_speed_10m)} km/h`;
+
+        const nowHour = new Date().toISOString().slice(0, 13);
+        const times = data.hourly.time || [];
+        let startIdx = times.findIndex(t => t.slice(0, 13) >= nowHour);
+        if (startIdx < 0) startIdx = 0;
+        const next12 = (data.hourly.temperature_2m || []).slice(startIdx, startIdx + 12);
+        if (next12.length >= 2) {
+          lastHourly = next12;
+          document.getElementById('minMax').textContent = `${Math.round(Math.min(...next12))}° / ${Math.round(Math.max(...next12))}°`;
+          drawCurve(next12);
+        }
+        if (data.daily && data.daily.sunrise && data.daily.sunset) {
+          updateSunArc(data.daily.sunrise[0], data.daily.sunset[0]);
+        }
+      } catch (err) {
+        document.getElementById('condLbl').textContent = 'FEHLER';
+        document.getElementById('tempSub').textContent = String(err && err.message ? err.message : 'Keine Verbindung');
+      }
+    }
+
+    let currentLoc = { name: 'Berlin', lat: 52.52, lon: 13.405 };
+    async function resolveInitialLocation() {
+      try {
+        const saved = await window.deskforge.storage.get('location');
+        if (saved && saved.lat && saved.lon && saved.name) { currentLoc = saved; return; }
+        const g = await fetchJson('https://get.geojs.io/v1/ip/geo.json');
+        if (g.latitude && g.longitude) {
+          currentLoc = { name: g.city || g.region || 'Standort', lat: parseFloat(g.latitude), lon: parseFloat(g.longitude) };
+          await window.deskforge.storage.set('location', currentLoc);
+        }
+      } catch (e) {}
+    }
+
+    const cityBtn = document.getElementById('cityBtn');
+    const cityInput = document.getElementById('cityInput');
+    cityBtn.addEventListener('click', () => {
+      cityBtn.style.display = 'none';
+      cityInput.classList.add('show');
+      cityInput.value = currentLoc.name;
+      cityInput.focus();
+      cityInput.select();
+    });
+    async function commitCity() {
+      const q = cityInput.value.trim();
+      cityInput.classList.remove('show');
+      cityBtn.style.display = 'inline-block';
+      if (!q || q.toLowerCase() === currentLoc.name.toLowerCase()) return;
+      try {
+        document.getElementById('condLbl').textContent = 'SUCHE…';
+        const d = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=de`);
+        if (d.results && d.results[0]) {
+          const hit = d.results[0];
+          currentLoc = { name: hit.name, lat: hit.latitude, lon: hit.longitude };
+          await window.deskforge.storage.set('location', currentLoc);
+          fetchWeather(currentLoc);
+        } else {
+          document.getElementById('condLbl').textContent = 'NICHT GEFUNDEN';
+        }
+      } catch (e) {}
+    }
+    cityInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') commitCity();
+      if (e.key === 'Escape') { cityInput.classList.remove('show'); cityBtn.style.display = 'inline-block'; }
+    });
+    cityInput.addEventListener('blur', commitCity);
+
+    (async () => {
+      await resolveInitialLocation();
+      await fetchWeather(currentLoc);
+      setInterval(() => fetchWeather(currentLoc), 15 * 60 * 1000);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+id = "gpu-hud"
+name = "GPU & Thermals"
+x = 1520
+y = 504
+width = 352
+height = 144
+enabled = true
+locked = false
+
+[permissions]
+system_stats = true
+http = false
+storage = false
+shell = []

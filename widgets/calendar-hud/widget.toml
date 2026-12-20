@@ -1,0 +1,14 @@
+id = "calendar-hud"
+name = "Minimal Calendar"
+x = 1520
+y = 48
+width = 352
+height = 248
+enabled = true
+locked = false
+
+[permissions]
+system_stats = false
+http = false
+storage = false
+shell = []

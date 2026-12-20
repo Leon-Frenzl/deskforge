@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.56);
+    --df-accent: #e8ecf2;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  .card {
+    width: 100%; height: 100%;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    color: var(--df-fg);
+    cursor: pointer;
+  }
+  .lines {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    font-style: italic;
+    font-size: 20px;
+    line-height: 1.32;
+    color: var(--df-fg);
+    letter-spacing: 0.2px;
+    transition: opacity 0.25s ease;
+  }
+  .author {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 9.5px;
+    letter-spacing: 2.2px;
+    text-transform: uppercase;
+    color: var(--df-fg-muted);
+    cursor: grab;
+  }
+</style>
+</head>
+<body>
+  <div class="card" id="card" title="Klick für nächstes Haiku · Alt+Ziehen zum Verschieben">
+    <div class="lines" id="lines"></div>
+    <div class="author" id="author" data-deskforge-drag></div>
+  </div>
+
+  <script>
+    const HAIKUS = [
+      { lines: ['Ein alter Teich —', 'ein Frosch springt hinein,', 'das Geräusch des Wassers.'], author: 'Matsuo Bashō' },
+      { lines: ['In der Stille', 'dringt das Zirpen der Zikaden', 'tief in den Fels.'], author: 'Matsuo Bashō' },
+      { lines: ['Herbstabend —', 'ein Rabe sitzt allein', 'auf kahlem Ast.'], author: 'Matsuo Bashō' },
+      { lines: ['Der erste kalte Regen —', 'selbst der Affe wünscht sich', 'einen kleinen Strohmantel.'], author: 'Matsuo Bashō' },
+      { lines: ['Leise fällt der Schnee,', 'die Klinge ruht im Schatten,', 'still atmet die Nacht.'], author: 'Zen-Fragment' },
+      { lines: ['Eine Welt aus Tau,', 'und in jedem Tropfen Tau', 'eine Welt voller Kampf.'], author: 'Kobayashi Issa' },
+      { lines: ['Ohne Eile,', 'ohne Rast —', 'so bewegt sich der Mond.'], author: 'Yosa Buson' },
+      { lines: ['Das Licht einer Kerze', 'wird weitergegeben an die nächste —', 'Frühlingsdämmerung.'], author: 'Yosa Buson' },
+      { lines: ['Die Ruhe des Geistes', 'ist die schärfste Klinge', 'in jedem Sturm.'], author: 'Miyamoto Musashi' },
+      { lines: ['Nur wer still wird,', 'hört den Wind', 'bevor die Blätter fallen.'], author: 'Zen-Fragment' },
+      { lines: ['Glück liegt nicht im Mehr,', 'sondern im Weglassen', 'des Überflüssigen.'], author: 'Seneca' },
+      { lines: ['Ein einziger Schritt', 'beginnt den Weg', 'durch tausend Meilen Nebel.'], author: 'Laozi' },
+    ];
+
+    const dayIdx = Math.floor(Date.now() / 86400000) % HAIKUS.length;
+    let idx = dayIdx;
+
+    function render() {
+      const h = HAIKUS[idx % HAIKUS.length];
+      document.getElementById('lines').innerHTML = h.lines.join('<br/>');
+      document.getElementById('author').textContent = '— ' + h.author;
+    }
+
+    document.getElementById('card').addEventListener('click', (e) => {
+      if (e.altKey || e.target.closest('[data-deskforge-drag]')) return;
+      idx = (idx + 1) % HAIKUS.length;
+      const el = document.getElementById('lines');
+      el.style.opacity = '0.2';
+      setTimeout(() => {
+        render();
+        el.style.opacity = '1';
+      }, 150);
+      window.deskforge.storage.set('haiku_idx', idx).catch(() => {});
+    });
+
+    (async () => {
+      try {
+        const saved = await window.deskforge.storage.get('haiku_idx');
+        if (typeof saved === 'number') idx = saved;
+      } catch (e) {}
+      render();
+    })();
+  </script>
+</body>
+</html>

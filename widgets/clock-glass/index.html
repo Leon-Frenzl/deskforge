@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #eef2f7;
+    --df-accent: #38bdf8;
+    --clock-ink: rgba(242, 246, 252, 0.90);
+  }
+  body.tone-dark { --clock-ink: rgba(18, 22, 28, 0.88); }
+  body.tone-theme { --clock-ink: var(--df-fg); }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  .stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+  }
+
+  .clock-layer {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.04em;
+    padding: 0 36px;
+    font-family: "Space Mono", "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 270px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: var(--clock-ink);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "zero" 1;
+  }
+
+  .colon {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 0.34em;
+    margin: 0 0.09em;
+  }
+  .colon span {
+    width: 0.21em;
+    height: 0.21em;
+    border-radius: 50%;
+    background: var(--clock-ink);
+  }
+
+  /* Pixel-exact wallpaper foreground cutout sits OVER the clock */
+  .fg-mask {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+    pointer-events: none;
+    z-index: 5;
+    display: none;
+  }
+  .fg-mask.visible { display: block; }
+</style>
+</head>
+<body>
+  <div class="stage" data-deskforge-drag>
+    <div class="clock-layer" id="clockLayer">
+      <span id="hh">17</span>
+      <span class="colon"><span></span><span></span></span>
+      <span id="mm">40</span>
+    </div>
+    <img id="fgMask" class="fg-mask" alt="" />
+  </div>
+
+  <script>
+    let depthMode = 'ai';
+    let sensitivity = 50;
+    let scalePct = 100;
+    let opacityPct = 84;
+    let spreadPx = 0;
+    let tone = 'light';
+    let maskTimer = null;
+
+    const BASE_W = 1520;
+    const BASE_H = 424;
+    const BASE_FONT = 270;
+
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('hh').textContent = String(now.getHours()).padStart(2, '0');
+      document.getElementById('mm').textContent = String(now.getMinutes()).padStart(2, '0');
+    }
+
+    function applyTone(next) {
+      tone = next;
+      document.body.classList.remove('tone-dark', 'tone-theme');
+      if (next === 'dark') document.body.classList.add('tone-dark');
+      if (next === 'theme') document.body.classList.add('tone-theme');
+    }
+
+    function applyOpacity(pct) {
+      opacityPct = Math.max(25, Math.min(100, pct));
+      document.getElementById('clockLayer').style.opacity = String(opacityPct / 100);
+    }
+
+    function applySpread(px) {
+      spreadPx = Math.max(0, Math.min(200, px));
+      const colon = document.querySelector('.colon');
+      if (colon) {
+        colon.style.margin = `0 calc(0.09em + ${Math.round(spreadPx / 2)}px)`;
+      }
+    }
+
+    function applyScale(pct, resizeWindow = true) {
+      scalePct = Math.max(50, Math.min(150, pct));
+      const factor = scalePct / 100;
+      document.getElementById('clockLayer').style.fontSize = `${Math.round(BASE_FONT * factor)}px`;
+      if (resizeWindow && window.deskforge && window.deskforge.resize) {
+        const w = Math.round(BASE_W * factor + spreadPx);
+        const h = Math.round(BASE_H * factor);
+        window.deskforge.resize(w, h).then(() => {
+          setTimeout(refreshMask, 50);
+        }).catch(() => {});
+      }
+    }
+
+    async function refreshMask() {
+      if (depthMode === 'off') {
+        document.getElementById('fgMask').classList.remove('visible');
+        return;
+      }
+      try {
+        const res = await window.deskforge.getDepthMask(sensitivity, depthMode);
+        const img = document.getElementById('fgMask');
+        img.src = res.mask_data_url;
+        img.classList.add('visible');
+      } catch (e) {
+        document.getElementById('fgMask').classList.remove('visible');
+      }
+    }
+
+    function applyAllSettings(s, allowResize = true) {
+      let needsMask = false;
+      let needsResize = false;
+
+      if (s.depth_mode === 'ai' || s.depth_mode === 'fast' || s.depth_mode === 'off') {
+        if (s.depth_mode !== depthMode) { depthMode = s.depth_mode; needsMask = true; }
+      }
+      if (typeof s.depth_sens_v2 === 'number' && s.depth_sens_v2 !== sensitivity) {
+        sensitivity = s.depth_sens_v2; needsMask = true;
+      }
+      if (typeof s.depth_tone === 'string') {
+        applyTone(s.depth_tone);
+      }
+      if (typeof s.depth_opacity === 'number') {
+        applyOpacity(s.depth_opacity);
+      }
+      if (typeof s.depth_spread === 'number' && s.depth_spread !== spreadPx) {
+        applySpread(s.depth_spread); needsResize = true;
+      }
+      if (typeof s.depth_scale === 'number' && s.depth_scale !== scalePct) {
+        scalePct = s.depth_scale; needsResize = true;
+      }
+
+      if (needsResize) {
+        applyScale(scalePct, allowResize);
+      } else if (needsMask) {
+        refreshMask();
+      }
+    }
+
+    // Live updates pushed from Ctrl+Alt+W -> Widgets -> Anpassen
+    window.addEventListener('deskforge:widget-settings', (e) => {
+      if (e.detail) applyAllSettings(e.detail, true);
+    });
+
+    // Re-align foreground cutout pixel-exact after dragging the clock
+    window.addEventListener('deskforge:moved', () => {
+      clearTimeout(maskTimer);
+      maskTimer = setTimeout(refreshMask, 40);
+    });
+
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    (async () => {
+      try {
+        const all = await window.deskforge.storage.getAll();
+        if (all && typeof all === 'object') {
+          if (all.depth_mode) depthMode = all.depth_mode;
+          if (typeof all.depth_sens_v2 === 'number') sensitivity = all.depth_sens_v2;
+          if (typeof all.depth_tone === 'string') applyTone(all.depth_tone);
+          if (typeof all.depth_opacity === 'number') applyOpacity(all.depth_opacity);
+          else applyOpacity(84);
+          if (typeof all.depth_spread === 'number') applySpread(all.depth_spread);
+          if (typeof all.depth_scale === 'number') applyScale(all.depth_scale, false);
+        } else {
+          applyOpacity(84);
+        }
+      } catch (e) {
+        applyOpacity(84);
+      }
+      refreshMask();
+    })();
+  </script>
+</body>
+</html>

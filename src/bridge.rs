@@ -1,0 +1,343 @@
+use crate::config::WidgetPermissions;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use sysinfo::{Disks, Networks, System};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// JavaScript initialization script injected into every widget WebView.
+/// Exposes `window.deskforge` and enables `Alt+Drag` or `[data-deskforge-drag]` movement.
+pub const WIDGET_BRIDGE_JS: &str = r#"
+(() => {
+  if (window.deskforge) return;
+  let nextId = 1;
+  const pending = new Map();
+
+  window.__deskforgeResolve = (id, ok, payload) => {
+    const entry = pending.get(id);
+    if (!entry) return;
+    pending.delete(id);
+    if (ok) entry.resolve(payload);
+    else entry.reject(new Error(typeof payload === 'string' ? payload : JSON.stringify(payload)));
+  };
+
+  function call(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      window.ipc.postMessage(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  window.deskforge = {
+    getSystemStats: () => call('getSystemStats'),
+    getGpuStats: () => call('getGpuStats'),
+    getMedia: () => call('getMedia'),
+    mediaControl: (action) => call('mediaControl', { action }),
+    mediaSeek: (seconds) => call('mediaSeek', { seconds }),
+    getAudioSpectrum: () => call('getAudioSpectrum'),
+    getDepthMask: (sensitivity = 55, mode = 'ai') => call('getDepthMask', { sensitivity, mode }),
+    getTheme: () => call('getTheme'),
+    httpGet: (url) => call('httpGet', { url }),
+    runCommand: (program, args = []) => call('runCommand', { program, args }),
+    startDrag: () => call('startDrag'),
+    moveTo: (x, y) => call('moveTo', { x, y }),
+    resize: (width, height) => call('resize', { width, height }),
+    close: () => call('close'),
+    storage: {
+      get: (key) => call('storageGet', { key }),
+      set: (key, value) => call('storageSet', { key, value }),
+      getAll: () => call('storageGetAll'),
+    },
+  };
+
+  // Make every widget draggable via Alt+LeftClick anywhere or [data-deskforge-drag] handle
+  window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const isHandle = e.target && e.target.closest && e.target.closest('[data-deskforge-drag]');
+    if (e.altKey || isHandle) {
+      if (e.target.closest('button, input, textarea, select, a')) return;
+      e.preventDefault();
+      window.deskforge.startDrag().catch(() => {});
+    }
+  });
+})();
+"#;
+
+#[derive(Debug, Deserialize)]
+pub struct IpcRequest {
+    pub id: u64,
+    pub method: String,
+    #[serde(default)]
+    pub params: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DiskSnapshot {
+    pub name: String,
+    pub mount: String,
+    pub used_gb: f64,
+    pub total_gb: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SystemStatsSnapshot {
+    pub cpu_percent: f32,
+    pub memory_used_mb: u64,
+    pub memory_total_mb: u64,
+    pub memory_percent: f32,
+    pub uptime_secs: u64,
+    pub hostname: String,
+    pub os_name: String,
+    pub net_rx_kbps: f64,
+    pub net_tx_kbps: f64,
+    pub disks: Vec<DiskSnapshot>,
+}
+
+pub struct SystemCollector {
+    sys: System,
+    networks: Networks,
+    disks: Disks,
+    last_refresh: Instant,
+    last_net_rx_kbps: f64,
+    last_net_tx_kbps: f64,
+}
+
+impl SystemCollector {
+    pub fn new() -> Self {
+        let mut sys = System::new_all();
+        sys.refresh_all();
+        let networks = Networks::new_with_refreshed_list();
+        let disks = Disks::new_with_refreshed_list();
+        Self {
+            sys,
+            networks,
+            disks,
+            last_refresh: Instant::now(),
+            last_net_rx_kbps: 0.0,
+            last_net_tx_kbps: 0.0,
+        }
+    }
+
+    pub fn snapshot(&mut self) -> SystemStatsSnapshot {
+        let elapsed = self.last_refresh.elapsed().as_secs_f64();
+        if elapsed >= 0.5 {
+            self.sys.refresh_cpu_usage();
+            self.sys.refresh_memory();
+            self.networks.refresh(true);
+            self.disks.refresh(true);
+
+            let rx_bytes: u64 = self.networks.values().map(|n| n.received()).sum();
+            let tx_bytes: u64 = self.networks.values().map(|n| n.transmitted()).sum();
+            self.last_net_rx_kbps = (rx_bytes as f64 / 1024.0) / elapsed.max(0.1);
+            self.last_net_tx_kbps = (tx_bytes as f64 / 1024.0) / elapsed.max(0.1);
+            self.last_refresh = Instant::now();
+        }
+
+        let mem_total = self.sys.total_memory() / (1024 * 1024);
+        let mem_used = self.sys.used_memory() / (1024 * 1024);
+        let mem_pct = if mem_total > 0 {
+            (mem_used as f32 / mem_total as f32) * 100.0
+        } else {
+            0.0
+        };
+
+        let disks = self
+            .disks
+            .list()
+            .iter()
+            .map(|d| {
+                let total = d.total_space() as f64 / 1_073_741_824.0;
+                let avail = d.available_space() as f64 / 1_073_741_824.0;
+                DiskSnapshot {
+                    name: d.name().to_string_lossy().to_string(),
+                    mount: d.mount_point().to_string_lossy().to_string(),
+                    used_gb: ((total - avail) * 10.0).round() / 10.0,
+                    total_gb: (total * 10.0).round() / 10.0,
+                }
+            })
+            .collect();
+
+        SystemStatsSnapshot {
+            cpu_percent: (self.sys.global_cpu_usage() * 10.0).round() / 10.0,
+            memory_used_mb: mem_used,
+            memory_total_mb: mem_total,
+            memory_percent: (mem_pct * 10.0).round() / 10.0,
+            uptime_secs: System::uptime(),
+            hostname: System::host_name().unwrap_or_else(|| "Windows".to_string()),
+            os_name: System::long_os_version().unwrap_or_else(|| "Windows".to_string()),
+            net_rx_kbps: (self.last_net_rx_kbps * 10.0).round() / 10.0,
+            net_tx_kbps: (self.last_net_tx_kbps * 10.0).round() / 10.0,
+            disks,
+        }
+    }
+}
+
+pub type SharedSystemCollector = Arc<Mutex<SystemCollector>>;
+
+pub fn read_storage_map(widget_dir: &Path) -> Map<String, Value> {
+    let path = widget_dir.join("data.json");
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+pub fn write_storage_map(widget_dir: &Path, map: &Map<String, Value>) -> Result<(), String> {
+    let path = widget_dir.join("data.json");
+    let raw = serde_json::to_string_pretty(&Value::Object(map.clone())).map_err(|e| e.to_string())?;
+    fs::write(path, raw).map_err(|e| e.to_string())
+}
+
+pub fn execute_http_get(url: &str, perms: &WidgetPermissions) -> Result<Value, String> {
+    if !perms.http {
+        return Err("HTTP permission is disabled in widget.toml (permissions.http = false)".into());
+    }
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed".into());
+    }
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent("DeskForge/0.1")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client.get(trimmed).send().map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let bytes = resp.bytes().map_err(|e| e.to_string())?;
+    const MAX_BODY: usize = 256 * 1024;
+    let slice = if bytes.len() > MAX_BODY {
+        &bytes[..MAX_BODY]
+    } else {
+        &bytes
+    };
+    let body = String::from_utf8_lossy(slice).to_string();
+    Ok(json!({ "status": status, "body": body }))
+}
+
+pub fn execute_shell_command(
+    program: &str,
+    args: &[String],
+    perms: &WidgetPermissions,
+) -> Result<Value, String> {
+    let prog = program.trim();
+    if prog.is_empty() || prog.contains(['/', '\\', ';', '|', '&', '`', '$', '\n', '\r']) {
+        return Err("Invalid program name (only bare executable names are allowed)".into());
+    }
+
+    let normalized = prog.to_ascii_lowercase();
+    let normalized_no_exe = normalized.strip_suffix(".exe").unwrap_or(&normalized);
+
+    let allowed = perms.shell.iter().any(|entry| {
+        let e = entry.trim().to_ascii_lowercase();
+        let e_no_exe = e.strip_suffix(".exe").unwrap_or(&e);
+        !e_no_exe.is_empty() && e_no_exe == normalized_no_exe
+    });
+
+    if !allowed {
+        return Err(format!(
+            "Command '{}' is not in permissions.shell allowlist in widget.toml",
+            prog
+        ));
+    }
+
+    let mut cmd = Command::new(prog);
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to run '{}': {}", prog, e))?;
+
+    const MAX_OUT: usize = 64 * 1024;
+    let stdout_raw = String::from_utf8_lossy(&output.stdout);
+    let stderr_raw = String::from_utf8_lossy(&output.stderr);
+    let stdout: String = stdout_raw.chars().take(MAX_OUT).collect();
+    let stderr: String = stderr_raw.chars().take(MAX_OUT).collect();
+
+    Ok(json!({
+        "code": output.status.code().unwrap_or(-1),
+        "stdout": stdout,
+        "stderr": stderr
+    }))
+}
+
+pub fn execute_gpu_stats() -> Result<Value, String> {
+    let mut cmd = Command::new("nvidia-smi");
+    cmd.args([
+        "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
+        "--format=csv,noheader,nounits",
+    ]);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|_| "Keine NVIDIA-GPU (nvidia-smi) gefunden".to_string())?;
+    if !output.status.success() {
+        return Err("nvidia-smi Fehler".into());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .ok_or_else(|| "Keine GPU-Daten".to_string())?;
+    let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+    if parts.len() < 6 {
+        return Err("Unerwartetes nvidia-smi Format".into());
+    }
+
+    let raw_name = parts[0];
+    let short_name = raw_name
+        .trim_start_matches("NVIDIA ")
+        .trim_start_matches("GeForce ")
+        .to_string();
+    let util: f32 = parts[1].parse().unwrap_or(0.0);
+    let mem_used_mb: f32 = parts[2].parse().unwrap_or(0.0);
+    let mem_total_mb: f32 = parts[3].parse().unwrap_or(0.0);
+    let temp_c: f32 = parts[4].parse().unwrap_or(0.0);
+    let power_w: f32 = parts[5].parse().unwrap_or(0.0);
+    let mem_pct = if mem_total_mb > 0.0 {
+        (mem_used_mb / mem_total_mb) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok(json!({
+        "name": short_name,
+        "full_name": raw_name,
+        "util_percent": util.round(),
+        "mem_used_mb": mem_used_mb.round(),
+        "mem_total_mb": mem_total_mb.round(),
+        "mem_percent": mem_pct.round(),
+        "temp_c": temp_c.round(),
+        "power_w": (power_w * 10.0).round() / 10.0,
+    }))
+}
+
+pub fn format_js_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
+    let encoded = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
+    format!(
+        "window.__deskforgeResolve && window.__deskforgeResolve({}, {}, {});",
+        req_id,
+        if ok { "true" } else { "false" },
+        encoded
+    )
+}

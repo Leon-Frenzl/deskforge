@@ -1,0 +1,14 @@
+id = "haiku-hud"
+name = "Zen Haiku & Quote"
+x = 1520
+y = 672
+width = 352
+height = 140
+enabled = true
+locked = false
+
+[permissions]
+system_stats = false
+http = false
+storage = true
+shell = []
