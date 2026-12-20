@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.56);
+    --df-accent: #e8ecf2;
+    --df-line: rgba(255, 255, 255, 0.14);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font-family: "Space Mono", Consolas, monospace;
+  }
+
+  .card {
+    width: 100%; height: 100%;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    color: var(--df-fg);
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .month-btn {
+    background: transparent;
+    border: none;
+    color: var(--df-fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 2.4px;
+    text-transform: uppercase;
+    cursor: pointer;
+    padding: 0;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .kw {
+    font-size: 10px;
+    color: var(--df-fg-muted);
+    letter-spacing: 1.4px;
+    cursor: grab;
+  }
+  .nav-btn {
+    background: transparent;
+    border: none;
+    color: var(--df-fg-muted);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 0 3px;
+    opacity: 0;
+    transition: opacity 0.15s ease, color 0.15s ease;
+  }
+  .card:hover .nav-btn { opacity: 1; }
+  .nav-btn:hover { color: var(--df-fg); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 6px 4px;
+    text-align: center;
+  }
+  .dow {
+    font-size: 9.5px;
+    letter-spacing: 1px;
+    color: var(--df-fg-muted);
+    padding-bottom: 4px;
+  }
+  .day {
+    font-size: 11.5px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    color: var(--df-fg);
+    border-radius: 99px;
+  }
+  .day.out {
+    color: var(--df-fg-muted);
+    opacity: 0.35;
+  }
+  .day.wknd {
+    opacity: 0.72;
+  }
+  .day.today {
+    background: var(--df-accent);
+    color: #101216;
+    font-weight: 700;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <button class="month-btn" id="monthLbl" title="Zurück zu Heute" onclick="goToday()">DEZEMBER 2026</button>
+      <div class="nav">
+        <button class="nav-btn" onclick="shiftMonth(-1)">‹</button>
+        <span class="kw" id="kwLbl" data-deskforge-drag>KW 51</span>
+        <button class="nav-btn" onclick="shiftMonth(1)">›</button>
+      </div>
+    </div>
+    <div class="grid" id="calGrid" data-deskforge-drag></div>
+  </div>
+
+  <script>
+    let viewDate = new Date();
+
+    function isoWeek(d) {
+      const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+      const dayNum = date.getUTCDay() || 7;
+      date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+      return Math.ceil((((date - yearStart) / 86400000) + 1) / 7);
+    }
+
+    function shiftMonth(delta) {
+      viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() + delta, 1);
+      render();
+    }
+    function goToday() {
+      viewDate = new Date();
+      render();
+    }
+
+    function render() {
+      const now = new Date();
+      const y = viewDate.getFullYear();
+      const m = viewDate.getMonth();
+
+      document.getElementById('monthLbl').textContent = viewDate
+        .toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })
+        .toUpperCase();
+      document.getElementById('kwLbl').textContent = `KW ${String(isoWeek(now)).padStart(2, '0')}`;
+
+      const first = new Date(y, m, 1);
+      const startDow = (first.getDay() + 6) % 7; // Monday = 0
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+      const prevDays = new Date(y, m, 0).getDate();
+
+      const dows = ['MO', 'DI', 'MI', 'DO', 'FR', 'SA', 'SO'];
+      let html = dows.map(d => `<div class="dow">${d}</div>`).join('');
+
+      for (let i = startDow - 1; i >= 0; i--) {
+        html += `<div class="day out">${prevDays - i}</div>`;
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const isToday = d === now.getDate() && m === now.getMonth() && y === now.getFullYear();
+        const col = (startDow + d - 1) % 7;
+        const wknd = col >= 5 ? ' wknd' : '';
+        html += `<div class="day${wknd}${isToday ? ' today' : ''}">${d}</div>`;
+      }
+      const totalCells = startDow + daysInMonth;
+      const rem = (7 - (totalCells % 7)) % 7;
+      for (let d = 1; d <= rem; d++) {
+        html += `<div class="day out">${d}</div>`;
+      }
+
+      document.getElementById('calGrid').innerHTML = html;
+    }
+
+    render();
+    setInterval(render, 60 * 1000);
+  </script>
+</body>
+</html>

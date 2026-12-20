@@ -1,0 +1,1096 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod ai;
+mod audio;
+mod bridge;
+mod config;
+mod depth;
+mod launcher_ui;
+mod layout;
+mod media;
+mod theme;
+mod watcher;
+mod win_desktop;
+
+use crate::audio::{AudioService, SharedAudioService};
+use crate::depth::{DepthService, SharedDepthService};
+use crate::bridge::{
+    IpcRequest, SharedSystemCollector, SystemCollector, WIDGET_BRIDGE_JS, execute_gpu_stats,
+    execute_http_get, execute_shell_command, format_js_resolve, read_storage_map,
+    write_storage_map,
+};
+use crate::config::{
+    AppConfig, WidgetManifest, discover_widgets, is_valid_widget_id, load_widget_manifest,
+    save_widget_manifest,
+};
+use crate::media::{MediaService, SharedMediaService};
+use crate::theme::{ThemePalette, all_themes, resolve_theme, theme_apply_js};
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::window::{Window, WindowBuilder, WindowId};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
+use wry::{WebView, WebViewBuilder};
+
+#[cfg(windows)]
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+
+#[derive(Debug)]
+enum UserEvent {
+    SyncWidgets,
+    ToggleLauncher,
+    DragEnded(isize),
+    Quit,
+    WidgetIpc {
+        widget_id: String,
+        body: String,
+    },
+    WidgetReply {
+        widget_id: String,
+        req_id: u64,
+        ok: bool,
+        payload: Value,
+    },
+    LauncherIpc {
+        body: String,
+    },
+    LauncherReply {
+        req_id: u64,
+        ok: bool,
+        payload: Value,
+    },
+}
+
+struct ActiveWidget {
+    window: Window,
+    webview: WebView,
+    manifest: WidgetManifest,
+    dir: PathBuf,
+    html_hash: u64,
+    #[cfg(windows)]
+    hwnd: isize,
+}
+
+fn hash_str(s: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+fn build_tray_icon() -> Icon {
+    let size = 32usize;
+    let mut rgba = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let idx = (y * size + x) * 4;
+            let in_box = x >= 2 && x < size - 2 && y >= 2 && y < size - 2;
+            if !in_box {
+                continue;
+            }
+            let tile_tl = (7..14).contains(&x) && (7..14).contains(&y);
+            let tile_tr = (18..25).contains(&x) && (7..14).contains(&y);
+            let tile_bl = (7..14).contains(&x) && (18..25).contains(&y);
+            let tile_br = (18..25).contains(&x) && (18..25).contains(&y);
+            if tile_tl || tile_tr || tile_bl || tile_br {
+                rgba[idx] = 240;
+                rgba[idx + 1] = 246;
+                rgba[idx + 2] = 255;
+                rgba[idx + 3] = 255;
+            } else {
+                rgba[idx] = 45;
+                rgba[idx + 1] = 108;
+                rgba[idx + 2] = 235;
+                rgba[idx + 3] = 255;
+            }
+        }
+    }
+    Icon::from_rgba(rgba, size as u32, size as u32).expect("valid tray icon RGBA")
+}
+
+fn resolve_app_root() -> PathBuf {
+    if let Ok(cwd) = std::env::current_dir() {
+        if cwd.join("widgets").exists() || cwd.join("Cargo.toml").exists() {
+            return cwd;
+        }
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn create_widget_instance(
+    event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    proxy: EventLoopProxy<UserEvent>,
+    dir: PathBuf,
+    manifest: WidgetManifest,
+    active_theme: &ThemePalette,
+) -> Result<ActiveWidget, String> {
+    let html_path = dir.join("index.html");
+    let html = fs::read_to_string(&html_path)
+        .map_err(|e| format!("Failed to read {}: {}", html_path.display(), e))?;
+    let html_hash = hash_str(&html);
+
+    let mut wb = WindowBuilder::new()
+        .with_title(format!("DeskForge - {}", manifest.name))
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_inner_size(LogicalSize::new(manifest.width as f64, manifest.height as f64))
+        .with_position(PhysicalPosition::new(manifest.x, manifest.y));
+
+    #[cfg(windows)]
+    {
+        wb = wb.with_skip_taskbar(true).with_undecorated_shadow(false);
+    }
+
+    let window = wb.build(event_loop).map_err(|e| e.to_string())?;
+    let init_script = format!("{}\n{}", WIDGET_BRIDGE_JS, theme_apply_js(active_theme));
+
+    let widget_id = manifest.id.clone();
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
+        .with_initialization_script(&init_script)
+        .with_html(&html)
+        .with_ipc_handler(move |req| {
+            let _ = proxy.send_event(UserEvent::WidgetIpc {
+                widget_id: widget_id.clone(),
+                body: req.body().clone(),
+            });
+        })
+        .build(&window)
+        .map_err(|e| e.to_string())?;
+
+    #[cfg(windows)]
+    let hwnd = {
+        let h = window.hwnd();
+        win_desktop::pin_window_to_desktop(h);
+        h
+    };
+
+    println!(
+        "[deskforge] Spawned widget '{}' ({}x{}) at ({}, {})",
+        manifest.id, manifest.width, manifest.height, manifest.x, manifest.y
+    );
+
+    Ok(ActiveWidget {
+        window,
+        webview,
+        manifest,
+        dir,
+        html_hash,
+        #[cfg(windows)]
+        hwnd,
+    })
+}
+
+fn create_launcher_window(
+    event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    proxy: EventLoopProxy<UserEvent>,
+) -> Result<(Window, WebView), String> {
+    let (sw, sh) = win_desktop::primary_screen_size();
+    let width = 760.0;
+    let height = 620.0;
+    let x = ((sw as f64 - width) / 2.0).max(40.0) as i32;
+    let y = ((sh as f64 - height) / 2.0).max(40.0) as i32;
+
+    let mut wb = WindowBuilder::new()
+        .with_title("DeskForge Launcher")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_always_on_top(true)
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(width, height))
+        .with_position(LogicalPosition::new(x, y));
+
+    #[cfg(windows)]
+    {
+        wb = wb.with_skip_taskbar(true).with_undecorated_shadow(false);
+    }
+
+    let window = wb.build(event_loop).map_err(|e| e.to_string())?;
+
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_html(launcher_ui::LAUNCHER_HTML)
+        .with_ipc_handler(move |req| {
+            let _ = proxy.send_event(UserEvent::LauncherIpc {
+                body: req.body().clone(),
+            });
+        })
+        .build(&window)
+        .map_err(|e| e.to_string())?;
+
+    Ok((window, webview))
+}
+
+fn sync_widgets(
+    event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    proxy: &EventLoopProxy<UserEvent>,
+    widgets_root: &Path,
+    active_theme: &ThemePalette,
+    active: &mut HashMap<String, ActiveWidget>,
+    window_to_widget: &mut HashMap<WindowId, String>,
+) {
+    let discovered = discover_widgets(widgets_root);
+    let mut wanted: HashMap<String, (PathBuf, WidgetManifest)> = HashMap::new();
+    for (dir, manifest) in discovered {
+        if manifest.enabled {
+            wanted.insert(manifest.id.clone(), (dir, manifest));
+        }
+    }
+
+    // Remove disabled or deleted widgets
+    let existing_ids: Vec<String> = active.keys().cloned().collect();
+    for id in existing_ids {
+        if !wanted.contains_key(&id) {
+            if let Some(removed) = active.remove(&id) {
+                window_to_widget.remove(&removed.window.id());
+            }
+        }
+    }
+
+    let theme_js = theme_apply_js(active_theme);
+
+    // Add new or update existing widgets
+    for (id, (dir, manifest)) in wanted {
+        if let Some(w) = active.get_mut(&id) {
+            if w.manifest.x != manifest.x || w.manifest.y != manifest.y {
+                w.window
+                    .set_outer_position(PhysicalPosition::new(manifest.x, manifest.y));
+            }
+            if w.manifest.width != manifest.width || w.manifest.height != manifest.height {
+                w.window
+                    .set_inner_size(LogicalSize::new(manifest.width as f64, manifest.height as f64));
+            }
+            if let Ok(html) = fs::read_to_string(dir.join("index.html")) {
+                let new_hash = hash_str(&html);
+                if new_hash != w.html_hash {
+                    let _ = w.webview.load_html(&html);
+                    let _ = w.webview.evaluate_script(&theme_js);
+                    w.html_hash = new_hash;
+                }
+            }
+            w.manifest = manifest;
+            w.dir = dir;
+        } else {
+            match create_widget_instance(event_loop, proxy.clone(), dir, manifest, active_theme) {
+                Ok(instance) => {
+                    window_to_widget.insert(instance.window.id(), id.clone());
+                    active.insert(id, instance);
+                }
+                Err(err) => eprintln!("[deskforge] failed to spawn widget '{}': {}", id, err),
+            }
+        }
+    }
+}
+
+fn broadcast_theme(active: &HashMap<String, ActiveWidget>, palette: &ThemePalette) {
+    let js = theme_apply_js(palette);
+    for w in active.values() {
+        let _ = w.webview.evaluate_script(&js);
+    }
+}
+
+fn format_launcher_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
+    let encoded = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
+    format!(
+        "window.__launcherResolve && window.__launcherResolve({}, {}, {});",
+        req_id,
+        if ok { "true" } else { "false" },
+        encoded
+    )
+}
+
+fn main() {
+    let app_root = resolve_app_root();
+    let widgets_root = app_root.join("widgets");
+    let _ = fs::create_dir_all(&widgets_root);
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    // Shared app config, system stats, media (SMTC), audio FFT (WASAPI loopback), and depth mask
+    let app_config = Arc::new(Mutex::new(AppConfig::load(&app_root)));
+    let sys_collector: SharedSystemCollector = Arc::new(Mutex::new(SystemCollector::new()));
+    let media_service: SharedMediaService = MediaService::start();
+    let audio_service: SharedAudioService = AudioService::start();
+    let depth_service: SharedDepthService = Arc::new(Mutex::new(DepthService::new(&app_root)));
+
+    // Register WM_EXITSIZEMOVE callback for crisp grid snapping on drag release
+    {
+        let proxy_drag = proxy.clone();
+        win_desktop::set_on_drag_end(move |hwnd| {
+            let _ = proxy_drag.send_event(UserEvent::DragEnded(hwnd));
+        });
+    }
+
+    // Tray icon + menu
+    let tray_menu = Menu::new();
+    let item_launcher = MenuItem::new("KI-Launcher & Design (Ctrl+Alt+W)", true, None);
+    let item_reload = MenuItem::new("Alle Widgets neu laden", true, None);
+    let item_quit = MenuItem::new("Beenden", true, None);
+    let id_launcher = item_launcher.id().clone();
+    let id_reload = item_reload.id().clone();
+    let id_quit = item_quit.id().clone();
+    let _ = tray_menu.append(&item_launcher);
+    let _ = tray_menu.append(&item_reload);
+    let _ = tray_menu.append(&item_quit);
+
+    let _tray_icon = TrayIconBuilder::new()
+        .with_tooltip("DeskForge – Windows KI-Widgets (Ctrl+Alt+W)")
+        .with_menu(Box::new(tray_menu))
+        .with_icon(build_tray_icon())
+        .build()
+        .expect("Failed to create system tray icon");
+
+    {
+        let proxy_menu = proxy.clone();
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            if event.id == id_launcher {
+                let _ = proxy_menu.send_event(UserEvent::ToggleLauncher);
+            } else if event.id == id_reload {
+                let _ = proxy_menu.send_event(UserEvent::SyncWidgets);
+            } else if event.id == id_quit {
+                let _ = proxy_menu.send_event(UserEvent::Quit);
+            }
+        }));
+    }
+
+    {
+        let proxy_tray = proxy.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::DoubleClick { .. } = event {
+                let _ = proxy_tray.send_event(UserEvent::ToggleLauncher);
+            }
+        }));
+    }
+
+    // Global Hotkey: Ctrl+Alt+W
+    let hotkey_manager = GlobalHotKeyManager::new().ok();
+    let launcher_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyW);
+    if let Some(ref mgr) = hotkey_manager {
+        if let Err(e) = mgr.register(launcher_hotkey) {
+            eprintln!("[deskforge] could not register Ctrl+Alt+W hotkey: {}", e);
+        }
+    }
+    {
+        let proxy_hk = proxy.clone();
+        let hk_id = launcher_hotkey.id();
+        GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+            if event.id == hk_id && event.state == HotKeyState::Pressed {
+                let _ = proxy_hk.send_event(UserEvent::ToggleLauncher);
+            }
+        }));
+    }
+
+    // Hot-Reload file watcher on widgets/
+    let _watcher = {
+        let proxy_watch = proxy.clone();
+        watcher::start_widgets_watcher(widgets_root.clone(), move || {
+            let _ = proxy_watch.send_event(UserEvent::SyncWidgets);
+        })
+        .ok()
+    };
+
+    // Launcher window
+    let (launcher_window, launcher_webview) =
+        create_launcher_window(&event_loop, proxy.clone()).expect("Failed to create launcher");
+    let launcher_win_id = launcher_window.id();
+    let mut launcher_visible = false;
+
+    // Active widgets state
+    let mut active_widgets: HashMap<String, ActiveWidget> = HashMap::new();
+    let mut window_to_widget: HashMap<WindowId, String> = HashMap::new();
+
+    // Initial discovery
+    {
+        let palette = resolve_theme(&app_config.lock().unwrap().theme);
+        sync_widgets(
+            &event_loop,
+            &proxy,
+            &widgets_root,
+            &palette,
+            &mut active_widgets,
+            &mut window_to_widget,
+        );
+    }
+
+    println!("[deskforge] Running! Press Ctrl+Alt+W or double-click the tray icon to open DeskForge.");
+
+    event_loop.run(move |event, event_loop_target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::UserEvent(UserEvent::Quit) => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::ToggleLauncher) => {
+                launcher_visible = !launcher_visible;
+                launcher_window.set_visible(launcher_visible);
+                if launcher_visible {
+                    launcher_window.set_focus();
+                    let _ = launcher_webview.evaluate_script(
+                        "refreshWidgets && refreshWidgets(); loadDesign && loadDesign();",
+                    );
+                }
+            }
+            Event::UserEvent(UserEvent::SyncWidgets) => {
+                let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                sync_widgets(
+                    event_loop_target,
+                    &proxy,
+                    &widgets_root,
+                    &palette,
+                    &mut active_widgets,
+                    &mut window_to_widget,
+                );
+            }
+            Event::UserEvent(UserEvent::DragEnded(hwnd_raw)) => {
+                let grid = app_config.lock().unwrap().grid_snap;
+                #[cfg(windows)]
+                {
+                    if let Some(w) = active_widgets.values_mut().find(|w| w.hwnd == hwnd_raw) {
+                        if let Ok(pos) = w.window.outer_position() {
+                            let sx = layout::snap_coord(pos.x, grid);
+                            let sy = layout::snap_coord(pos.y, grid);
+                            if sx != pos.x || sy != pos.y {
+                                w.window.set_outer_position(PhysicalPosition::new(sx, sy));
+                            }
+                            if w.manifest.x != sx || w.manifest.y != sy {
+                                w.manifest.x = sx;
+                                w.manifest.y = sy;
+                                let _ = save_widget_manifest(&w.dir, &w.manifest);
+                            }
+                            let js = format!(
+                                "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {} }} }}));",
+                                sx, sy
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (hwnd_raw, grid);
+                }
+            }
+            Event::UserEvent(UserEvent::WidgetReply {
+                widget_id,
+                req_id,
+                ok,
+                payload,
+            }) => {
+                if let Some(w) = active_widgets.get(&widget_id) {
+                    let js = format_js_resolve(req_id, ok, &payload);
+                    let _ = w.webview.evaluate_script(&js);
+                }
+            }
+            Event::UserEvent(UserEvent::LauncherReply {
+                req_id,
+                ok,
+                payload,
+            }) => {
+                let js = format_launcher_resolve(req_id, ok, &payload);
+                let _ = launcher_webview.evaluate_script(&js);
+            }
+            Event::UserEvent(UserEvent::WidgetIpc { widget_id, body }) => {
+                let Ok(req) = serde_json::from_str::<IpcRequest>(&body) else {
+                    return;
+                };
+                let Some(w) = active_widgets.get_mut(&widget_id) else {
+                    return;
+                };
+
+                match req.method.as_str() {
+                    "startDrag" => {
+                        if !w.manifest.locked {
+                            let _ = w.window.drag_window();
+                        }
+                        let js = format_js_resolve(req.id, true, &json!(true));
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "moveTo" => {
+                        let grid = app_config.lock().unwrap().grid_snap;
+                        let x = layout::snap_coord(
+                            req.params["x"].as_i64().unwrap_or(w.manifest.x as i64) as i32,
+                            grid,
+                        );
+                        let y = layout::snap_coord(
+                            req.params["y"].as_i64().unwrap_or(w.manifest.y as i64) as i32,
+                            grid,
+                        );
+                        w.manifest.x = x;
+                        w.manifest.y = y;
+                        w.window.set_outer_position(PhysicalPosition::new(x, y));
+                        let _ = save_widget_manifest(&w.dir, &w.manifest);
+                        let js = format_js_resolve(req.id, true, &json!(true));
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "resize" => {
+                        let width = req.params["width"]
+                            .as_u64()
+                            .unwrap_or(w.manifest.width as u64)
+                            .clamp(80, 3840) as u32;
+                        let height = req.params["height"]
+                            .as_u64()
+                            .unwrap_or(w.manifest.height as u64)
+                            .clamp(40, 2160) as u32;
+                        w.manifest.width = width;
+                        w.manifest.height = height;
+                        w.window
+                            .set_inner_size(LogicalSize::new(width as f64, height as f64));
+                        let _ = save_widget_manifest(&w.dir, &w.manifest);
+                        let js = format_js_resolve(req.id, true, &json!(true));
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "close" => {
+                        w.manifest.enabled = false;
+                        let _ = save_widget_manifest(&w.dir, &w.manifest);
+                        let _ = proxy.send_event(UserEvent::SyncWidgets);
+                    }
+                    "getDepthMask" => {
+                        let sensitivity = req.params["sensitivity"].as_u64().unwrap_or(55) as u32;
+                        let mode = req.params["mode"].as_str().unwrap_or("ai").to_string();
+                        let pos = w
+                            .window
+                            .outer_position()
+                            .unwrap_or(PhysicalPosition::new(w.manifest.x, w.manifest.y));
+                        let size = w.window.inner_size();
+                        let (sw, sh) = win_desktop::primary_screen_size();
+                        let dir = w.dir.clone();
+                        let svc = depth_service.clone();
+                        let proxy_bg = proxy.clone();
+                        let wid = widget_id.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            let res = svc.lock().unwrap().get_mask_crop(
+                                &dir,
+                                pos.x,
+                                pos.y,
+                                size.width.max(1),
+                                size.height.max(1),
+                                sw.max(1) as u32,
+                                sh.max(1) as u32,
+                                &mode,
+                                sensitivity,
+                            );
+                            let (ok, payload) = match res {
+                                Ok(snap) => (true, serde_json::to_value(snap).unwrap_or(Value::Null)),
+                                Err(e) => (false, json!(e)),
+                            };
+                            let _ = proxy_bg.send_event(UserEvent::WidgetReply {
+                                widget_id: wid,
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
+                    "getTheme" => {
+                        let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                        let js = format_js_resolve(
+                            req.id,
+                            true,
+                            &serde_json::to_value(palette).unwrap_or(Value::Null),
+                        );
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "getMedia" => {
+                        let snap = media_service.snapshot();
+                        let js = format_js_resolve(
+                            req.id,
+                            true,
+                            &serde_json::to_value(snap).unwrap_or(Value::Null),
+                        );
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "mediaControl" => {
+                        let action = req.params["action"].as_str().unwrap_or("");
+                        let js = match media_service.send(action) {
+                            Ok(()) => format_js_resolve(req.id, true, &json!(true)),
+                            Err(e) => format_js_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "mediaSeek" => {
+                        let seconds = req.params["seconds"].as_f64().unwrap_or(0.0);
+                        let js = match media_service.seek(seconds) {
+                            Ok(()) => format_js_resolve(req.id, true, &json!(true)),
+                            Err(e) => format_js_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "getAudioSpectrum" => {
+                        let snap = audio_service.snapshot();
+                        let js = format_js_resolve(
+                            req.id,
+                            true,
+                            &serde_json::to_value(snap).unwrap_or(Value::Null),
+                        );
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "getGpuStats" => {
+                        if !w.manifest.permissions.system_stats {
+                            let js = format_js_resolve(
+                                req.id,
+                                false,
+                                &json!("system_stats permission disabled"),
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        } else {
+                            let proxy_bg = proxy.clone();
+                            let wid = widget_id.clone();
+                            let req_id = req.id;
+                            std::thread::spawn(move || {
+                                let (ok, payload) = match execute_gpu_stats() {
+                                    Ok(v) => (true, v),
+                                    Err(e) => (false, json!(e)),
+                                };
+                                let _ = proxy_bg.send_event(UserEvent::WidgetReply {
+                                    widget_id: wid,
+                                    req_id,
+                                    ok,
+                                    payload,
+                                });
+                            });
+                        }
+                    }
+                    "getSystemStats" => {
+                        if !w.manifest.permissions.system_stats {
+                            let js = format_js_resolve(
+                                req.id,
+                                false,
+                                &json!("system_stats permission disabled"),
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        } else {
+                            let snap = sys_collector.lock().unwrap().snapshot();
+                            let js = format_js_resolve(
+                                req.id,
+                                true,
+                                &serde_json::to_value(snap).unwrap_or(Value::Null),
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
+                    "storageGet" => {
+                        if !w.manifest.permissions.storage {
+                            let js = format_js_resolve(
+                                req.id,
+                                false,
+                                &json!("storage permission disabled"),
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        } else {
+                            let key = req.params["key"].as_str().unwrap_or("");
+                            let map = read_storage_map(&w.dir);
+                            let val = map.get(key).cloned().unwrap_or(Value::Null);
+                            let js = format_js_resolve(req.id, true, &val);
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
+                    "storageGetAll" => {
+                        if !w.manifest.permissions.storage {
+                            let js = format_js_resolve(
+                                req.id,
+                                false,
+                                &json!("storage permission disabled"),
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        } else {
+                            let map = read_storage_map(&w.dir);
+                            let js = format_js_resolve(req.id, true, &Value::Object(map));
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
+                    "storageSet" => {
+                        if !w.manifest.permissions.storage {
+                            let js = format_js_resolve(
+                                req.id,
+                                false,
+                                &json!("storage permission disabled"),
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        } else {
+                            let key = req.params["key"].as_str().unwrap_or("").to_string();
+                            let val = req.params.get("value").cloned().unwrap_or(Value::Null);
+                            let mut map = read_storage_map(&w.dir);
+                            map.insert(key, val);
+                            let res = write_storage_map(&w.dir, &map);
+                            let js = match res {
+                                Ok(()) => format_js_resolve(req.id, true, &json!(true)),
+                                Err(e) => format_js_resolve(req.id, false, &json!(e)),
+                            };
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
+                    "httpGet" => {
+                        let url = req.params["url"].as_str().unwrap_or("").to_string();
+                        let perms = w.manifest.permissions.clone();
+                        let proxy_bg = proxy.clone();
+                        let wid = widget_id.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            let (ok, payload) = match execute_http_get(&url, &perms) {
+                                Ok(v) => (true, v),
+                                Err(e) => (false, json!(e)),
+                            };
+                            let _ = proxy_bg.send_event(UserEvent::WidgetReply {
+                                widget_id: wid,
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
+                    "runCommand" => {
+                        let program = req.params["program"].as_str().unwrap_or("").to_string();
+                        let args: Vec<String> = req.params["args"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let perms = w.manifest.permissions.clone();
+                        let proxy_bg = proxy.clone();
+                        let wid = widget_id.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            let (ok, payload) = match execute_shell_command(&program, &args, &perms) {
+                                Ok(v) => (true, v),
+                                Err(e) => (false, json!(e)),
+                            };
+                            let _ = proxy_bg.send_event(UserEvent::WidgetReply {
+                                widget_id: wid,
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
+                    _ => {
+                        let js = format_js_resolve(
+                            req.id,
+                            false,
+                            &json!(format!("Unknown method '{}'", req.method)),
+                        );
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::LauncherIpc { body }) => {
+                let Ok(req) = serde_json::from_str::<IpcRequest>(&body) else {
+                    return;
+                };
+                match req.method.as_str() {
+                    "startDrag" => {
+                        let _ = launcher_window.drag_window();
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "hideLauncher" => {
+                        launcher_visible = false;
+                        launcher_window.set_visible(false);
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "openWidgetsFolder" => {
+                        #[cfg(windows)]
+                        {
+                            let _ = std::process::Command::new("explorer")
+                                .arg(&widgets_root)
+                                .spawn();
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "getDesignState" => {
+                        let cfg = app_config.lock().unwrap();
+                        let payload = json!({
+                            "active_theme": cfg.theme,
+                            "grid_snap": cfg.grid_snap,
+                            "themes": all_themes(),
+                            "layouts": layout::all_presets(),
+                        });
+                        let js = format_launcher_resolve(req.id, true, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setTheme" => {
+                        let theme_id = req.params["id"].as_str().unwrap_or("aether").to_string();
+                        let palette = resolve_theme(&theme_id);
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.theme = palette.id.clone();
+                            let _ = cfg.save(&app_root);
+                        }
+                        broadcast_theme(&active_widgets, &palette);
+                        let js = format_launcher_resolve(
+                            req.id,
+                            true,
+                            &serde_json::to_value(palette).unwrap_or(Value::Null),
+                        );
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setGridSnap" => {
+                        let grid = req.params["grid"].as_u64().unwrap_or(16).min(64) as u32;
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.grid_snap = grid;
+                            let _ = cfg.save(&app_root);
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(grid));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "applyLayout" => {
+                        let preset_id = req.params["id"].as_str().unwrap_or("dual_wing");
+                        let grid = app_config.lock().unwrap().grid_snap;
+                        let (sw, sh) = win_desktop::primary_screen_size();
+                        let res = layout::apply_preset(preset_id, &widgets_root, sw, sh, grid);
+                        let js = match res {
+                            Ok(()) => {
+                                let _ = proxy.send_event(UserEvent::SyncWidgets);
+                                format_launcher_resolve(req.id, true, &json!(true))
+                            }
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "listWidgets" => {
+                        let list: Vec<WidgetManifest> = discover_widgets(&widgets_root)
+                            .into_iter()
+                            .map(|(_, m)| m)
+                            .collect();
+                        let js = format_launcher_resolve(
+                            req.id,
+                            true,
+                            &serde_json::to_value(list).unwrap_or(json!([])),
+                        );
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "getWidgetSettings" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let payload = if is_valid_widget_id(id) {
+                            Value::Object(read_storage_map(&widgets_root.join(id)))
+                        } else {
+                            json!({})
+                        };
+                        let js = format_launcher_resolve(req.id, true, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "updateWidgetSettings" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let patch = req.params.get("settings").and_then(|v| v.as_object());
+                        let res = if is_valid_widget_id(id) {
+                            let dir = widgets_root.join(id);
+                            let mut map = read_storage_map(&dir);
+                            if let Some(obj) = patch {
+                                for (k, v) in obj {
+                                    map.insert(k.clone(), v.clone());
+                                }
+                            }
+                            write_storage_map(&dir, &map).map(|()| Value::Object(map))
+                        } else {
+                            Err("Invalid widget ID".into())
+                        };
+                        let js = match res {
+                            Ok(full_map) => {
+                                if let Some(w) = active_widgets.get(id) {
+                                    let encoded = serde_json::to_string(&full_map)
+                                        .unwrap_or_else(|_| "{}".to_string());
+                                    let push_js = format!(
+                                        "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                        encoded
+                                    );
+                                    let _ = w.webview.evaluate_script(&push_js);
+                                }
+                                format_launcher_resolve(req.id, true, &full_map)
+                            }
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "toggleWidget" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let enabled = req.params["enabled"].as_bool().unwrap_or(true);
+                        if is_valid_widget_id(id) {
+                            let dir = widgets_root.join(id);
+                            if let Ok(mut m) = load_widget_manifest(&dir) {
+                                m.enabled = enabled;
+                                let _ = save_widget_manifest(&dir, &m);
+                                let _ = proxy.send_event(UserEvent::SyncWidgets);
+                            }
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "reloadWidget" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                        if let Some(w) = active_widgets.get_mut(id) {
+                            if let Ok(html) = fs::read_to_string(w.dir.join("index.html")) {
+                                w.html_hash = hash_str(&html);
+                                let _ = w.webview.load_html(&html);
+                                let _ = w.webview.evaluate_script(&theme_apply_js(&palette));
+                            }
+                        } else {
+                            let _ = proxy.send_event(UserEvent::SyncWidgets);
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "deleteWidget" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        if is_valid_widget_id(id) {
+                            let dir = widgets_root.join(id);
+                            if dir.is_dir() {
+                                let _ = fs::remove_dir_all(&dir);
+                            }
+                            let _ = proxy.send_event(UserEvent::SyncWidgets);
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "approveShell" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let cmds: Vec<String> = req.params["commands"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                                    .filter(|s| !s.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let res = if is_valid_widget_id(id) {
+                            let dir = widgets_root.join(id);
+                            load_widget_manifest(&dir).and_then(|mut m| {
+                                m.permissions.shell = cmds;
+                                save_widget_manifest(&dir, &m)
+                            })
+                        } else {
+                            Err("Invalid widget ID".into())
+                        };
+                        let js = match res {
+                            Ok(()) => {
+                                let _ = proxy.send_event(UserEvent::SyncWidgets);
+                                format_launcher_resolve(req.id, true, &json!(true))
+                            }
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "getConfig" => {
+                        let cfg = app_config.lock().unwrap();
+                        let has_key = !cfg.ai.resolved_api_key().is_empty();
+                        let payload = json!({
+                            "provider": cfg.ai.provider,
+                            "base_url": cfg.ai.base_url,
+                            "model": cfg.ai.model,
+                            "has_api_key": has_key,
+                        });
+                        let js = format_launcher_resolve(req.id, true, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "saveConfig" => {
+                        let mut cfg = app_config.lock().unwrap();
+                        if let Some(p) = req.params["provider"].as_str() {
+                            cfg.ai.provider = p.to_string();
+                        }
+                        if let Some(u) = req.params["base_url"].as_str() {
+                            if !u.is_empty() {
+                                cfg.ai.base_url = u.to_string();
+                            }
+                        }
+                        if let Some(m) = req.params["model"].as_str() {
+                            if !m.is_empty() {
+                                cfg.ai.model = m.to_string();
+                            }
+                        }
+                        if let Some(k) = req.params["api_key"].as_str() {
+                            if !k.is_empty() {
+                                cfg.ai.api_key = k.to_string();
+                            }
+                        }
+                        let res = cfg.save(&app_root);
+                        let js = match res {
+                            Ok(()) => format_launcher_resolve(req.id, true, &json!(true)),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "generateWidget" => {
+                        let prompt = req.params["prompt"].as_str().unwrap_or("").to_string();
+                        let ai_cfg = app_config.lock().unwrap().ai.clone();
+                        let root = widgets_root.clone();
+                        let proxy_bg = proxy.clone();
+                        let req_id = req.id;
+                        let (sw, sh) = win_desktop::primary_screen_size();
+
+                        std::thread::spawn(move || {
+                            let (ok, payload) =
+                                match ai::generate_and_install_widget(&ai_cfg, &root, &prompt, sw, sh)
+                                {
+                                    Ok(res) => {
+                                        let _ = proxy_bg.send_event(UserEvent::SyncWidgets);
+                                        (true, serde_json::to_value(res).unwrap_or(Value::Null))
+                                    }
+                                    Err(e) => (false, json!(e)),
+                                };
+                            let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
+                    _ => {
+                        let js = format_launcher_resolve(
+                            req.id,
+                            false,
+                            &json!(format!("Unknown launcher method '{}'", req.method)),
+                        );
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if window_id == launcher_win_id {
+                    launcher_visible = false;
+                    launcher_window.set_visible(false);
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Moved(pos),
+                ..
+            } => {
+                // Keep in-memory coordinates fresh; final grid snap & manifest write happen on WM_EXITSIZEMOVE
+                if let Some(widget_id) = window_to_widget.get(&window_id).cloned() {
+                    if let Some(w) = active_widgets.get_mut(&widget_id) {
+                        w.manifest.x = pos.x;
+                        w.manifest.y = pos.y;
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+}

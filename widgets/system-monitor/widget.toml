@@ -1,0 +1,14 @@
+id = "system-monitor"
+name = "Telemetry Core"
+x = 64
+y = 976
+width = 430
+height = 246
+enabled = true
+locked = false
+
+[permissions]
+system_stats = true
+http = false
+storage = false
+shell = []

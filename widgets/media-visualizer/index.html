@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.58);
+    --df-accent: #e8ecf2;
+    --df-accent-2: #9ca3af;
+    --df-line: rgba(255, 255, 255, 0.11);
+    --df-shadow: rgba(0, 0, 0, 0.45);
+    --df-surface: rgba(14, 16, 20, 0.78);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font-family: "Inter", "Segoe UI Variable", system-ui, sans-serif;
+  }
+
+  .wrap { width: 100%; height: 100%; padding: 4px; }
+  .card {
+    width: 100%; height: 100%;
+    padding: 8px 12px;
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+  }
+
+  .top-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .art {
+    width: 64px;
+    height: 64px;
+    border-radius: 10px;
+    overflow: hidden;
+    flex-shrink: 0;
+    border: 1px solid var(--df-line);
+    background: rgba(255, 255, 255, 0.05);
+    display: grid;
+    place-items: center;
+    cursor: grab;
+  }
+  .art:active { cursor: grabbing; }
+  .art img { width: 100%; height: 100%; object-fit: cover; display: none; }
+  .art img.visible { display: block; }
+  .art-fallback { color: var(--df-fg-muted); opacity: 0.6; }
+
+  .meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--df-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: -0.2px;
+    cursor: grab;
+  }
+  .artist {
+    font-size: 12px;
+    color: var(--df-fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .controls-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .ctrl-btn {
+    background: transparent;
+    border: none;
+    color: var(--df-fg);
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+    opacity: 0.85;
+  }
+  .ctrl-btn:hover { opacity: 1; transform: scale(1.14); }
+  .prog-hit {
+    flex: 1;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .prog-track {
+    width: 100%;
+    height: 2.5px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.22);
+    overflow: hidden;
+    transition: height 0.12s ease;
+  }
+  .prog-hit:hover .prog-track { height: 4px; }
+  .prog-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--df-accent);
+    transition: width 0.5s linear;
+  }
+  .time-lbl {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 10px;
+    color: var(--df-fg-muted);
+  }
+
+  .viz-wrap {
+    width: 100%;
+    height: 38px;
+    padding-top: 2px;
+  }
+  canvas#viz {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="top-row">
+        <div class="art" data-deskforge-drag>
+          <img id="cover" alt="" />
+          <svg id="artFallback" class="art-fallback" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </div>
+
+        <div class="meta">
+          <div class="title" id="title" data-deskforge-drag>Stille</div>
+          <div class="artist" id="artist">Kein Medium aktiv</div>
+
+          <div class="controls-row">
+            <button class="ctrl-btn" title="Zurück" onclick="mediaCmd('previous')">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+            </button>
+            <button class="ctrl-btn" title="Play / Pause" onclick="mediaCmd('toggle')">
+              <svg id="playIcon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            </button>
+            <button class="ctrl-btn" title="Weiter" onclick="mediaCmd('next')">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+            </button>
+            <div class="prog-hit" id="progHit" title="Klicken zum Spulen">
+              <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+            </div>
+            <span class="time-lbl" id="timeLbl">0:00</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="viz-wrap" data-deskforge-drag>
+        <canvas id="viz" width="372" height="38"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('viz');
+    const ctx = canvas.getContext('2d');
+    let accent = '#e8ecf2';
+    let latestAudio = { active: false, rms: 0, bands: new Array(32).fill(0) };
+    let displayBands = new Array(32).fill(0);
+
+    function syncTheme() {
+      const cs = getComputedStyle(document.documentElement);
+      accent = cs.getPropertyValue('--df-accent').trim() || '#e8ecf2';
+    }
+    window.addEventListener('deskforge:theme', syncTheme);
+    syncTheme();
+
+    function fmtTime(s) {
+      if (!s || s < 0) return '0:00';
+      const m = Math.floor(s / 60);
+      const sec = Math.floor(s % 60);
+      return `${m}:${String(sec).padStart(2, '0')}`;
+    }
+
+    let mediaState = { has_session: false, status: 'Idle', position_secs: 0, duration_secs: 0, fetchedAt: 0 };
+
+    async function mediaCmd(action) {
+      try {
+        await window.deskforge.mediaControl(action);
+        setTimeout(pollMedia, 140);
+      } catch (e) {}
+    }
+
+    document.getElementById('progHit').addEventListener('click', (e) => {
+      if (!mediaState.duration_secs || mediaState.duration_secs <= 1) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const targetSecs = frac * mediaState.duration_secs;
+      mediaState.position_secs = targetSecs;
+      mediaState.fetchedAt = performance.now();
+      renderProgress();
+      window.deskforge.mediaSeek(targetSecs).catch(() => {});
+      setTimeout(pollMedia, 250);
+    });
+
+    function renderProgress() {
+      let pos = mediaState.position_secs || 0;
+      const dur = mediaState.duration_secs || 0;
+      if (mediaState.status === 'Playing' && mediaState.fetchedAt > 0) {
+        pos += (performance.now() - mediaState.fetchedAt) / 1000;
+      }
+      if (dur > 0) pos = Math.min(pos, dur);
+      const pct = dur > 1 ? Math.min(100, (pos / dur) * 100) : 0;
+      document.getElementById('progFill').style.width = `${pct.toFixed(1)}%`;
+      document.getElementById('timeLbl').textContent = mediaState.has_session
+        ? (dur > 1 ? `${fmtTime(pos)} / ${fmtTime(dur)}` : fmtTime(pos))
+        : '—';
+    }
+
+    async function pollMedia() {
+      try {
+        const m = await window.deskforge.getMedia();
+        mediaState = { ...m, fetchedAt: performance.now() };
+        const isPlaying = m.status === 'Playing';
+        document.getElementById('title').textContent = m.has_session ? (m.title || 'Unbekannter Titel') : 'Stille';
+        document.getElementById('artist').textContent = m.has_session
+          ? ([m.artist, m.album].filter(Boolean).join(' · ') || 'Wiedergabe')
+          : 'Kein Medium aktiv';
+
+        document.getElementById('playIcon').innerHTML = isPlaying
+          ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
+          : '<path d="M8 5v14l11-7z"/>';
+
+        renderProgress();
+
+        const img = document.getElementById('cover');
+        const fb = document.getElementById('artFallback');
+        if (m.thumbnail_data_url) {
+          if (img.src !== m.thumbnail_data_url) img.src = m.thumbnail_data_url;
+          img.classList.add('visible');
+          fb.style.display = 'none';
+        } else {
+          img.classList.remove('visible');
+          fb.style.display = 'block';
+        }
+      } catch (e) {}
+    }
+
+    let audioPending = false;
+    async function pollAudio() {
+      if (audioPending) return;
+      audioPending = true;
+      try { latestAudio = await window.deskforge.getAudioSpectrum(); } catch (e) {}
+      audioPending = false;
+    }
+
+    function drawViz(t) {
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const n = 32;
+      const bands = latestAudio.bands || [];
+      const active = latestAudio.active;
+      const barW = 3;
+      const step = (w - barW) / (n - 1);
+      const midY = h * 0.5;
+
+      for (let i = 0; i < n; i++) {
+        const srcIdx = Math.abs(i - (n / 2 - 0.5)) * 1.9;
+        const idx = Math.min(n - 1, Math.floor(srcIdx));
+        const raw = active
+          ? (bands[idx] || 0)
+          : (0.06 + 0.03 * Math.sin(t * 0.002 + i * 0.35));
+
+        displayBands[i] = displayBands[i] * 0.65 + raw * 0.35;
+        const val = displayBands[i];
+        const barH = Math.max(3, val * (h * 0.94));
+        const x = i * step;
+
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = active ? (0.40 + val * 0.60) : 0.28;
+        ctx.beginPath();
+        ctx.roundRect(x, midY - barH * 0.5, barW, barH, 1.5);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1.0;
+      requestAnimationFrame(drawViz);
+    }
+
+    pollMedia();
+    setInterval(pollMedia, 900);
+    setInterval(renderProgress, 250);
+    setInterval(pollAudio, 33);
+    requestAnimationFrame(drawViz);
+  </script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.56);
+    --df-accent: #e8ecf2;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font-family: "Space Mono", Consolas, monospace;
+  }
+
+  .card {
+    width: 100%; height: 100%;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    color: var(--df-fg);
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .user-btn {
+    background: transparent;
+    border: none;
+    color: var(--df-fg);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+    cursor: pointer;
+    padding: 0;
+    border-bottom: 1px dashed transparent;
+  }
+  .user-btn:hover { border-bottom-color: var(--df-accent); }
+  .user-input {
+    display: none;
+    background: rgba(10, 12, 18, 0.78);
+    border: 1px solid var(--df-accent);
+    border-radius: 5px;
+    color: var(--df-fg);
+    font-family: inherit;
+    font-size: 11px;
+    padding: 2px 7px;
+    width: 145px;
+    outline: none;
+  }
+  .user-input.show { display: inline-block; }
+
+  .meta {
+    font-size: 10px;
+    color: var(--df-fg-muted);
+    letter-spacing: 1px;
+    cursor: grab;
+  }
+
+  .heatmap {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    grid-template-rows: repeat(7, 1fr);
+    grid-auto-flow: column;
+    gap: 3px;
+    cursor: grab;
+  }
+  .cell {
+    aspect-ratio: 1 / 1;
+    border-radius: 2.5px;
+    background: var(--df-accent);
+    opacity: 0.10;
+    transition: opacity 0.2s ease;
+  }
+  .cell.l1 { opacity: 0.30; }
+  .cell.l2 { opacity: 0.55; }
+  .cell.l3 { opacity: 0.80; }
+  .cell.l4 { opacity: 1.00; }
+
+  .foot {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--df-fg-muted);
+    cursor: grab;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div>
+        <button class="user-btn" id="userBtn" title="Klicken für GitHub-Username">@GITHUB</button>
+        <input class="user-input" id="userInput" type="text" placeholder="username + Enter" />
+      </div>
+      <span class="meta" id="streakLbl" data-deskforge-drag>STREAK 0d</span>
+    </div>
+    <div class="heatmap" id="grid" data-deskforge-drag></div>
+    <div class="foot" data-deskforge-drag>
+      <span id="totalLbl">Klick auf @GITHUB für deinen User</span>
+      <span>20W</span>
+    </div>
+  </div>
+
+  <script>
+    let username = '';
+
+    async function fetchJson(url) {
+      try {
+        if (window.deskforge && window.deskforge.httpGet) {
+          const r = await window.deskforge.httpGet(url);
+          if (r && r.status >= 200 && r.status < 300 && r.body) return JSON.parse(r.body);
+        }
+      } catch (e) {}
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    }
+
+    function renderCells(levels) {
+      const grid = document.getElementById('grid');
+      grid.innerHTML = levels.map(l => `<div class="cell${l > 0 ? ' l' + Math.min(4, l) : ''}"></div>`).join('');
+    }
+
+    async function loadContributions(user) {
+      if (!user) {
+        renderCells(new Array(140).fill(0));
+        return;
+      }
+      document.getElementById('userBtn').textContent = '@' + user.toUpperCase();
+      document.getElementById('totalLbl').textContent = 'Lädt…';
+      try {
+        const data = await fetchJson(`https://github-contributions-api.jogruber.de/v4/${encodeURIComponent(user)}?y=last`);
+        const list = Array.isArray(data.contributions) ? data.contributions : [];
+        const slice = list.slice(-140);
+        const levels = slice.map(c => Number(c.level) || 0);
+        while (levels.length < 140) levels.unshift(0);
+        renderCells(levels);
+
+        const total = slice.reduce((acc, c) => acc + (Number(c.count) || 0), 0);
+        let streak = 0;
+        for (let i = list.length - 1; i >= 0; i--) {
+          if ((Number(list[i].count) || 0) > 0) streak++;
+          else if (i < list.length - 1) break;
+        }
+        document.getElementById('totalLbl').textContent = `${total} CONTRIBUTIONS`;
+        document.getElementById('streakLbl').textContent = `STREAK ${streak}D`;
+      } catch (e) {
+        document.getElementById('totalLbl').textContent = 'User nicht gefunden';
+      }
+    }
+
+    const btn = document.getElementById('userBtn');
+    const inp = document.getElementById('userInput');
+    btn.addEventListener('click', () => {
+      btn.style.display = 'none';
+      inp.classList.add('show');
+      inp.value = username;
+      inp.focus();
+      inp.select();
+    });
+    async function commitUser() {
+      const q = inp.value.trim().replace(/^@/, '');
+      inp.classList.remove('show');
+      btn.style.display = 'inline-block';
+      if (!q || q === username) return;
+      username = q;
+      await window.deskforge.storage.set('github_user', username).catch(() => {});
+      loadContributions(username);
+    }
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') commitUser();
+      if (e.key === 'Escape') { inp.classList.remove('show'); btn.style.display = 'inline-block'; }
+    });
+    inp.addEventListener('blur', commitUser);
+
+    (async () => {
+      renderCells(new Array(140).fill(0));
+      try {
+        const saved = await window.deskforge.storage.get('github_user');
+        if (typeof saved === 'string' && saved.trim()) {
+          username = saved.trim();
+          await loadContributions(username);
+        }
+      } catch (e) {}
+      setInterval(() => { if (username) loadContributions(username); }, 30 * 60 * 1000);
+    })();
+  </script>
+</body>
+</html>

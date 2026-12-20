@@ -1,0 +1,8 @@
+/target
+/config.local.toml
+/models
+/dist
+*.zip
+widgets/*/data.json
+deskforge.exe.WebView2/
+.env
