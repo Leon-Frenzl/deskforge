@@ -471,6 +471,8 @@ fn main() {
                             if w.manifest.x != sx || w.manifest.y != sy {
                                 w.manifest.x = sx;
                                 w.manifest.y = sy;
+                                let mon = win_desktop::monitor_for_hwnd(hwnd_raw);
+                                w.manifest.monitor = Some(mon.index);
                                 let _ = save_widget_manifest(&w.dir, &w.manifest);
                             }
                             let js = format!(
@@ -561,14 +563,22 @@ fn main() {
                         let _ = proxy.send_event(UserEvent::SyncWidgets);
                     }
                     "getDepthMask" => {
-                        let sensitivity = req.params["sensitivity"].as_u64().unwrap_or(55) as u32;
+                        let sensitivity = req.params["sensitivity"].as_u64().unwrap_or(50) as u32;
                         let mode = req.params["mode"].as_str().unwrap_or("ai").to_string();
                         let pos = w
                             .window
                             .outer_position()
                             .unwrap_or(PhysicalPosition::new(w.manifest.x, w.manifest.y));
                         let size = w.window.inner_size();
-                        let (sw, sh) = win_desktop::primary_screen_size();
+                        #[cfg(windows)]
+                        let monitor = win_desktop::monitor_for_hwnd(w.hwnd);
+                        #[cfg(not(windows))]
+                        let monitor = win_desktop::monitor_for_rect(
+                            pos.x,
+                            pos.y,
+                            size.width.max(1),
+                            size.height.max(1),
+                        );
                         let dir = w.dir.clone();
                         let svc = depth_service.clone();
                         let proxy_bg = proxy.clone();
@@ -581,8 +591,7 @@ fn main() {
                                 pos.y,
                                 size.width.max(1),
                                 size.height.max(1),
-                                sw.max(1) as u32,
-                                sh.max(1) as u32,
+                                &monitor,
                                 &mode,
                                 sensitivity,
                             );
@@ -869,15 +878,82 @@ fn main() {
                         };
                         let _ = launcher_webview.evaluate_script(&js);
                     }
+                    "listMonitors" => {
+                        let mons = win_desktop::list_monitors();
+                        let js = format_launcher_resolve(
+                            req.id,
+                            true,
+                            &serde_json::to_value(mons).unwrap_or(json!([])),
+                        );
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "moveWidgetToMonitor" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let target_idx = req.params["monitor"].as_u64().unwrap_or(0) as usize;
+                        let monitors = win_desktop::list_monitors();
+                        let grid = app_config.lock().unwrap().grid_snap;
+                        if is_valid_widget_id(id) {
+                            if let Some(target_mon) = monitors.get(target_idx) {
+                                let dir = widgets_root.join(id);
+                                if let Ok(mut m) = load_widget_manifest(&dir) {
+                                    let cur_mon = win_desktop::monitor_for_rect(
+                                        m.x, m.y, m.width, m.height,
+                                    );
+                                    // Preserve relative placement ratio on the target monitor
+                                    let rel_x = (m.x - cur_mon.x) as f64 / cur_mon.width.max(1) as f64;
+                                    let rel_y = (m.y - cur_mon.y) as f64 / cur_mon.height.max(1) as f64;
+                                    let max_x = target_mon.x + (target_mon.width as i32 - m.width as i32).max(0);
+                                    let max_y = target_mon.y + (target_mon.height as i32 - m.height as i32).max(0);
+                                    let new_x = layout::snap_coord(
+                                        (target_mon.x + (rel_x * target_mon.width as f64).round() as i32)
+                                            .clamp(target_mon.x, max_x),
+                                        grid,
+                                    );
+                                    let new_y = layout::snap_coord(
+                                        (target_mon.y + (rel_y * target_mon.height as f64).round() as i32)
+                                            .clamp(target_mon.y, max_y),
+                                        grid,
+                                    );
+                                    m.x = new_x;
+                                    m.y = new_y;
+                                    m.monitor = Some(target_mon.index);
+                                    let _ = save_widget_manifest(&dir, &m);
+
+                                    if let Some(w) = active_widgets.get_mut(id) {
+                                        w.manifest.x = new_x;
+                                        w.manifest.y = new_y;
+                                        w.manifest.monitor = Some(target_mon.index);
+                                        w.window.set_outer_position(PhysicalPosition::new(new_x, new_y));
+                                        let push = format!(
+                                            "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {} }} }}));",
+                                            new_x, new_y
+                                        );
+                                        let _ = w.webview.evaluate_script(&push);
+                                    } else {
+                                        let _ = proxy.send_event(UserEvent::SyncWidgets);
+                                    }
+                                }
+                            }
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
                     "listWidgets" => {
-                        let list: Vec<WidgetManifest> = discover_widgets(&widgets_root)
+                        let list: Vec<Value> = discover_widgets(&widgets_root)
                             .into_iter()
-                            .map(|(_, m)| m)
+                            .map(|(_, m)| {
+                                let mon = win_desktop::monitor_for_rect(m.x, m.y, m.width, m.height);
+                                let mut v = serde_json::to_value(&m).unwrap_or(json!({}));
+                                if let Some(obj) = v.as_object_mut() {
+                                    obj.insert("active_monitor".into(), json!(mon.index));
+                                }
+                                v
+                            })
                             .collect();
                         let js = format_launcher_resolve(
                             req.id,
                             true,
-                            &serde_json::to_value(list).unwrap_or(json!([])),
+                            &Value::Array(list),
                         );
                         let _ = launcher_webview.evaluate_script(&js);
                     }
