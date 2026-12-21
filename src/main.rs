@@ -354,6 +354,7 @@ fn create_spotlight_window(
     #[cfg(windows)]
     {
         win_desktop::enable_glass_blur(window.hwnd());
+        win_desktop::set_glass_blur_tone(window.hwnd(), theme::is_light_palette(active_theme));
     }
 
     let init_theme = theme_apply_js(active_theme);
@@ -827,6 +828,11 @@ fn main() {
                 win_desktop::force_foreground_window(spotlight_window.hwnd());
                 spotlight_window.set_focus();
                 let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                #[cfg(windows)]
+                win_desktop::set_glass_blur_tone(
+                    spotlight_window.hwnd(),
+                    theme::is_light_palette(&palette),
+                );
                 let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
                 let _ = spotlight_webview
                     .evaluate_script("window.openSpotlight && window.openSpotlight();");

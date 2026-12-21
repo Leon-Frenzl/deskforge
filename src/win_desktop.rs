@@ -688,10 +688,10 @@ pub fn hide_window_now(_hwnd_raw: isize) {}
 #[cfg(not(windows))]
 pub fn force_foreground_window(_hwnd_raw: isize) {}
 
-/// Enables native Windows 11 rounded corners and subtle translucent acrylic blur behind
-/// a frameless transparent WebView2 window so it floats like a frosted glass HUD.
+/// Updates the Windows 11 Acrylic backdrop tint between smoked dark glass (`light = false`)
+/// and frosted porcelain light glass (`light = true`) so Spotlight always matches the active theme.
 #[cfg(windows)]
-pub fn enable_glass_blur(hwnd_raw: isize) {
+pub fn set_glass_blur_tone(hwnd_raw: isize, light: bool) {
     #[repr(C)]
     struct AccentPolicy {
         accent_state: u32,
@@ -713,6 +713,43 @@ pub fn enable_glass_blur(hwnd_raw: isize) {
             lp_proc_name: *const u8,
         ) -> *const core::ffi::c_void;
     }
+
+    let hwnd_ptr = hwnd_raw as *mut core::ffi::c_void;
+    unsafe {
+        let user32 = GetModuleHandleA(b"user32.dll\0".as_ptr());
+        if !user32.is_null() {
+            let proc = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
+            if !proc.is_null() {
+                type SetWcaFn = unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut WindowCompositionAttribData,
+                ) -> i32;
+                let set_wca: SetWcaFn = std::mem::transmute(proc);
+                let mut policy = AccentPolicy {
+                    accent_state: 4, // ACCENT_ENABLE_ACRYLICBLURBEHIND
+                    accent_flags: 2,
+                    // AABBGGRR: light frosted porcelain vs dark smoked glass
+                    gradient_color: if light { 0xD4FC_FAFA } else { 0x5212_0E0B },
+                    animation_id: 0,
+                };
+                let mut data = WindowCompositionAttribData {
+                    attrib: 19, // WCA_ACCENT_POLICY
+                    pv_data: &mut policy as *mut AccentPolicy as *mut core::ffi::c_void,
+                    cb_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = set_wca(hwnd_ptr, &mut data);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_glass_blur_tone(_hwnd_raw: isize, _light: bool) {}
+
+/// Enables native Windows 11 rounded corners and subtle translucent acrylic blur behind
+/// a frameless transparent WebView2 window so it floats like a frosted glass HUD.
+#[cfg(windows)]
+pub fn enable_glass_blur(hwnd_raw: isize) {
     #[link(name = "dwmapi")]
     unsafe extern "system" {
         fn DwmSetWindowAttribute(
@@ -742,32 +779,8 @@ pub fn enable_glass_blur(hwnd_raw: isize) {
             &no_border as *const u32 as *const core::ffi::c_void,
             std::mem::size_of::<u32>() as u32,
         );
-
-        let user32 = GetModuleHandleA(b"user32.dll\0".as_ptr());
-        if !user32.is_null() {
-            let proc = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
-            if !proc.is_null() {
-                type SetWcaFn = unsafe extern "system" fn(
-                    *mut core::ffi::c_void,
-                    *mut WindowCompositionAttribData,
-                ) -> i32;
-                let set_wca: SetWcaFn = std::mem::transmute(proc);
-                // ACCENT_ENABLE_ACRYLICBLURBEHIND (4) with subtle dark smoked glass tint
-                let mut policy = AccentPolicy {
-                    accent_state: 4,
-                    accent_flags: 2,
-                    gradient_color: 0x4812_0E0B,
-                    animation_id: 0,
-                };
-                let mut data = WindowCompositionAttribData {
-                    attrib: 19, // WCA_ACCENT_POLICY
-                    pv_data: &mut policy as *mut AccentPolicy as *mut core::ffi::c_void,
-                    cb_data: std::mem::size_of::<AccentPolicy>(),
-                };
-                let _ = set_wca(hwnd_ptr, &mut data);
-            }
-        }
     }
+    set_glass_blur_tone(hwnd_raw, false);
 }
 
 #[cfg(not(windows))]
