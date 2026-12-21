@@ -407,16 +407,6 @@ fn main() {
         win_desktop::set_taskbar_visible(false);
     }
     win_desktop::start_taskbar_watchdog();
-    {
-        let proxy_win = proxy.clone();
-        win_desktop::start_win_key_interceptor(move || {
-            let p = proxy_win.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(35));
-                let _ = p.send_event(UserEvent::ToggleSpotlight);
-            });
-        });
-    }
 
     // Register WM_EXITSIZEMOVE callback for crisp grid snapping on drag release
     {
@@ -482,15 +472,17 @@ fn main() {
         }));
     }
 
-    // Global Hotkeys: Ctrl+Alt+W (Studio), Alt+Space (Spotlight), Alt+D (Desktop-Peek)
+    // Global Hotkeys: Ctrl+Alt+W (Studio), Alt+Space & F24 (Spotlight), Alt+D (Desktop-Peek)
     let hotkey_manager = GlobalHotKeyManager::new().ok();
     let launcher_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyW);
     let spotlight_hotkey = HotKey::new(Some(Modifiers::ALT), Code::Space);
     let spotlight_fallback_hotkey =
         HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
+    let spotlight_f24_hotkey = HotKey::new(None, Code::F24);
     let peek_hotkey = HotKey::new(Some(Modifiers::ALT), Code::KeyD);
     let peek_fallback_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyD);
     let mut active_spotlight_hk_id = spotlight_hotkey.id();
+    let f24_hk_id = spotlight_f24_hotkey.id();
     let mut active_peek_hk_id = peek_hotkey.id();
     if let Some(ref mgr) = hotkey_manager {
         if let Err(e) = mgr.register(launcher_hotkey) {
@@ -506,6 +498,9 @@ fn main() {
             } else {
                 active_spotlight_hk_id = spotlight_fallback_hotkey.id();
             }
+        }
+        if let Err(e) = mgr.register(spotlight_f24_hotkey) {
+            eprintln!("[deskforge] could not register F24 hotkey: {}", e);
         }
         if let Err(e) = mgr.register(peek_hotkey) {
             eprintln!(
@@ -528,7 +523,7 @@ fn main() {
             }
             if event.id == hk_id {
                 let _ = proxy_hk.send_event(UserEvent::ToggleLauncher);
-            } else if event.id == active_spotlight_hk_id {
+            } else if event.id == active_spotlight_hk_id || event.id == f24_hk_id {
                 let _ = proxy_hk.send_event(UserEvent::ToggleSpotlight);
             } else if event.id == active_peek_hk_id {
                 let _ = proxy_hk.send_event(UserEvent::TogglePeek);
