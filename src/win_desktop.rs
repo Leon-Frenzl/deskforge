@@ -1,6 +1,8 @@
 use serde::Serialize;
 use std::path::PathBuf;
 #[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::sync::{Mutex, OnceLock};
 #[cfg(windows)]
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -408,22 +410,27 @@ pub fn get_wallpaper_for_monitor(_mon: &MonitorRect) -> Result<PathBuf, String> 
     Err("Nur unter Windows unterstützt".into())
 }
 
-/// Shows or hides the Windows taskbar on primary and all secondary monitors.
-/// Uses `SW_SHOWNOACTIVATE` when showing so it never steals keyboard focus from DeskForge.
 #[cfg(windows)]
-pub fn set_taskbar_visible(visible: bool) {
+static TASKBAR_HIDE_DESIRED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+fn apply_taskbar_visibility(visible: bool, only_if_needed: bool) {
     let cmd = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
     unsafe {
         if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
             if !tray.0.is_null() {
-                let _ = ShowWindow(tray, cmd);
+                if !only_if_needed || IsWindowVisible(tray).as_bool() != visible {
+                    let _ = ShowWindow(tray, cmd);
+                }
             }
         }
         let mut sec = HWND::default();
         loop {
             match FindWindowExW(None, sec, w!("Shell_SecondaryTrayWnd"), None) {
                 Ok(h) if !h.0.is_null() => {
-                    let _ = ShowWindow(h, cmd);
+                    if !only_if_needed || IsWindowVisible(h).as_bool() != visible {
+                        let _ = ShowWindow(h, cmd);
+                    }
                     sec = h;
                 }
                 _ => break,
@@ -432,8 +439,137 @@ pub fn set_taskbar_visible(visible: bool) {
     }
 }
 
+/// Shows or hides the Windows taskbar on primary and all secondary monitors.
+/// Uses `SW_SHOWNOACTIVATE` when showing so it never steals keyboard focus from DeskForge.
+#[cfg(windows)]
+pub fn set_taskbar_visible(visible: bool) {
+    TASKBAR_HIDE_DESIRED.store(!visible, Ordering::SeqCst);
+    apply_taskbar_visibility(visible, false);
+}
+
 #[cfg(not(windows))]
 pub fn set_taskbar_visible(_visible: bool) {}
+
+/// Starts a lightweight background watchdog that immediately re-hides the Windows taskbar
+/// if explorer.exe attempts to reveal it (e.g. after notifications or fullscreen exit).
+#[cfg(windows)]
+pub fn start_taskbar_watchdog() {
+    std::thread::spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if TASKBAR_HIDE_DESIRED.load(Ordering::Relaxed) {
+            apply_taskbar_visibility(false, true);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_taskbar_watchdog() {}
+
+#[cfg(windows)]
+static ON_SOLO_WIN_KEY: OnceLock<Box<dyn Fn() + Send + Sync + 'static>> = OnceLock::new();
+#[cfg(windows)]
+static WIN_KEY_DOWN: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static WIN_COMBO_USED: AtomicBool = AtomicBool::new(false);
+
+/// Installs a low-level keyboard hook that suppresses the Windows Start Menu when the
+/// Windows key is pressed alone (while `hide_taskbar` is active) and invokes `on_solo_win`
+/// (e.g. to open the DeskForge App-Launcher). All `Win+<Key>` combos (Win+Shift+S, Win+V,
+/// Win+E, Win+L, etc.) continue working normally.
+#[cfg(windows)]
+pub fn start_win_key_interceptor<F>(on_solo_win: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, MSG, SetWindowsHookExW,
+        TranslateMessage, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    };
+
+    let _ = ON_SOLO_WIN_KEY.set(Box::new(on_solo_win));
+
+    unsafe extern "system" fn ll_keyboard_proc(
+        code: i32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if code >= 0 && TASKBAR_HIDE_DESIRED.load(Ordering::Relaxed) && lparam.0 != 0 {
+            let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+            let vk = kb.vkCode;
+            let msg = wparam.0 as u32;
+            let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+            const VK_LWIN: u32 = 0x5B;
+            const VK_RWIN: u32 = 0x5C;
+            const VK_DUMMY_MASK: u16 = 0xE8; // Unassigned VK used to suppress Start Menu without breaking Win+combos
+
+            if vk == VK_LWIN || vk == VK_RWIN {
+                if is_down {
+                    if !WIN_KEY_DOWN.swap(true, Ordering::SeqCst) {
+                        WIN_COMBO_USED.store(false, Ordering::SeqCst);
+                    }
+                } else if is_up {
+                    let was_down = WIN_KEY_DOWN.swap(false, Ordering::SeqCst);
+                    let had_combo = WIN_COMBO_USED.swap(false, Ordering::SeqCst);
+                    if was_down && !had_combo {
+                        // Inject an unassigned keystroke before Win-up so Windows suppresses the Start Menu
+                        let inputs = [
+                            INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: VIRTUAL_KEY(VK_DUMMY_MASK),
+                                        ..Default::default()
+                                    },
+                                },
+                            },
+                            INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: VIRTUAL_KEY(VK_DUMMY_MASK),
+                                        dwFlags: KEYEVENTF_KEYUP,
+                                        ..Default::default()
+                                    },
+                                },
+                            },
+                        ];
+                        unsafe {
+                            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+                        }
+                        if let Some(cb) = ON_SOLO_WIN_KEY.get() {
+                            cb();
+                        }
+                    }
+                }
+            } else if is_down && vk != VK_DUMMY_MASK as u32 && WIN_KEY_DOWN.load(Ordering::Relaxed) {
+                WIN_COMBO_USED.store(true, Ordering::SeqCst);
+            }
+        }
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    std::thread::spawn(|| unsafe {
+        let Ok(_hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) else {
+            return;
+        };
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_win_key_interceptor<F>(_on_solo_win: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+}
 
 /// Reliably brings a DeskForge overlay window (e.g. Spotlight) to the foreground and gives it
 /// keyboard focus even when another process (like the Windows taskbar) currently holds focus.
