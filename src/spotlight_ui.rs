@@ -376,6 +376,63 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     opacity: 0.72;
     white-space: nowrap;
   }
+
+  /* Frosted Porcelain Light Mode (auto-applied on bright/white wallpapers) */
+  body.light-theme .hud {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.76) 0%, rgba(248, 249, 252, 0.66) 100%);
+    border-color: rgba(20, 22, 26, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+  }
+  body.light-theme #query,
+  body.light-theme .title {
+    text-shadow: none;
+  }
+  body.light-theme .prompt-glyph {
+    filter: none;
+  }
+  body.light-theme .fpill:hover,
+  body.light-theme .row:hover,
+  body.light-theme .act:hover {
+    background: rgba(20, 22, 26, 0.055);
+  }
+  body.light-theme .fpill.active,
+  body.light-theme .row.selected {
+    background: rgba(20, 22, 26, 0.085);
+    border-color: rgba(20, 22, 26, 0.12);
+  }
+  body.light-theme .row.selected .tag {
+    background: rgba(20, 22, 26, 0.06);
+    border-color: rgba(20, 22, 26, 0.14);
+  }
+  body.light-theme .ico {
+    background: rgba(20, 22, 26, 0.045);
+    border-color: rgba(20, 22, 26, 0.10);
+  }
+  body.light-theme .ico.has-img {
+    background: transparent;
+    border-color: transparent;
+  }
+  body.light-theme .ico img {
+    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.16));
+  }
+  body.light-theme .results::-webkit-scrollbar-thumb {
+    background: rgba(20, 22, 26, 0.18);
+  }
+  body.light-theme .footer {
+    background: rgba(20, 22, 26, 0.035);
+    border-top-color: rgba(20, 22, 26, 0.10);
+  }
+  body.light-theme .row.confirming,
+  body.light-theme .act.danger:hover,
+  body.light-theme .act.confirming {
+    color: #b91c1c;
+    background: rgba(220, 38, 38, 0.12);
+    border-color: rgba(220, 38, 38, 0.35);
+  }
+  body.light-theme .row.confirming .sub,
+  body.light-theme .row.confirming .tag {
+    color: #b91c1c;
+  }
 </style>
 </head>
 <body>
@@ -943,6 +1000,20 @@ window.openSpotlight = async () => {
   updateResults();
   setTimeout(() => { input.focus(); input.select(); }, 20);
 };
+
+function syncLightMode(theme) {
+  const fg = (theme && theme.fg) || getComputedStyle(document.documentElement).getPropertyValue('--df-fg').trim();
+  const hex = fg.replace('#', '');
+  if (hex.length === 6) {
+    const r = parseInt(hex.slice(0, 2), 16) / 255;
+    const g = parseInt(hex.slice(2, 4), 16) / 255;
+    const b = parseInt(hex.slice(4, 6), 16) / 255;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    document.body.classList.toggle('light-theme', lum < 0.38);
+  }
+}
+window.addEventListener('deskforge:theme', (e) => syncLightMode(e.detail));
+syncLightMode(window.__deskforgeTheme);
 
 window.openSpotlight();
 </script>

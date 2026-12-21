@@ -679,6 +679,11 @@ pub fn resolve_theme(id: &str) -> ThemePalette {
 
 /// Generates a tiny JS snippet that applies `--df-*` CSS custom properties onto `:root`
 /// and dispatches a `deskforge:theme` event so Canvas/SVG widgets can update live.
+pub fn is_light_palette(theme: &ThemePalette) -> bool {
+    let (r, g, b) = parse_hex_rgb(&theme.fg);
+    rel_lum(r, g, b) < 0.25
+}
+
 pub fn theme_apply_js(theme: &ThemePalette) -> String {
     let payload = serde_json::to_string(theme).unwrap_or_else(|_| "{}".to_string());
     let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
