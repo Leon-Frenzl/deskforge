@@ -58,7 +58,6 @@ pub struct DepthService {
     ai_saliency_cache: Option<CachedSaliency>,
     mask_cache: Option<CachedMask>,
     onnx_env: Option<Environment>,
-    onnx_session: Option<Session>,
 }
 
 pub type SharedDepthService = Arc<Mutex<DepthService>>;
@@ -71,7 +70,6 @@ impl DepthService {
             ai_saliency_cache: None,
             mask_cache: None,
             onnx_env: None,
-            onnx_session: None,
         }
     }
 
@@ -300,26 +298,13 @@ impl DepthService {
         target_w: u32,
         target_h: u32,
     ) -> Result<GrayImage, String> {
-        if self.onnx_session.is_none() {
-            let model_path = self.ensure_model_downloaded()?;
-            if self.onnx_env.is_none() {
-                let env = ort::init()
-                    .with_name("deskforge")
-                    .build()
-                    .map_err(|e| format!("ONNX init error: {}", e))?;
-                self.onnx_env = Some(env);
-            }
-            let env = self.onnx_env.as_ref().unwrap();
-            let threads = std::thread::available_parallelism()
-                .map(|n| n.get().min(8))
-                .unwrap_or(4);
-            let session = Session::builder(env)
-                .map_err(|e| format!("ONNX Session builder error: {}", e))?
-                .with_intra_threads(threads)
-                .map_err(|e| format!("ONNX threads error: {}", e))?
-                .commit_from_file(&model_path)
-                .map_err(|e| format!("ONNX model load error: {}", e))?;
-            self.onnx_session = Some(session);
+        let model_path = self.ensure_model_downloaded()?;
+        if self.onnx_env.is_none() {
+            let env = ort::init()
+                .with_name("deskforge")
+                .build()
+                .map_err(|e| format!("ONNX init error: {}", e))?;
+            self.onnx_env = Some(env);
         }
 
         let size = MODEL_INPUT_SIZE as usize;
@@ -354,54 +339,72 @@ impl DepthService {
                 input[2 * plane + idx] = (b as f32 / 255.0 - 0.406) / 0.225;
             }
         }
+        drop(letterboxed);
+        drop(fitted);
 
-        let input_tensor = Tensor::from_array(([1usize, 3, size, size], input))
-            .map_err(|e| format!("ONNX tensor error: {}", e))?;
+        // Run ONNX session in a tight scope and drop immediately afterwards to free ~450 MB RAM
+        let cropped_mask = {
+            let env = self.onnx_env.as_ref().unwrap();
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get().min(8))
+                .unwrap_or(4);
+            let mut session = Session::builder(env)
+                .map_err(|e| format!("ONNX Session builder error: {}", e))?
+                .with_intra_threads(threads)
+                .map_err(|e| format!("ONNX threads error: {}", e))?
+                .commit_from_file(&model_path)
+                .map_err(|e| format!("ONNX model load error: {}", e))?;
 
-        let session = self.onnx_session.as_mut().unwrap();
-        let outputs = session
-            .run(ort::inputs![input_tensor])
-            .map_err(|e| format!("ONNX inference error: {}", e))?;
+            let input_tensor = Tensor::from_array(([1usize, 3, size, size], input))
+                .map_err(|e| format!("ONNX tensor error: {}", e))?;
 
-        // BiRefNet outputs the final high-res prediction in the last output tensor (or outputs[0] if single)
-        let out_idx = outputs.len().saturating_sub(1);
-        let (_shape, out_data) = outputs[out_idx]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| format!("ONNX output extract error: {}", e))?;
+            let outputs = session
+                .run(ort::inputs![input_tensor])
+                .map_err(|e| format!("ONNX inference error: {}", e))?;
 
-        if out_data.len() < plane {
-            return Err("Unerwartete BiRefNet-Ausgabegröße".into());
-        }
+            let out_idx = outputs.len().saturating_sub(1);
+            let (_shape, out_data) = outputs[out_idx]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| format!("ONNX output extract error: {}", e))?;
 
-        // Auto-detect logits vs post-sigmoid probabilities
-        let mut min_v = f32::INFINITY;
-        let mut max_v = f32::NEG_INFINITY;
-        for y in pad_y..(pad_y + fit_h) {
-            for x in pad_x..(pad_x + fit_w) {
-                let v = out_data[y as usize * size + x as usize];
-                if v < min_v {
-                    min_v = v;
-                }
-                if v > max_v {
-                    max_v = v;
+            if out_data.len() < plane {
+                return Err("Unerwartete BiRefNet-Ausgabegröße".into());
+            }
+
+            // Auto-detect logits vs post-sigmoid probabilities
+            let mut min_v = f32::INFINITY;
+            let mut max_v = f32::NEG_INFINITY;
+            for y in pad_y..(pad_y + fit_h) {
+                for x in pad_x..(pad_x + fit_w) {
+                    let v = out_data[y as usize * size + x as usize];
+                    if v < min_v {
+                        min_v = v;
+                    }
+                    if v > max_v {
+                        max_v = v;
+                    }
                 }
             }
-        }
-        let needs_sigmoid = min_v < -0.05 || max_v > 1.05;
+            let needs_sigmoid = min_v < -0.05 || max_v > 1.05;
 
-        let mut cropped_mask = GrayImage::new(fit_w, fit_h);
-        for y in 0..fit_h {
-            for x in 0..fit_w {
-                let raw = out_data[(y + pad_y) as usize * size + (x + pad_x) as usize];
-                let prob = if needs_sigmoid {
-                    1.0 / (1.0 + (-raw).exp())
-                } else {
-                    raw
+            let mut mask = GrayImage::new(fit_w, fit_h);
+            for y in 0..fit_h {
+                for x in 0..fit_w {
+                    let raw = out_data[(y + pad_y) as usize * size + (x + pad_x) as usize];
+                    let prob = if needs_sigmoid {
+                        1.0 / (1.0 + (-raw).exp())
+                    } else {
+                        raw
+                    }
+                    .clamp(0.0, 1.0);
+                    mask.put_pixel(x, y, Luma([(prob * 255.0).round() as u8]));
                 }
-                .clamp(0.0, 1.0);
-                cropped_mask.put_pixel(x, y, Luma([(prob * 255.0).round() as u8]));
             }
-        }
+            mask
+        };
+
+        // Immediately return freed ONNX runtime pages to Windows
+        crate::win_desktop::trim_working_set();
 
         let upscaled = image::imageops::resize(
             &cropped_mask,
