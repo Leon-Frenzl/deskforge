@@ -396,6 +396,349 @@ pub fn theme_apply_js(theme: &ThemePalette) -> String {
     )
 }
 
+fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
+    let s = hex.trim().trim_start_matches('#');
+    if s.len() >= 6 {
+        let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(200);
+        let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(140);
+        let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(155);
+        return (r, g, b);
+    }
+    (200, 140, 155)
+}
+
+fn parse_surface_rgb(surface: &str) -> (u8, u8, u8) {
+    let inner = surface
+        .trim()
+        .trim_start_matches("rgba(")
+        .trim_start_matches("rgb(")
+        .trim_end_matches(')');
+    let nums: Vec<u8> = inner
+        .split(',')
+        .take(3)
+        .filter_map(|p| p.trim().parse::<u8>().ok())
+        .collect();
+    if nums.len() == 3 {
+        (nums[0], nums[1], nums[2])
+    } else {
+        (14, 16, 20)
+    }
+}
+
+/// Syncs DeskForge's active wallpaper/theme palette (and current wallpaper preview)
+/// into `<app_root>/chrome-theme/` and `<app_root>/chrome-newtab/` whenever those folders exist.
+pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
+    let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
+    let (fr, fg_c, fb) = parse_hex_rgb(&theme.fg);
+
+    // 1. Update Chrome UI theme manifest.json
+    let theme_dir = app_root.join("chrome-theme");
+    if theme_dir.is_dir() {
+        let frame = [sr.saturating_sub(2), sg.saturating_sub(2), sb.saturating_sub(2)];
+        let frame_inact = [sr.saturating_sub(4), sg.saturating_sub(4), sb.saturating_sub(4)];
+        let toolbar = [sr.saturating_add(8), sg.saturating_add(7), sb.saturating_add(8)];
+        let omnibox = [sr.saturating_add(1), sg.saturating_add(1), sb.saturating_add(1)];
+        let bg_tab = [sr.saturating_add(2), sg.saturating_add(1), sb.saturating_add(2)];
+        let manifest = serde_json::json!({
+            "manifest_version": 3,
+            "name": format!("DeskForge — {}", theme.name),
+            "version": "1.0.0",
+            "description": "Live wallpaper-derived Chrome theme synced by DeskForge.",
+            "theme": {
+                "colors": {
+                    "frame": frame,
+                    "frame_inactive": frame_inact,
+                    "frame_incognito": [10, 8, 12],
+                    "frame_incognito_inactive": [8, 6, 10],
+                    "toolbar": toolbar,
+                    "tab_text": [fr, fg_c, fb],
+                    "tab_background_text": [
+                        ((fr as u16 * 62 + sr as u16 * 38) / 100) as u8,
+                        ((fg_c as u16 * 62 + sg as u16 * 38) / 100) as u8,
+                        ((fb as u16 * 62 + sb as u16 * 38) / 100) as u8
+                    ],
+                    "background_tab": bg_tab,
+                    "background_tab_inactive": frame_inact,
+                    "bookmark_text": [
+                        ((fr as u16 * 82 + ar as u16 * 18) / 100) as u8,
+                        ((fg_c as u16 * 82 + ag as u16 * 18) / 100) as u8,
+                        ((fb as u16 * 82 + ab as u16 * 18) / 100) as u8
+                    ],
+                    "toolbar_button_icon": [
+                        ((fr as u16 * 75 + ar as u16 * 25) / 100) as u8,
+                        ((fg_c as u16 * 75 + ag as u16 * 25) / 100) as u8,
+                        ((fb as u16 * 75 + ab as u16 * 25) / 100) as u8
+                    ],
+                    "omnibox_background": omnibox,
+                    "omnibox_text": [fr, fg_c, fb],
+                    "ntp_background": frame,
+                    "ntp_text": [fr, fg_c, fb],
+                    "ntp_link": [ar, ag, ab],
+                    "ntp_header": toolbar
+                }
+            }
+        });
+        if let Ok(pretty) = serde_json::to_string_pretty(&manifest) {
+            let _ = std::fs::write(theme_dir.join("manifest.json"), pretty);
+        }
+    }
+
+    // 2. Update Chrome New Tab theme.js + wallpaper.jpg
+    let ntp_dir = app_root.join("chrome-newtab");
+    if ntp_dir.is_dir() {
+        let mut has_wallpaper = false;
+        #[cfg(windows)]
+        {
+            let mons = crate::win_desktop::list_monitors();
+            if let Some(primary) = mons.first() {
+                if let Ok(wp_path) = crate::win_desktop::get_wallpaper_for_monitor(primary) {
+                    let dst_wp = ntp_dir.join("wallpaper.jpg");
+                    let needs_copy = match (
+                        std::fs::metadata(&wp_path).and_then(|m| m.modified()),
+                        std::fs::metadata(&dst_wp).and_then(|m| m.modified()),
+                    ) {
+                        (Ok(src_t), Ok(dst_t)) => src_t > dst_t,
+                        _ => true,
+                    };
+                    if needs_copy {
+                        if let Ok(img) = image::ImageReader::open(&wp_path)
+                            .and_then(|r| r.with_guessed_format())
+                            .map_err(|_| ())
+                            .and_then(|r| r.decode().map_err(|_| ()))
+                        {
+                            let resized = img.thumbnail(1920, 1080);
+                            if resized.save(&dst_wp).is_ok() {
+                                has_wallpaper = true;
+                            }
+                        }
+                    } else if dst_wp.is_file() {
+                        has_wallpaper = true;
+                    }
+                }
+            }
+        }
+
+        let payload = serde_json::json!({
+            "id": theme.id,
+            "name": theme.name,
+            "fg": theme.fg,
+            "fg_muted": theme.fg_muted,
+            "accent": theme.accent,
+            "accent_2": theme.accent_2,
+            "accent_glow": theme.accent_glow,
+            "line": theme.line,
+            "shadow": theme.shadow,
+            "surface": theme.surface,
+            "bg_hex": format!("#{:02x}{:02x}{:02x}", sr.saturating_sub(2), sg.saturating_sub(2), sb.saturating_sub(2)),
+            "accent_rgb": [ar, ag, ab],
+            "surface_rgb": [sr, sg, sb],
+            "has_wallpaper": has_wallpaper,
+        });
+        let js = format!(
+            "// Auto-generated live by DeskForge\nwindow.DESKFORGE_LIVE_THEME = {};\n",
+            serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into())
+        );
+        let _ = std::fs::write(ntp_dir.join("theme.js"), js);
+    }
+
+    // 3. Also sync Starship, Windows Terminal, and Fastfetch if present
+    sync_starship_theme(theme);
+    sync_windows_terminal_theme(theme);
+    sync_fastfetch_theme(theme);
+}
+
+fn update_starship_toml_accent(raw: &str, accent_hex: &str) -> String {
+    let mut section = String::new();
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed.to_string();
+            out.push(line.to_string());
+            continue;
+        }
+        if section == "[directory]" && trimmed.starts_with("style = ") {
+            out.push(format!("style = \"bold {}\"", accent_hex));
+        } else if section == "[character]" && trimmed.starts_with("success_symbol = ") {
+            out.push(format!("success_symbol = \"[❯](bold {})\"", accent_hex));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    let mut joined = out.join("\n");
+    if raw.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn sync_starship_theme(theme: &ThemePalette) {
+    let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) else {
+        return;
+    };
+    let path = PathBuf::from(home).join(".config").join("starship.toml");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let updated = update_starship_toml_accent(&raw, &theme.accent);
+    if updated != raw {
+        let _ = std::fs::write(&path, updated);
+    }
+}
+
+fn update_wt_settings_json(raw: &str, theme: &ThemePalette) -> Option<String> {
+    let mut root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let schemes = root.get_mut("schemes")?.as_array_mut()?;
+    let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
+
+    let bg_hex = format!(
+        "#{:02X}{:02X}{:02X}",
+        sr.saturating_sub(2),
+        sg.saturating_sub(2),
+        sb.saturating_sub(2)
+    );
+    let sel_hex = format!(
+        "#{:02X}{:02X}{:02X}",
+        sr.saturating_add(ar / 5),
+        sg.saturating_add(ag / 5),
+        sb.saturating_add(ab / 5)
+    );
+    let acc_hex = theme.accent.to_uppercase();
+    let fg_hex = theme.fg.to_uppercase();
+
+    let mut changed = false;
+    for scheme in schemes.iter_mut() {
+        let is_df = scheme
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|n| n == "DeskForge Obsidian")
+            .unwrap_or(false);
+        if is_df {
+            if let Some(obj) = scheme.as_object_mut() {
+                obj.insert("background".into(), serde_json::Value::String(bg_hex.clone()));
+                obj.insert("foreground".into(), serde_json::Value::String(fg_hex.clone()));
+                obj.insert("cursorColor".into(), serde_json::Value::String(acc_hex.clone()));
+                obj.insert(
+                    "selectionBackground".into(),
+                    serde_json::Value::String(sel_hex.clone()),
+                );
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return None;
+    }
+    serde_json::to_string_pretty(&root).ok()
+}
+
+#[cfg(windows)]
+fn sync_windows_terminal_theme(theme: &ThemePalette) {
+    let Ok(local_app_data) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let pkgs = PathBuf::from(local_app_data).join("Packages");
+    let Ok(entries) = std::fs::read_dir(&pkgs) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if !name_str.starts_with("Microsoft.WindowsTerminal") {
+            continue;
+        }
+        let settings_path = entry.path().join("LocalState").join("settings.json");
+        let Ok(raw) = std::fs::read_to_string(&settings_path) else {
+            continue;
+        };
+        if let Some(updated) = update_wt_settings_json(&raw, theme) {
+            let tmp_path = settings_path.with_extension("json.df-tmp");
+            if std::fs::write(&tmp_path, updated).is_ok() {
+                let _ = std::fs::rename(&tmp_path, &settings_path);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn sync_windows_terminal_theme(_theme: &ThemePalette) {}
+
+fn update_fastfetch_json(raw: &str, theme: &ThemePalette) -> Option<String> {
+    let mut root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
+    let track_hex = format!(
+        "#{:02x}{:02x}{:02x}",
+        sr.saturating_add(ar / 6),
+        sg.saturating_add(ag / 6),
+        sb.saturating_add(ab / 6)
+    );
+
+    if let Some(disp) = root.get_mut("display").and_then(|v| v.as_object_mut()) {
+        if let Some(colors) = disp.get_mut("color").and_then(|v| v.as_object_mut()) {
+            colors.insert("keys".into(), serde_json::Value::String(theme.accent.clone()));
+            colors.insert("title".into(), serde_json::Value::String(theme.fg.clone()));
+        }
+        if let Some(bar_colors) = disp
+            .get_mut("bar")
+            .and_then(|b| b.get_mut("color"))
+            .and_then(|v| v.as_object_mut())
+        {
+            bar_colors.insert(
+                "elapsed".into(),
+                serde_json::Value::String(theme.accent.clone()),
+            );
+            bar_colors.insert("total".into(), serde_json::Value::String(track_hex));
+        }
+    }
+
+    if let Some(mods) = root.get_mut("modules").and_then(|v| v.as_array_mut()) {
+        let title_fmt = format!(
+            "{{#1;38;2;{};{};{}}}{{user-name}}{{#38;2;94;77;85}}@{{#38;2;244;239;241}}{{host-name}}{{#}}",
+            ar, ag, ab
+        );
+        let sep_fmt = format!(
+            "{{#38;2;{};{};{}}}─────────────────────────────────────────{{#}}",
+            sr.saturating_add(ar / 6),
+            sg.saturating_add(ag / 6),
+            sb.saturating_add(ab / 6)
+        );
+        for m in mods.iter_mut() {
+            if let Some(obj) = m.as_object_mut() {
+                match obj.get("type").and_then(|v| v.as_str()) {
+                    Some("title") => {
+                        obj.insert("format".into(), serde_json::Value::String(title_fmt.clone()));
+                    }
+                    Some("custom") => {
+                        obj.insert("format".into(), serde_json::Value::String(sep_fmt.clone()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    serde_json::to_string_pretty(&root).ok()
+}
+
+fn sync_fastfetch_theme(theme: &ThemePalette) {
+    let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) else {
+        return;
+    };
+    let path = PathBuf::from(home)
+        .join(".config")
+        .join("fastfetch")
+        .join("config.jsonc");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    if let Some(updated) = update_fastfetch_json(&raw, theme) {
+        let _ = std::fs::write(&path, updated);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +759,33 @@ mod tests {
         assert!(js.contains("--df-accent"));
         assert!(js.contains("#88c0d0"));
         assert!(js.contains("deskforge:theme"));
+    }
+
+    #[test]
+    fn starship_sync_updates_directory_and_character_accent() {
+        let sample = "[directory]\nstyle = \"bold #112233\"\n\n[character]\nsuccess_symbol = \"[❯](bold #112233)\"\nerror_symbol = \"[❯](bold #e06c75)\"\n";
+        let out = update_starship_toml_accent(sample, "#88c0d0");
+        assert!(out.contains("style = \"bold #88c0d0\""));
+        assert!(out.contains("success_symbol = \"[❯](bold #88c0d0)\""));
+        assert!(out.contains("error_symbol = \"[❯](bold #e06c75)\""));
+    }
+
+    #[test]
+    fn wt_sync_updates_only_deskforge_obsidian() {
+        let sample = r##"{"schemes":[{"name":"Other","cursorColor":"#000000"},{"name":"DeskForge Obsidian","background":"#000000","foreground":"#ffffff","cursorColor":"#111111","selectionBackground":"#222222"}]}"##;
+        let nord = resolve_theme("nord");
+        let updated = update_wt_settings_json(sample, &nord).expect("should update");
+        assert!(updated.contains("#88C0D0"));
+        assert!(updated.contains("\"name\": \"Other\""));
+        assert!(updated.contains("#000000"));
+    }
+
+    #[test]
+    fn fastfetch_sync_updates_keys_and_ansi_title() {
+        let sample = r##"{"display":{"color":{"keys":"#111111","title":"#ffffff"},"bar":{"color":{"elapsed":"#111111","total":"#222222"}}},"modules":[{"type":"title","format":"old"},{"type":"custom","format":"old"}]}"##;
+        let nord = resolve_theme("nord");
+        let updated = update_fastfetch_json(sample, &nord).expect("should update");
+        assert!(updated.contains("\"keys\": \"#88c0d0\""));
+        assert!(updated.contains("38;2;136;192;208"));
     }
 }

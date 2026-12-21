@@ -125,6 +125,9 @@ pub struct AppConfig {
     /// Grid snap size in pixels (0 = disabled, default = 16)
     #[serde(default = "default_grid_snap")]
     pub grid_snap: u32,
+    /// Hide the Windows taskbar while DeskForge is running (auto-restored on exit)
+    #[serde(default)]
+    pub hide_taskbar: bool,
 }
 
 fn default_theme_id() -> String {
@@ -140,6 +143,7 @@ impl Default for AppConfig {
             ai: AiConfig::default(),
             theme: default_theme_id(),
             grid_snap: default_grid_snap(),
+            hide_taskbar: false,
         }
     }
 }

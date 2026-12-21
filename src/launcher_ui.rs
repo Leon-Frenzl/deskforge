@@ -557,7 +557,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
         <div id="layoutGrid" class="layout-grid"></div>
 
         <div class="group-title">Snap-to-Grid beim Verschieben</div>
-        <div class="grid-row">
+        <div class="grid-row" style="margin-bottom: 14px;">
           <div>
             <div style="font-weight:600; font-size:12.5px;">Ausrichtungs-Raster</div>
             <div class="hint">Rastet Widgets beim Loslassen sauber auf exakten Fluchtlinien ein.</div>
@@ -566,6 +566,18 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
             <button data-grid="0" onclick="setGrid(0)">Aus</button>
             <button data-grid="16" onclick="setGrid(16)">16 px</button>
             <button data-grid="24" onclick="setGrid(24)">24 px</button>
+          </div>
+        </div>
+
+        <div class="group-title">Windows-Taskbar & App-Launcher</div>
+        <div class="grid-row">
+          <div>
+            <div style="font-weight:600; font-size:12.5px;">Windows-Taskbar</div>
+            <div class="hint">Blendet die Taskbar komplett aus (wird beim Beenden automatisch wiederhergestellt). App-Launcher: <b>Alt+Space</b>.</div>
+          </div>
+          <div class="seg" id="taskbarSeg">
+            <button data-hidden="false" onclick="setTaskbar(false)">Sichtbar</button>
+            <button data-hidden="true" onclick="setTaskbar(true)">Ausblenden</button>
           </div>
         </div>
         <div id="designStatus" class="banner ok"></div>
@@ -792,6 +804,10 @@ async function loadDesign() {
   document.querySelectorAll('#gridSeg button').forEach(b => {
     b.classList.toggle('active', Number(b.dataset.grid) === Number(state.grid_snap));
   });
+
+  document.querySelectorAll('#taskbarSeg button').forEach(b => {
+    b.classList.toggle('active', (b.dataset.hidden === 'true') === !!state.hide_taskbar);
+  });
 }
 
 function flashDesign(msg) {
@@ -817,6 +833,12 @@ async function setGrid(grid) {
   await call('setGridSnap', { grid });
   await loadDesign();
   flashDesign(grid === 0 ? 'Grid-Snap deaktiviert.' : `Grid-Snap auf ${grid} px gestellt.`);
+}
+
+async function setTaskbar(hidden) {
+  await call('setTaskbarHidden', { hidden });
+  await loadDesign();
+  flashDesign(hidden ? 'Windows-Taskbar ausgeblendet (Alt+Space für App-Launcher).' : 'Windows-Taskbar wieder eingeblendet.');
 }
 
 async function refreshWidgets() {

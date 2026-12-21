@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "DeskForge — Wallpaper Auto",
+  "version": "1.0.0",
+  "description": "Live wallpaper-derived Chrome theme synced automatically by DeskForge.",
+  "theme": {
+    "colors": {
+      "frame": [15, 10, 13],
+      "frame_inactive": [12, 8, 10],
+      "frame_incognito": [10, 8, 12],
+      "frame_incognito_inactive": [8, 6, 10],
+      "toolbar": [24, 16, 20],
+      "tab_text": [244, 246, 250],
+      "tab_background_text": [154, 146, 152],
+      "background_tab": [18, 12, 16],
+      "background_tab_inactive": [12, 8, 10],
+      "bookmark_text": [224, 210, 218],
+      "toolbar_button_icon": [216, 194, 204],
+      "omnibox_background": [16, 11, 14],
+      "omnibox_text": [244, 246, 250],
+      "ntp_background": [15, 10, 13],
+      "ntp_text": [244, 246, 250],
+      "ntp_link": [212, 131, 151],
+      "ntp_header": [24, 16, 20]
+    }
+  }
+}
