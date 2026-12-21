@@ -15,12 +15,463 @@ pub struct ThemePalette {
     pub surface: String,
 }
 
+/// Linearized WCAG 2.1 relative luminance for 8-bit sRGB channels (0.0 = black, 1.0 = white).
+fn rel_lum(r: u8, g: u8, b: u8) -> f64 {
+    let lin = |c: u8| -> f64 {
+        let s = c as f64 / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+fn contrast_ratio(l1: f64, l2: f64) -> f64 {
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
+    let rf = r as f64 / 255.0;
+    let gf = g as f64 / 255.0;
+    let bf = b as f64 / 255.0;
+    let max_c = rf.max(gf).max(bf);
+    let min_c = rf.min(gf).min(bf);
+    let l = (max_c + min_c) * 0.5;
+    let d = max_c - min_c;
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max_c - min_c)
+    } else {
+        d / (max_c + min_c)
+    };
+    let h = if (max_c - rf).abs() < 1e-6 {
+        60.0 * (((gf - bf) / d).rem_euclid(6.0))
+    } else if (max_c - gf).abs() < 1e-6 {
+        60.0 * (((bf - rf) / d) + 2.0)
+    } else {
+        60.0 * (((rf - gf) / d) + 4.0)
+    };
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
+    let s = s.clamp(0.0, 1.0);
+    let l = l.clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let h_prime = (h.rem_euclid(360.0)) / 60.0;
+    let x = c * (1.0 - (h_prime % 2.0 - 1.0).abs());
+    let (r1, g1, b1) = match h_prime as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c * 0.5;
+    (
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+/// Adjusts an accent color's lightness in HSL so it achieves strong WCAG contrast against the
+/// wallpaper's background luminance (`bg_lum`), darkening on light wallpapers and lifting on
+/// dark/mid-tone wallpapers while preserving the original hue.
+fn tune_accent_for_bg(rgb: (u8, u8, u8), bg_lum: f64, is_light_bg: bool, target_cr: f64) -> (u8, u8, u8) {
+    let (h, mut s, mut l) = rgb_to_hsl(rgb.0, rgb.1, rgb.2);
+    // Keep focal accents vivid without becoming neon-garish
+    if s > 0.12 {
+        s = s.clamp(0.48, 0.86);
+    }
+    // Start in an aesthetically pleasing band for the background polarity
+    l = if is_light_bg {
+        l.clamp(0.24, 0.48)
+    } else {
+        l.clamp(0.56, 0.88)
+    };
+
+    for _ in 0..24 {
+        let cand = hsl_to_rgb(h, s, l);
+        let cr = contrast_ratio(rel_lum(cand.0, cand.1, cand.2), bg_lum);
+        if cr >= target_cr {
+            return cand;
+        }
+        if is_light_bg {
+            l = (l - 0.03).max(0.16);
+        } else {
+            l = (l + 0.035).min(0.95);
+            // If lifting toward cream/white on a bright mid-tone bg (like orange), gently soften saturation
+            if l > 0.82 {
+                s = (s * 0.90).max(0.18);
+            }
+        }
+    }
+    hsl_to_rgb(h, s, l)
+}
+
+/// Extracts a perceptually balanced, WCAG-contrast-safe `ThemePalette` from any wallpaper image.
+/// - Measures perimeter/widget-region luminance separately from center subjects so light/white
+///   wallpapers automatically switch to dark ink + rich deep accents, while dark/mid-tone
+///   wallpapers (e.g. orange, slate, night) keep crisp off-white typography + lifted accents.
+/// - Uses 160x90 sampling + 24 hue buckets + vivid focal-pop detection so even small iconic
+///   accents (e.g. 0.4% crimson horns on a B&W/white wallpaper) are extracted cleanly instead
+///   of falling back to grayscale, while truly B&W wallpapers stay pure monochrome.
+pub fn extract_theme_from_image(img: &image::DynamicImage) -> ThemePalette {
+    use image::imageops::FilterType;
+
+    const W: u32 = 160;
+    const H: u32 = 90;
+    let small = img.resize_exact(W, H, FilterType::Triangle).to_rgba8();
+
+    // 24 hue buckets (15 deg each)
+    let mut bucket_score = [0.0f64; 24];
+    let mut bucket_r = [0.0f64; 24];
+    let mut bucket_g = [0.0f64; 24];
+    let mut bucket_b = [0.0f64; 24];
+    let mut bucket_w = [0.0f64; 24];
+    let mut bucket_vivid_px = [0u32; 24];
+    let mut bucket_total_px = [0u32; 24];
+
+    let mut bg_lum_sum = 0.0f64;
+    let mut bg_r_sum = 0.0f64;
+    let mut bg_g_sum = 0.0f64;
+    let mut bg_b_sum = 0.0f64;
+    let mut bg_weight_sum = 0.0f64;
+    let mut perim_light_px = 0.0f64;
+    let mut perim_px = 0.0f64;
+
+    let mut dark_r = 0.0f64;
+    let mut dark_g = 0.0f64;
+    let mut dark_b = 0.0f64;
+    let mut dark_count = 0.0f64;
+    let total_px = (W * H) as f64;
+
+    for (x, y, px) in small.enumerate_pixels() {
+        let [r, g, b, _] = px.0;
+        let rl = rel_lum(r, g, b);
+
+        // Widgets live primarily along the left/right 28% and top 20% margins
+        let in_perimeter = x < (W * 28 / 100)
+            || x >= (W * 72 / 100)
+            || y < (H * 20 / 100)
+            || y >= (H * 85 / 100);
+        let region_w = if in_perimeter { 3.0 } else { 1.0 };
+
+        bg_lum_sum += rl * region_w;
+        bg_r_sum += r as f64 * region_w;
+        bg_g_sum += g as f64 * region_w;
+        bg_b_sum += b as f64 * region_w;
+        bg_weight_sum += region_w;
+
+        if in_perimeter {
+            perim_px += 1.0;
+            if rl > 0.55 {
+                perim_light_px += 1.0;
+            }
+        }
+
+        if rl < 0.14 {
+            dark_r += r as f64;
+            dark_g += g as f64;
+            dark_b += b as f64;
+            dark_count += 1.0;
+        }
+
+        let rf = r as f64 / 255.0;
+        let gf = g as f64 / 255.0;
+        let bf = b as f64 / 255.0;
+        let max_c = rf.max(gf).max(bf);
+        let min_c = rf.min(gf).min(bf);
+        let delta = max_c - min_c;
+        let sat = if max_c > 0.001 { delta / max_c } else { 0.0 };
+
+        // Skip grays, near-black shadows, and blown-out white highlights
+        if sat < 0.22 || max_c < 0.14 || (max_c > 0.97 && sat < 0.28) {
+            continue;
+        }
+
+        let hue = if delta < 1e-6 {
+            0.0
+        } else if (max_c - rf).abs() < 1e-6 {
+            60.0 * (((gf - bf) / delta).rem_euclid(6.0))
+        } else if (max_c - gf).abs() < 1e-6 {
+            60.0 * (((bf - rf) / delta) + 2.0)
+        } else {
+            60.0 * (((rf - gf) / delta) + 4.0)
+        };
+
+        let bi = ((hue / 15.0).floor() as usize).min(23);
+        bucket_total_px[bi] += 1;
+        let is_vivid = sat >= 0.52 && max_c >= 0.26;
+        if is_vivid {
+            bucket_vivid_px[bi] += 1;
+        }
+
+        // Strongly reward vivid focal colors (sat^4) over large dull skin/beige regions
+        let val_bonus = (1.0 - (max_c - 0.55).abs() * 0.75).max(0.2);
+        let vivid_mult = if is_vivid { 2.6 } else { 0.45 };
+        let weight = sat * sat * sat * sat * val_bonus * vivid_mult;
+        bucket_score[bi] += weight;
+        bucket_r[bi] += r as f64 * weight;
+        bucket_g[bi] += g as f64 * weight;
+        bucket_b[bi] += b as f64 * weight;
+        bucket_w[bi] += weight;
+    }
+
+    let bg_lum = if bg_weight_sum > 0.0 {
+        bg_lum_sum / bg_weight_sum
+    } else {
+        0.15
+    };
+    let bg_r = (bg_r_sum / bg_weight_sum.max(1.0)).round().clamp(0.0, 255.0) as u8;
+    let bg_g = (bg_g_sum / bg_weight_sum.max(1.0)).round().clamp(0.0, 255.0) as u8;
+    let bg_b = (bg_b_sum / bg_weight_sum.max(1.0)).round().clamp(0.0, 255.0) as u8;
+    let light_ratio = if perim_px > 0.0 {
+        perim_light_px / perim_px
+    } else {
+        0.0
+    };
+
+    // Perceptual crossover: >0.44 linearized relative lum (~sRGB #B5B5B5) or >=65% bright margins
+    let is_light_bg = bg_lum > 0.44 || light_ratio > 0.65;
+
+    // Pick strongest hue bucket for accent 1, and strongest well-separated bucket for accent 2
+    let mut best1 = 0usize;
+    for i in 1..24 {
+        if bucket_score[i] > bucket_score[best1] {
+            best1 = i;
+        }
+    }
+
+    let mut best2 = (best1 + 4) % 24;
+    let mut best2_score = -1.0f64;
+    for i in 0..24 {
+        let dist = ((i as i32 - best1 as i32).abs()).min(24 - (i as i32 - best1 as i32).abs());
+        if dist >= 3 && bucket_score[i] > best2_score {
+            best2_score = bucket_score[i];
+            best2 = i;
+        }
+    }
+
+    // Percentage-based monochrome vs focal-pop check:
+    // - Vivid focal pop color: >= 0.10% vivid pixels (>= 15 px at 160x90, e.g. crimson oni horns!)
+    // - Broad chromatic color: >= 1.5% chromatic pixels in winning bucket
+    let vivid_pct = bucket_vivid_px[best1] as f64 / total_px;
+    let total_pct = bucket_total_px[best1] as f64 / total_px;
+    let is_monochrome = vivid_pct < 0.0010 && total_pct < 0.015;
+
+    let (c1, c2) = if is_monochrome {
+        if is_light_bg {
+            ((28u8, 32u8, 40u8), (92u8, 100u8, 114u8))
+        } else {
+            ((234u8, 238u8, 244u8), (160u8, 168u8, 180u8))
+        }
+    } else {
+        let raw1 = (
+            (bucket_r[best1] / bucket_w[best1].max(1e-6)).round().clamp(0.0, 255.0) as u8,
+            (bucket_g[best1] / bucket_w[best1].max(1e-6)).round().clamp(0.0, 255.0) as u8,
+            (bucket_b[best1] / bucket_w[best1].max(1e-6)).round().clamp(0.0, 255.0) as u8,
+        );
+        let p1 = tune_accent_for_bg(raw1, bg_lum, is_light_bg, 3.8);
+
+        let raw2 = if bucket_w[best2] > (bucket_w[best1] * 0.12) {
+            (
+                (bucket_r[best2] / bucket_w[best2]).round().clamp(0.0, 255.0) as u8,
+                (bucket_g[best2] / bucket_w[best2]).round().clamp(0.0, 255.0) as u8,
+                (bucket_b[best2] / bucket_w[best2]).round().clamp(0.0, 255.0) as u8,
+            )
+        } else {
+            let (h1, s1, l1) = rgb_to_hsl(p1.0, p1.1, p1.2);
+            hsl_to_rgb((h1 + 24.0) % 360.0, (s1 * 0.85).max(0.22), l1)
+        };
+        let p2 = tune_accent_for_bg(raw2, bg_lum, is_light_bg, 3.2);
+        (p1, p2)
+    };
+
+    build_wallpaper_palette(bg_r, bg_g, bg_b, is_light_bg, c1, c2, dark_r, dark_g, dark_b, dark_count)
+}
+
+fn build_wallpaper_palette(
+    bg_r: u8,
+    bg_g: u8,
+    bg_b: u8,
+    is_light_bg: bool,
+    c1: (u8, u8, u8),
+    c2: (u8, u8, u8),
+    dark_r: f64,
+    dark_g: f64,
+    dark_b: f64,
+    dark_count: f64,
+) -> ThemePalette {
+    let blend = |base: u8, tint: u8, t: f64| -> u8 {
+        ((base as f64) * (1.0 - t) + (tint as f64) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+
+    let (fg, fg_muted, line, shadow, surface) = if is_light_bg {
+        let fr = blend(20, c1.0, 0.05);
+        let fg_g = blend(22, c1.1, 0.05);
+        let fb = blend(26, c1.2, 0.05);
+        let sr = blend(248, bg_r, 0.15);
+        let sg = blend(249, bg_g, 0.15);
+        let sb = blend(252, bg_b, 0.15);
+        (
+            format!("#{:02x}{:02x}{:02x}", fr, fg_g, fb),
+            format!("rgba({}, {}, {}, 0.66)", fr, fg_g, fb),
+            format!("rgba({}, {}, {}, 0.16)", fr, fg_g, fb),
+            "rgba(255, 255, 255, 0.65)".to_string(),
+            format!("rgba({}, {}, {}, 0.86)", sr, sg, sb),
+        )
+    } else {
+        let fr = blend(246, c1.0, 0.05);
+        let fg_g = blend(248, c1.1, 0.05);
+        let fb = blend(252, c1.2, 0.05);
+        let (sr, sg, sb) = if dark_count > 5.0 {
+            (
+                ((dark_r / dark_count) * 0.35).round().clamp(10.0, 26.0) as u8,
+                ((dark_g / dark_count) * 0.35).round().clamp(10.0, 26.0) as u8,
+                ((dark_b / dark_count) * 0.35).round().clamp(12.0, 30.0) as u8,
+            )
+        } else {
+            (14, 16, 20)
+        };
+        (
+            format!("#{:02x}{:02x}{:02x}", fr, fg_g, fb),
+            format!("rgba({}, {}, {}, 0.68)", fr, fg_g, fb),
+            "rgba(255, 255, 255, 0.16)".to_string(),
+            "rgba(0, 0, 0, 0.42)".to_string(),
+            format!("rgba({}, {}, {}, 0.80)", sr, sg, sb),
+        )
+    };
+
+    ThemePalette {
+        id: "wallpaper".into(),
+        name: "Wallpaper Auto".into(),
+        fg,
+        fg_muted,
+        accent: format!("#{:02x}{:02x}{:02x}", c1.0, c1.1, c1.2),
+        accent_2: format!("#{:02x}{:02x}{:02x}", c2.0, c2.1, c2.2),
+        accent_glow: format!("rgba({}, {}, {}, 0.42)", c1.0, c1.1, c1.2),
+        line,
+        shadow,
+        surface,
+    }
+}
+
+/// Adapts a global `wallpaper` ThemePalette to the exact wallpaper region behind a specific widget
+/// `(x, y, w, h)` on its monitor. Keeps the global accent hue cohesive across the entire desktop,
+/// while flipping local text/lines (`fg`, `fg_muted`, `line`, `shadow`) and accent lightness
+/// whenever a widget sits over a contrasting patch (e.g. Haiku over a dark subject on a white wallpaper).
+pub fn adapt_palette_for_widget_rect(
+    base: &ThemePalette,
+    wp_small: &image::RgbaImage,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: u32,
+    mon_h: u32,
+    wx: i32,
+    wy: i32,
+    ww: u32,
+    wh: u32,
+) -> ThemePalette {
+    if base.id != "wallpaper" || mon_w == 0 || mon_h == 0 {
+        return base.clone();
+    }
+    let img_w = wp_small.width() as f64;
+    let img_h = wp_small.height() as f64;
+    if img_w < 2.0 || img_h < 2.0 {
+        return base.clone();
+    }
+
+    let rx0 = ((wx - mon_x) as f64 / mon_w as f64).clamp(0.0, 1.0);
+    let ry0 = ((wy - mon_y) as f64 / mon_h as f64).clamp(0.0, 1.0);
+    let rx1 = ((wx - mon_x + ww as i32) as f64 / mon_w as f64).clamp(0.0, 1.0);
+    let ry1 = ((wy - mon_y + wh as i32) as f64 / mon_h as f64).clamp(0.0, 1.0);
+
+    let x0 = (rx0 * img_w).floor().clamp(0.0, img_w - 1.0) as u32;
+    let y0 = (ry0 * img_h).floor().clamp(0.0, img_h - 1.0) as u32;
+    let x1 = (rx1 * img_w).ceil().clamp((x0 + 1) as f64, img_w) as u32;
+    let y1 = (ry1 * img_h).ceil().clamp((y0 + 1) as f64, img_h) as u32;
+
+    let mut lum_sum = 0.0f64;
+    let mut r_sum = 0.0f64;
+    let mut g_sum = 0.0f64;
+    let mut b_sum = 0.0f64;
+    let mut count = 0.0f64;
+
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let [r, g, b, _] = wp_small.get_pixel(px, py).0;
+            lum_sum += rel_lum(r, g, b);
+            r_sum += r as f64;
+            g_sum += g as f64;
+            b_sum += b as f64;
+            count += 1.0;
+        }
+    }
+    if count < 1.0 {
+        return base.clone();
+    }
+
+    let local_lum = lum_sum / count;
+    let local_is_light = local_lum > 0.42;
+    let lr = (r_sum / count).round().clamp(0.0, 255.0) as u8;
+    let lg = (g_sum / count).round().clamp(0.0, 255.0) as u8;
+    let lb = (b_sum / count).round().clamp(0.0, 255.0) as u8;
+
+    let base_c1 = parse_hex_rgb(&base.accent);
+    let base_c2 = parse_hex_rgb(&base.accent_2);
+    let (_, s1, _) = rgb_to_hsl(base_c1.0, base_c1.1, base_c1.2);
+    let (c1, c2) = if s1 < 0.12 {
+        if local_is_light {
+            ((28u8, 32u8, 40u8), (92u8, 100u8, 114u8))
+        } else {
+            ((234u8, 238u8, 244u8), (160u8, 168u8, 180u8))
+        }
+    } else {
+        (
+            tune_accent_for_bg(base_c1, local_lum, local_is_light, 3.8),
+            tune_accent_for_bg(base_c2, local_lum, local_is_light, 3.2),
+        )
+    };
+
+    let mut out = build_wallpaper_palette(lr, lg, lb, local_is_light, c1, c2, 0.0, 0.0, 0.0, 0.0);
+    out.surface = base.surface.clone();
+    out
+}
+
+/// Loads a cached 160x90 RGBA thumbnail of the active Windows wallpaper for fast per-widget sampling.
+#[cfg(windows)]
+pub fn load_wallpaper_thumbnail_for_monitor(mon: &crate::win_desktop::MonitorRect) -> Option<image::RgbaImage> {
+    use image::imageops::FilterType;
+    let path = crate::win_desktop::get_wallpaper_for_monitor(mon).ok()?;
+    let img = image::ImageReader::open(&path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    Some(img.resize_exact(160, 90, FilterType::Triangle).to_rgba8())
+}
+
+#[cfg(not(windows))]
+pub fn load_wallpaper_thumbnail_for_monitor(_mon: &crate::win_desktop::MonitorRect) -> Option<image::RgbaImage> {
+    None
+}
+
 /// Reads the user's active Windows wallpaper path (`SPI_GETDESKWALLPAPER`),
 /// downsamples it quickly, and extracts a cohesive palette (fg, fg_muted, accent, accent_2, glow, line, shadow)
 /// so all widgets blend seamlessly with the wallpaper.
 #[cfg(windows)]
 fn extract_wallpaper_theme() -> Option<ThemePalette> {
-    use image::imageops::FilterType;
     use windows::Win32::UI::WindowsAndMessaging::{
         SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     };
@@ -53,153 +504,7 @@ fn extract_wallpaper_theme() -> Option<ThemePalette> {
         .ok()?
         .decode()
         .ok()?;
-    let small = img.resize_exact(96, 54, FilterType::Triangle).to_rgba8();
-
-    // 12 hue buckets (30 deg each) to pick two distinct, harmonious vibrant accent colors
-    let mut bucket_score = [0.0f64; 12];
-    let mut bucket_r = [0.0f64; 12];
-    let mut bucket_g = [0.0f64; 12];
-    let mut bucket_b = [0.0f64; 12];
-    let mut bucket_w = [0.0f64; 12];
-
-    let mut lum_sum = 0.0f64;
-    let mut total_px = 0.0f64;
-    let mut dark_r = 0.0f64;
-    let mut dark_g = 0.0f64;
-    let mut dark_b = 0.0f64;
-    let mut dark_count = 0.0f64;
-
-    for px in small.pixels() {
-        let [r, g, b, _] = px.0;
-        let rf = r as f64 / 255.0;
-        let gf = g as f64 / 255.0;
-        let bf = b as f64 / 255.0;
-
-        let lum = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
-        lum_sum += lum;
-        total_px += 1.0;
-
-        if lum < 0.35 {
-            dark_r += r as f64;
-            dark_g += g as f64;
-            dark_b += b as f64;
-            dark_count += 1.0;
-        }
-
-        let max_c = rf.max(gf).max(bf);
-        let min_c = rf.min(gf).min(bf);
-        let delta = max_c - min_c;
-        let sat = if max_c > 0.001 { delta / max_c } else { 0.0 };
-
-        if sat < 0.16 || lum < 0.08 || lum > 0.94 {
-            continue;
-        }
-
-        let hue = if delta < 1e-6 {
-            0.0
-        } else if (max_c - rf).abs() < 1e-6 {
-            60.0 * (((gf - bf) / delta).rem_euclid(6.0))
-        } else if (max_c - gf).abs() < 1e-6 {
-            60.0 * (((bf - rf) / delta) + 2.0)
-        } else {
-            60.0 * (((rf - gf) / delta) + 4.0)
-        };
-
-        let bi = ((hue / 30.0).floor() as usize).min(11);
-        let weight = sat * sat * (1.0 - (lum - 0.52).abs() * 1.1).max(0.1);
-        bucket_score[bi] += weight;
-        bucket_r[bi] += r as f64 * weight;
-        bucket_g[bi] += g as f64 * weight;
-        bucket_b[bi] += b as f64 * weight;
-        bucket_w[bi] += weight;
-    }
-
-    let avg_lum = if total_px > 0.0 {
-        lum_sum / total_px
-    } else {
-        0.25
-    };
-    let is_light_bg = avg_lum > 0.62;
-
-    // Pick strongest hue bucket for accent 1, and strongest non-adjacent bucket for accent 2
-    let mut best1 = 0usize;
-    for i in 1..12 {
-        if bucket_score[i] > bucket_score[best1] {
-            best1 = i;
-        }
-    }
-
-    let mut best2 = (best1 + 2) % 12;
-    let mut best2_score = -1.0f64;
-    for i in 0..12 {
-        let dist = ((i as i32 - best1 as i32).abs()).min(12 - (i as i32 - best1 as i32).abs());
-        if dist >= 2 && bucket_score[i] > best2_score {
-            best2_score = bucket_score[i];
-            best2 = i;
-        }
-    }
-
-    let total_sat_weight: f64 = bucket_w.iter().sum();
-    let is_monochrome = total_sat_weight < (total_px * 0.008);
-
-    let (c1, c2) = if is_monochrome {
-        // Pure monochrome/grayscale wallpaper -> crisp silver & warm slate tones (never baby-blue!)
-        ((232u8, 236u8, 242u8), (156u8, 163u8, 175u8))
-    } else {
-        let normalize_rgb = |bi: usize, fallback: (u8, u8, u8)| -> (u8, u8, u8) {
-            if bucket_w[bi] <= 0.01 {
-                return fallback;
-            }
-            let mut r = (bucket_r[bi] / bucket_w[bi]).round() as u8;
-            let mut g = (bucket_g[bi] / bucket_w[bi]).round() as u8;
-            let mut b = (bucket_b[bi] / bucket_w[bi]).round() as u8;
-
-            let l = 0.2126 * (r as f32 / 255.0)
-                + 0.7152 * (g as f32 / 255.0)
-                + 0.0722 * (b as f32 / 255.0);
-            if l < 0.48 {
-                r = r.saturating_add(65);
-                g = g.saturating_add(65);
-                b = b.saturating_add(65);
-            }
-            (r, g, b)
-        };
-
-        let p1 = normalize_rgb(best1, (226, 232, 240));
-        let p2 = normalize_rgb(
-            best2,
-            (
-                p1.0.saturating_add(28),
-                p1.1.saturating_add(24),
-                p1.2.saturating_add(36),
-            ),
-        );
-        (p1, p2)
-    };
-
-    // Derive cohesive dark matte surface tinted subtly from the wallpaper's own darkest tones
-    let (sr, sg, sb) = if dark_count > 5.0 {
-        let dr = ((dark_r / dark_count) * 0.35).round().clamp(10.0, 26.0) as u8;
-        let dg = ((dark_g / dark_count) * 0.35).round().clamp(10.0, 26.0) as u8;
-        let db = ((dark_b / dark_count) * 0.35).round().clamp(12.0, 30.0) as u8;
-        (dr, dg, db)
-    } else {
-        (14, 16, 20)
-    };
-
-    let _ = is_light_bg;
-    Some(ThemePalette {
-        id: "wallpaper".into(),
-        name: "Wallpaper Auto".into(),
-        fg: "#f4f6fa".into(),
-        fg_muted: "rgba(244, 246, 250, 0.58)".into(),
-        accent: format!("#{:02x}{:02x}{:02x}", c1.0, c1.1, c1.2),
-        accent_2: format!("#{:02x}{:02x}{:02x}", c2.0, c2.1, c2.2),
-        accent_glow: format!("rgba({}, {}, {}, 0.45)", c1.0, c1.1, c1.2),
-        line: "rgba(255, 255, 255, 0.11)".into(),
-        shadow: "rgba(0, 0, 0, 0.45)".into(),
-        surface: format!("rgba({}, {}, {}, 0.78)", sr, sg, sb),
-    })
+    Some(extract_theme_from_image(&img))
 }
 
 #[cfg(not(windows))]
@@ -376,6 +681,12 @@ pub fn resolve_theme(id: &str) -> ThemePalette {
 /// and dispatches a `deskforge:theme` event so Canvas/SVG widgets can update live.
 pub fn theme_apply_js(theme: &ThemePalette) -> String {
     let payload = serde_json::to_string(theme).unwrap_or_else(|_| "{}".to_string());
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
+    let accent_fg = if rel_lum(ar, ag, ab) < 0.34 {
+        "#ffffff"
+    } else {
+        "#101216"
+    };
     format!(
         r#"(() => {{
   const t = {payload};
@@ -384,6 +695,7 @@ pub fn theme_apply_js(theme: &ThemePalette) -> String {
     r.style.setProperty('--df-fg', t.fg);
     r.style.setProperty('--df-fg-muted', t.fg_muted);
     r.style.setProperty('--df-accent', t.accent);
+    r.style.setProperty('--df-accent-fg', '{accent_fg}');
     r.style.setProperty('--df-accent-2', t.accent_2);
     r.style.setProperty('--df-accent-glow', t.accent_glow);
     r.style.setProperty('--df-line', t.line);
@@ -787,5 +1099,69 @@ mod tests {
         let updated = update_fastfetch_json(sample, &nord).expect("should update");
         assert!(updated.contains("\"keys\": \"#88c0d0\""));
         assert!(updated.contains("38;2;136;192;208"));
+    }
+
+    #[test]
+    fn wallpaper_auto_switches_to_dark_ink_and_crimson_on_white_bg() {
+        let mut buf = image::RgbaImage::from_pixel(96, 54, image::Rgba([252, 252, 252, 255]));
+        // Small crimson accent (like oni horns, ~2.5% of image)
+        for y in 6..18 {
+            for x in 42..53 {
+                buf.put_pixel(x, y, image::Rgba([195, 24, 34, 255]));
+            }
+        }
+        let img = image::DynamicImage::ImageRgba8(buf);
+        let p = extract_theme_from_image(&img);
+        let (fr, fg, fb) = parse_hex_rgb(&p.fg);
+        let (ar, ag, ab) = parse_hex_rgb(&p.accent);
+        assert!(
+            contrast_ratio(rel_lum(fr, fg, fb), rel_lum(252, 252, 252)) >= 7.0,
+            "expected dark ink fg on white bg, got {}",
+            p.fg
+        );
+        assert!(
+            ar > ag.saturating_add(60) && ar > ab.saturating_add(60),
+            "expected crimson accent, got {}",
+            p.accent
+        );
+        assert!(
+            contrast_ratio(rel_lum(ar, ag, ab), rel_lum(252, 252, 252)) >= 3.5,
+            "expected high-contrast accent on white bg, got {}",
+            p.accent
+        );
+    }
+
+    #[test]
+    fn wallpaper_auto_keeps_crisp_light_ink_on_orange_bg() {
+        let buf = image::RgbaImage::from_pixel(96, 54, image::Rgba([218, 128, 42, 255]));
+        let img = image::DynamicImage::ImageRgba8(buf);
+        let p = extract_theme_from_image(&img);
+        let (fr, fg, fb) = parse_hex_rgb(&p.fg);
+        assert!(
+            rel_lum(fr, fg, fb) > 0.85,
+            "expected light off-white fg on orange bg, got {}",
+            p.fg
+        );
+    }
+
+    #[test]
+    fn wallpaper_auto_monochrome_light_and_dark() {
+        let white_img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            96,
+            54,
+            image::Rgba([245, 245, 245, 255]),
+        ));
+        let pw = extract_theme_from_image(&white_img);
+        let (wr, wg, wb) = parse_hex_rgb(&pw.fg);
+        assert!(rel_lum(wr, wg, wb) < 0.05, "expected dark fg on white B&W: {}", pw.fg);
+
+        let gray_img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            96,
+            54,
+            image::Rgba([128, 128, 128, 255]),
+        ));
+        let pg = extract_theme_from_image(&gray_img);
+        let (gr, gg, gb) = parse_hex_rgb(&pg.fg);
+        assert!(rel_lum(gr, gg, gb) > 0.85, "expected light fg on mid-gray B&W: {}", pg.fg);
     }
 }

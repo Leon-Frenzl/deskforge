@@ -418,8 +418,7 @@ fn sync_widgets(
         }
     }
 
-    let theme_js = theme_apply_js(active_theme);
-
+    let mut wp_cache: HashMap<usize, Option<image::RgbaImage>> = HashMap::new();
     // Add new or update existing widgets
     for (id, (dir, manifest)) in wanted {
         if let Some(w) = active.get_mut(&id) {
@@ -436,13 +435,45 @@ fn sync_widgets(
                 if new_hash != w.html_hash {
                     let url = deskforge_url(&format!("/widgets/{}/index.html?v={}", id, new_hash));
                     let _ = w.webview.load_url(&url);
-                    let _ = w.webview.evaluate_script(&theme_js);
+                    let mon = win_desktop::monitor_for_rect(
+                        manifest.x,
+                        manifest.y,
+                        manifest.width,
+                        manifest.height,
+                    );
+                    let eff = resolve_widget_palette(
+                        active_theme,
+                        &id,
+                        manifest.x,
+                        manifest.y,
+                        manifest.width,
+                        manifest.height,
+                        &mon,
+                        &mut wp_cache,
+                    );
+                    let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
                     w.html_hash = new_hash;
                 }
             }
             w.manifest = manifest;
             w.dir = dir;
         } else {
+            let mon = win_desktop::monitor_for_rect(
+                manifest.x,
+                manifest.y,
+                manifest.width,
+                manifest.height,
+            );
+            let eff = resolve_widget_palette(
+                active_theme,
+                &id,
+                manifest.x,
+                manifest.y,
+                manifest.width,
+                manifest.height,
+                &mon,
+                &mut wp_cache,
+            );
             match create_widget_instance(
                 event_loop,
                 proxy.clone(),
@@ -450,7 +481,7 @@ fn sync_widgets(
                 widgets_root,
                 dir,
                 manifest,
-                active_theme,
+                &eff,
             ) {
                 Ok(instance) => {
                     window_to_widget.insert(instance.window.id(), id.clone());
@@ -462,9 +493,54 @@ fn sync_widgets(
     }
 }
 
+fn resolve_widget_palette(
+    base: &ThemePalette,
+    widget_id: &str,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    mon: &win_desktop::MonitorRect,
+    wp_cache: &mut HashMap<usize, Option<image::RgbaImage>>,
+) -> ThemePalette {
+    // Full-width depth clock intentionally sits behind the center subject, so use the
+    // perimeter-weighted global wallpaper theme; all other widgets adapt to their exact local rect.
+    if base.id != "wallpaper" || widget_id == "clock-glass" {
+        return base.clone();
+    }
+    let thumb = wp_cache
+        .entry(mon.index)
+        .or_insert_with(|| theme::load_wallpaper_thumbnail_for_monitor(mon));
+    if let Some(img) = thumb.as_ref() {
+        theme::adapt_palette_for_widget_rect(base, img, mon.x, mon.y, mon.width, mon.height, x, y, w, h)
+    } else {
+        base.clone()
+    }
+}
+
 fn broadcast_theme(active: &HashMap<String, ActiveWidget>, palette: &ThemePalette) {
-    let js = theme_apply_js(palette);
-    for w in active.values() {
+    let mut wp_cache: HashMap<usize, Option<image::RgbaImage>> = HashMap::new();
+    for (id, w) in active {
+        #[cfg(windows)]
+        let mon = win_desktop::monitor_for_hwnd(w.hwnd);
+        #[cfg(not(windows))]
+        let mon = win_desktop::monitor_for_rect(w.manifest.x, w.manifest.y, w.manifest.width, w.manifest.height);
+        let pos = w
+            .window
+            .outer_position()
+            .unwrap_or(PhysicalPosition::new(w.manifest.x, w.manifest.y));
+        let size = w.window.inner_size();
+        let eff = resolve_widget_palette(
+            palette,
+            id,
+            pos.x,
+            pos.y,
+            size.width.max(w.manifest.width),
+            size.height.max(w.manifest.height),
+            &mon,
+            &mut wp_cache,
+        );
+        let js = theme_apply_js(&eff);
         let _ = w.webview.evaluate_script(&js);
     }
 }
@@ -925,12 +1001,28 @@ fn main() {
                             if sx != pos.x || sy != pos.y {
                                 w.window.set_outer_position(PhysicalPosition::new(sx, sy));
                             }
+                            let mon = win_desktop::monitor_for_hwnd(hwnd_raw);
                             if w.manifest.x != sx || w.manifest.y != sy {
                                 w.manifest.x = sx;
                                 w.manifest.y = sy;
-                                let mon = win_desktop::monitor_for_hwnd(hwnd_raw);
                                 w.manifest.monitor = Some(mon.index);
                                 let _ = save_widget_manifest(&w.dir, &w.manifest);
+                            }
+                            let base_palette = resolve_theme(&app_config.lock().unwrap().theme);
+                            if base_palette.id == "wallpaper" {
+                                let size = w.window.inner_size();
+                                let mut wp_cache = HashMap::new();
+                                let eff = resolve_widget_palette(
+                                    &base_palette,
+                                    &w.manifest.id,
+                                    sx,
+                                    sy,
+                                    size.width.max(w.manifest.width),
+                                    size.height.max(w.manifest.height),
+                                    &mon,
+                                    &mut wp_cache,
+                                );
+                                let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
                             }
                             let js = format!(
                                 "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {} }} }}));",
@@ -1067,7 +1159,32 @@ fn main() {
                         });
                     }
                     "getTheme" => {
-                        let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                        let base = resolve_theme(&app_config.lock().unwrap().theme);
+                        let pos = w
+                            .window
+                            .outer_position()
+                            .unwrap_or(PhysicalPosition::new(w.manifest.x, w.manifest.y));
+                        let size = w.window.inner_size();
+                        #[cfg(windows)]
+                        let mon = win_desktop::monitor_for_hwnd(w.hwnd);
+                        #[cfg(not(windows))]
+                        let mon = win_desktop::monitor_for_rect(
+                            pos.x,
+                            pos.y,
+                            size.width.max(w.manifest.width),
+                            size.height.max(w.manifest.height),
+                        );
+                        let mut wp_cache = HashMap::new();
+                        let palette = resolve_widget_palette(
+                            &base,
+                            &widget_id,
+                            pos.x,
+                            pos.y,
+                            size.width.max(w.manifest.width),
+                            size.height.max(w.manifest.height),
+                            &mon,
+                            &mut wp_cache,
+                        );
                         let js = format_js_resolve(
                             req.id,
                             true,
