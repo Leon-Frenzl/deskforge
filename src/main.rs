@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod ai;
+mod apps;
 mod audio;
 mod bridge;
 mod config;
@@ -8,9 +9,12 @@ mod depth;
 mod launcher_ui;
 mod layout;
 mod media;
+mod spotlight_ui;
 mod theme;
 mod watcher;
 mod win_desktop;
+
+use crate::apps::{AppIndex, LaunchOutcome, SharedAppIndex};
 
 use crate::audio::{AudioService, SharedAudioService};
 use crate::depth::{DepthService, SharedDepthService};
@@ -48,6 +52,9 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 enum UserEvent {
     SyncWidgets,
     ToggleLauncher,
+    ToggleSpotlight,
+    ToggleTaskbar,
+    TogglePeek,
     DragEnded(isize),
     Quit,
     WidgetIpc {
@@ -67,6 +74,9 @@ enum UserEvent {
         req_id: u64,
         ok: bool,
         payload: Value,
+    },
+    SpotlightIpc {
+        body: String,
     },
 }
 
@@ -235,6 +245,66 @@ fn create_launcher_window(
     Ok((window, webview))
 }
 
+fn create_spotlight_window(
+    event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    proxy: EventLoopProxy<UserEvent>,
+    active_theme: &ThemePalette,
+) -> Result<(Window, WebView), String> {
+    let (sw, sh) = win_desktop::primary_screen_size();
+    let width = 660.0;
+    let height = 468.0;
+    let x = ((sw as f64 - width) / 2.0).max(40.0) as i32;
+    let y = ((sh as f64) * 0.22).max(60.0) as i32;
+
+    let mut wb = WindowBuilder::new()
+        .with_title("DeskForge App-Launcher")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_always_on_top(true)
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(width, height))
+        .with_position(PhysicalPosition::new(x, y));
+
+    #[cfg(windows)]
+    {
+        wb = wb.with_skip_taskbar(true).with_undecorated_shadow(false);
+    }
+
+    let window = wb.build(event_loop).map_err(|e| e.to_string())?;
+
+    #[cfg(windows)]
+    {
+        win_desktop::enable_glass_blur(window.hwnd());
+    }
+
+    let init_theme = theme_apply_js(active_theme);
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
+        .with_initialization_script(&init_theme)
+        .with_html(spotlight_ui::SPOTLIGHT_HTML)
+        .with_ipc_handler(move |req| {
+            let _ = proxy.send_event(UserEvent::SpotlightIpc {
+                body: req.body().clone(),
+            });
+        })
+        .build(&window)
+        .map_err(|e| e.to_string())?;
+
+    Ok((window, webview))
+}
+
+fn format_spotlight_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
+    let encoded = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
+    format!(
+        "window.__spotlightResolve && window.__spotlightResolve({}, {}, {});",
+        req_id,
+        if ok { "true" } else { "false" },
+        encoded
+    )
+}
+
 fn sync_widgets(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: &EventLoopProxy<UserEvent>,
@@ -321,12 +391,21 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    // Shared app config, system stats, media (SMTC), audio FFT (WASAPI loopback), and depth mask
+    // Shared app config, system stats, media (SMTC), audio FFT (WASAPI loopback), depth mask, and app index
     let app_config = Arc::new(Mutex::new(AppConfig::load(&app_root)));
     let sys_collector: SharedSystemCollector = Arc::new(Mutex::new(SystemCollector::new()));
     let media_service: SharedMediaService = MediaService::start();
     let audio_service: SharedAudioService = AudioService::start();
     let depth_service: SharedDepthService = Arc::new(Mutex::new(DepthService::new(&app_root)));
+    let app_index: SharedAppIndex = Arc::new(Mutex::new(AppIndex::load(&app_root)));
+    AppIndex::hydrate_icons_async(app_index.clone());
+
+    // RAII guards ensure taskbar and peeked windows are always restored when DeskForge exits
+    let _taskbar_guard = win_desktop::TaskbarGuard;
+    let _peek_guard = win_desktop::PeekGuard;
+    if app_config.lock().unwrap().hide_taskbar {
+        win_desktop::set_taskbar_visible(false);
+    }
 
     // Register WM_EXITSIZEMOVE callback for crisp grid snapping on drag release
     {
@@ -338,18 +417,27 @@ fn main() {
 
     // Tray icon + menu
     let tray_menu = Menu::new();
+    let item_spotlight = MenuItem::new("App-Launcher (Alt+Space)", true, None);
+    let item_peek = MenuItem::new("Desktop-Peek (Alt+D)", true, None);
     let item_launcher = MenuItem::new("KI-Launcher & Design (Ctrl+Alt+W)", true, None);
+    let item_taskbar = MenuItem::new("Windows-Taskbar ein-/ausblenden", true, None);
     let item_reload = MenuItem::new("Alle Widgets neu laden", true, None);
-    let item_quit = MenuItem::new("Beenden", true, None);
+    let item_quit = MenuItem::new("Beenden (Taskbar wiederherstellen)", true, None);
+    let id_spotlight = item_spotlight.id().clone();
+    let id_peek = item_peek.id().clone();
     let id_launcher = item_launcher.id().clone();
+    let id_taskbar = item_taskbar.id().clone();
     let id_reload = item_reload.id().clone();
     let id_quit = item_quit.id().clone();
+    let _ = tray_menu.append(&item_spotlight);
+    let _ = tray_menu.append(&item_peek);
     let _ = tray_menu.append(&item_launcher);
+    let _ = tray_menu.append(&item_taskbar);
     let _ = tray_menu.append(&item_reload);
     let _ = tray_menu.append(&item_quit);
 
     let _tray_icon = TrayIconBuilder::new()
-        .with_tooltip("DeskForge – Windows KI-Widgets (Ctrl+Alt+W)")
+        .with_tooltip("DeskForge – App-Launcher (Alt+Space) · Peek (Alt+D)")
         .with_menu(Box::new(tray_menu))
         .with_icon(build_tray_icon())
         .build()
@@ -358,8 +446,14 @@ fn main() {
     {
         let proxy_menu = proxy.clone();
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            if event.id == id_launcher {
+            if event.id == id_spotlight {
+                let _ = proxy_menu.send_event(UserEvent::ToggleSpotlight);
+            } else if event.id == id_peek {
+                let _ = proxy_menu.send_event(UserEvent::TogglePeek);
+            } else if event.id == id_launcher {
                 let _ = proxy_menu.send_event(UserEvent::ToggleLauncher);
+            } else if event.id == id_taskbar {
+                let _ = proxy_menu.send_event(UserEvent::ToggleTaskbar);
             } else if event.id == id_reload {
                 let _ = proxy_menu.send_event(UserEvent::SyncWidgets);
             } else if event.id == id_quit {
@@ -377,20 +471,56 @@ fn main() {
         }));
     }
 
-    // Global Hotkey: Ctrl+Alt+W
+    // Global Hotkeys: Ctrl+Alt+W (Studio), Alt+Space (Spotlight), Alt+D (Desktop-Peek)
     let hotkey_manager = GlobalHotKeyManager::new().ok();
     let launcher_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyW);
+    let spotlight_hotkey = HotKey::new(Some(Modifiers::ALT), Code::Space);
+    let spotlight_fallback_hotkey =
+        HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
+    let peek_hotkey = HotKey::new(Some(Modifiers::ALT), Code::KeyD);
+    let peek_fallback_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyD);
+    let mut active_spotlight_hk_id = spotlight_hotkey.id();
+    let mut active_peek_hk_id = peek_hotkey.id();
     if let Some(ref mgr) = hotkey_manager {
         if let Err(e) = mgr.register(launcher_hotkey) {
             eprintln!("[deskforge] could not register Ctrl+Alt+W hotkey: {}", e);
+        }
+        if let Err(e) = mgr.register(spotlight_hotkey) {
+            eprintln!(
+                "[deskforge] could not register Alt+Space hotkey ({}), trying Ctrl+Alt+Space...",
+                e
+            );
+            if let Err(e2) = mgr.register(spotlight_fallback_hotkey) {
+                eprintln!("[deskforge] could not register Ctrl+Alt+Space hotkey: {}", e2);
+            } else {
+                active_spotlight_hk_id = spotlight_fallback_hotkey.id();
+            }
+        }
+        if let Err(e) = mgr.register(peek_hotkey) {
+            eprintln!(
+                "[deskforge] could not register Alt+D hotkey ({}), trying Ctrl+Alt+D...",
+                e
+            );
+            if let Err(e2) = mgr.register(peek_fallback_hotkey) {
+                eprintln!("[deskforge] could not register Ctrl+Alt+D hotkey: {}", e2);
+            } else {
+                active_peek_hk_id = peek_fallback_hotkey.id();
+            }
         }
     }
     {
         let proxy_hk = proxy.clone();
         let hk_id = launcher_hotkey.id();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            if event.id == hk_id && event.state == HotKeyState::Pressed {
+            if event.state != HotKeyState::Pressed {
+                return;
+            }
+            if event.id == hk_id {
                 let _ = proxy_hk.send_event(UserEvent::ToggleLauncher);
+            } else if event.id == active_spotlight_hk_id {
+                let _ = proxy_hk.send_event(UserEvent::ToggleSpotlight);
+            } else if event.id == active_peek_hk_id {
+                let _ = proxy_hk.send_event(UserEvent::TogglePeek);
             }
         }));
     }
@@ -404,11 +534,20 @@ fn main() {
         .ok()
     };
 
-    // Launcher window
+    // Launcher window (Studio) & Spotlight App-Launcher window
     let (launcher_window, launcher_webview) =
         create_launcher_window(&event_loop, proxy.clone()).expect("Failed to create launcher");
     let launcher_win_id = launcher_window.id();
     let mut launcher_visible = false;
+
+    let initial_palette = resolve_theme(&app_config.lock().unwrap().theme);
+    theme::sync_chrome_theme(&app_root, &initial_palette);
+    let (spotlight_window, spotlight_webview) =
+        create_spotlight_window(&event_loop, proxy.clone(), &initial_palette)
+            .expect("Failed to create spotlight");
+    let spotlight_win_id = spotlight_window.id();
+    let mut spotlight_visible = false;
+    let mut spotlight_opened_at = std::time::Instant::now();
 
     // Active widgets state
     let mut active_widgets: HashMap<String, ActiveWidget> = HashMap::new();
@@ -434,7 +573,158 @@ fn main() {
 
         match event {
             Event::UserEvent(UserEvent::Quit) => {
+                win_desktop::restore_desktop_peek();
+                win_desktop::set_taskbar_visible(true);
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::LoopDestroyed => {
+                win_desktop::restore_desktop_peek();
+                win_desktop::set_taskbar_visible(true);
+            }
+            Event::UserEvent(UserEvent::TogglePeek) => {
+                let _ = win_desktop::toggle_desktop_peek();
+            }
+            Event::UserEvent(UserEvent::ToggleTaskbar) => {
+                let new_hidden = {
+                    let mut cfg = app_config.lock().unwrap();
+                    cfg.hide_taskbar = !cfg.hide_taskbar;
+                    let _ = cfg.save(&app_root);
+                    cfg.hide_taskbar
+                };
+                win_desktop::set_taskbar_visible(!new_hidden);
+                if launcher_visible {
+                    let _ = launcher_webview.evaluate_script("loadDesign && loadDesign();");
+                }
+            }
+            Event::UserEvent(UserEvent::ToggleSpotlight) => {
+                // Sync state with actual window visibility to prevent desync
+                if !spotlight_window.is_visible() {
+                    spotlight_visible = false;
+                }
+                spotlight_visible = !spotlight_visible;
+                if spotlight_visible {
+                    spotlight_opened_at = std::time::Instant::now();
+                    let mon = win_desktop::monitor_under_cursor();
+                    let size = spotlight_window.outer_size();
+                    let w = size.width.max(660) as i32;
+                    let x = mon.x + ((mon.width as i32 - w) / 2).max(16);
+                    let y = mon.y + ((mon.height as f64) * 0.20) as i32;
+                    spotlight_window.set_outer_position(PhysicalPosition::new(x, y));
+                    spotlight_window.set_visible(true);
+                    #[cfg(windows)]
+                    win_desktop::force_foreground_window(spotlight_window.hwnd());
+                    spotlight_window.set_focus();
+                    let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                    let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                    let _ = spotlight_webview
+                        .evaluate_script("window.openSpotlight && window.openSpotlight();");
+                } else {
+                    spotlight_window.set_visible(false);
+                }
+            }
+            Event::UserEvent(UserEvent::SpotlightIpc { body }) => {
+                let Ok(req) = serde_json::from_str::<IpcRequest>(&body) else {
+                    return;
+                };
+                match req.method.as_str() {
+                    "hideSpotlight" => {
+                        spotlight_visible = false;
+                        spotlight_window.set_visible(false);
+                        let js = format_spotlight_resolve(req.id, true, &json!(true));
+                        let _ = spotlight_webview.evaluate_script(&js);
+                    }
+                    "listApps" => {
+                        let hide_taskbar = app_config.lock().unwrap().hide_taskbar;
+                        let items = app_index.lock().unwrap().list().to_vec();
+                        let payload = json!({
+                            "items": items,
+                            "hide_taskbar": hide_taskbar,
+                        });
+                        let js = format_spotlight_resolve(req.id, true, &payload);
+                        let _ = spotlight_webview.evaluate_script(&js);
+                    }
+                    "openExternal" => {
+                        let target = req.params["target"].as_str().unwrap_or("");
+                        let res = apps::open_external_target(target);
+                        match res {
+                            Ok(()) => {
+                                spotlight_visible = false;
+                                spotlight_window.set_visible(false);
+                                let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                            Err(e) => {
+                                let js = format_spotlight_resolve(req.id, false, &json!(e));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                        }
+                    }
+                    "launchApp" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let res = app_index.lock().unwrap().launch(id);
+                        match res {
+                            Ok(LaunchOutcome::Launched) => {
+                                spotlight_visible = false;
+                                spotlight_window.set_visible(false);
+                                let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                            Ok(LaunchOutcome::ToggleTaskbar) => {
+                                spotlight_opened_at = std::time::Instant::now();
+                                let new_hidden = {
+                                    let mut cfg = app_config.lock().unwrap();
+                                    cfg.hide_taskbar = !cfg.hide_taskbar;
+                                    let _ = cfg.save(&app_root);
+                                    cfg.hide_taskbar
+                                };
+                                win_desktop::set_taskbar_visible(!new_hidden);
+                                #[cfg(windows)]
+                                win_desktop::force_foreground_window(spotlight_window.hwnd());
+                                spotlight_window.set_focus();
+                                if launcher_visible {
+                                    let _ = launcher_webview
+                                        .evaluate_script("loadDesign && loadDesign();");
+                                }
+                                let js = format_spotlight_resolve(
+                                    req.id,
+                                    true,
+                                    &json!({ "ok": true, "hide_taskbar": new_hidden }),
+                                );
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                            Ok(LaunchOutcome::OpenDeskForge) => {
+                                spotlight_visible = false;
+                                spotlight_window.set_visible(false);
+                                if !launcher_visible {
+                                    let _ = proxy.send_event(UserEvent::ToggleLauncher);
+                                } else {
+                                    launcher_window.set_focus();
+                                }
+                                let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                            Ok(LaunchOutcome::TogglePeek) => {
+                                spotlight_visible = false;
+                                spotlight_window.set_visible(false);
+                                let _ = win_desktop::toggle_desktop_peek();
+                                let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                            Err(e) => {
+                                let js = format_spotlight_resolve(req.id, false, &json!(e));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                        }
+                    }
+                    _ => {
+                        let js = format_spotlight_resolve(
+                            req.id,
+                            false,
+                            &json!(format!("Unknown spotlight method '{}'", req.method)),
+                        );
+                        let _ = spotlight_webview.evaluate_script(&js);
+                    }
+                }
             }
             Event::UserEvent(UserEvent::ToggleLauncher) => {
                 launcher_visible = !launcher_visible;
@@ -832,10 +1122,22 @@ fn main() {
                         let payload = json!({
                             "active_theme": cfg.theme,
                             "grid_snap": cfg.grid_snap,
+                            "hide_taskbar": cfg.hide_taskbar,
                             "themes": all_themes(),
                             "layouts": layout::all_presets(),
                         });
                         let js = format_launcher_resolve(req.id, true, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setTaskbarHidden" => {
+                        let hidden = req.params["hidden"].as_bool().unwrap_or(false);
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.hide_taskbar = hidden;
+                            let _ = cfg.save(&app_root);
+                        }
+                        win_desktop::set_taskbar_visible(!hidden);
+                        let js = format_launcher_resolve(req.id, true, &json!(hidden));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "setTheme" => {
@@ -847,6 +1149,8 @@ fn main() {
                             let _ = cfg.save(&app_root);
                         }
                         broadcast_theme(&active_widgets, &palette);
+                        let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                        theme::sync_chrome_theme(&app_root, &palette);
                         let js = format_launcher_resolve(
                             req.id,
                             true,
@@ -1151,6 +1455,22 @@ fn main() {
                 if window_id == launcher_win_id {
                     launcher_visible = false;
                     launcher_window.set_visible(false);
+                } else if window_id == spotlight_win_id {
+                    spotlight_visible = false;
+                    spotlight_window.set_visible(false);
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(false),
+                ..
+            } => {
+                if window_id == spotlight_win_id
+                    && spotlight_visible
+                    && spotlight_opened_at.elapsed() > std::time::Duration::from_millis(300)
+                {
+                    spotlight_visible = false;
+                    spotlight_window.set_visible(false);
                 }
             }
             Event::WindowEvent {

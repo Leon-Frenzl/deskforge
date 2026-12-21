@@ -13,10 +13,14 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GW_HWNDPREV, GWL_EXSTYLE, GetSystemMetrics, GetWindow,
-    GetWindowLongW, HWND_TOP, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetWindowLongW, SetWindowPos, WINDOWPOS, WM_EXITSIZEMOVE, WM_WINDOWPOSCHANGING,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    BringWindowToTop, EnumWindows, FindWindowExW, FindWindowW, GW_HWNDPREV, GWL_EXSTYLE,
+    GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetSystemMetrics, GetWindow,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindow,
+    IsWindowVisible, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WINDOWPOS,
+    WM_EXITSIZEMOVE, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 #[cfg(windows)]
 use windows::core::w;
@@ -402,4 +406,339 @@ pub fn get_wallpaper_for_monitor(mon: &MonitorRect) -> Result<PathBuf, String> {
 #[cfg(not(windows))]
 pub fn get_wallpaper_for_monitor(_mon: &MonitorRect) -> Result<PathBuf, String> {
     Err("Nur unter Windows unterstützt".into())
+}
+
+/// Shows or hides the Windows taskbar on primary and all secondary monitors.
+/// Uses `SW_SHOWNOACTIVATE` when showing so it never steals keyboard focus from DeskForge.
+#[cfg(windows)]
+pub fn set_taskbar_visible(visible: bool) {
+    let cmd = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+    unsafe {
+        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
+            if !tray.0.is_null() {
+                let _ = ShowWindow(tray, cmd);
+            }
+        }
+        let mut sec = HWND::default();
+        loop {
+            match FindWindowExW(None, sec, w!("Shell_SecondaryTrayWnd"), None) {
+                Ok(h) if !h.0.is_null() => {
+                    let _ = ShowWindow(h, cmd);
+                    sec = h;
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_taskbar_visible(_visible: bool) {}
+
+/// Reliably brings a DeskForge overlay window (e.g. Spotlight) to the foreground and gives it
+/// keyboard focus even when another process (like the Windows taskbar) currently holds focus.
+#[cfg(windows)]
+pub fn force_foreground_window(hwnd_raw: isize) {
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+        fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
+    }
+
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let cur_tid = GetCurrentThreadId();
+        let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+
+        if attached {
+            AttachThreadInput(cur_tid, fg_tid, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn force_foreground_window(_hwnd_raw: isize) {}
+
+/// Enables native Windows 11 rounded corners and subtle translucent acrylic blur behind
+/// a frameless transparent WebView2 window so it floats like a frosted glass HUD.
+#[cfg(windows)]
+pub fn enable_glass_blur(hwnd_raw: isize) {
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32, // AABBGGRR
+        animation_id: u32,
+    }
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        pv_data: *mut core::ffi::c_void,
+        cb_data: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleA(lp_module_name: *const u8) -> *mut core::ffi::c_void;
+        fn GetProcAddress(
+            h_module: *mut core::ffi::c_void,
+            lp_proc_name: *const u8,
+        ) -> *const core::ffi::c_void;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            dw_attribute: u32,
+            pv_attribute: *const core::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    let hwnd_ptr = hwnd_raw as *mut core::ffi::c_void;
+    unsafe {
+        // DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND (2 -> exact 8px Win11 radius)
+        let corner_pref: u32 = 2;
+        let _ = DwmSetWindowAttribute(
+            hwnd_ptr,
+            33,
+            &corner_pref as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        // DWMWA_BORDER_COLOR (34) = DWMWA_COLOR_NONE (0xFFFFFFFE) to prevent double-border corner seam
+        let no_border: u32 = 0xFFFF_FFFE;
+        let _ = DwmSetWindowAttribute(
+            hwnd_ptr,
+            34,
+            &no_border as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let user32 = GetModuleHandleA(b"user32.dll\0".as_ptr());
+        if !user32.is_null() {
+            let proc = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
+            if !proc.is_null() {
+                type SetWcaFn = unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut WindowCompositionAttribData,
+                ) -> i32;
+                let set_wca: SetWcaFn = std::mem::transmute(proc);
+                // ACCENT_ENABLE_ACRYLICBLURBEHIND (4) with subtle dark smoked glass tint
+                let mut policy = AccentPolicy {
+                    accent_state: 4,
+                    accent_flags: 2,
+                    gradient_color: 0x4812_0E0B,
+                    animation_id: 0,
+                };
+                let mut data = WindowCompositionAttribData {
+                    attrib: 19, // WCA_ACCENT_POLICY
+                    pv_data: &mut policy as *mut AccentPolicy as *mut core::ffi::c_void,
+                    cb_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = set_wca(hwnd_ptr, &mut data);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn enable_glass_blur(_hwnd_raw: isize) {}
+
+#[cfg(windows)]
+#[derive(Debug, Clone)]
+struct SavedPeekWindow {
+    hwnd: isize,
+    prev_ex_style: i32,
+    had_layered: bool,
+    prev_alpha: u8,
+}
+
+#[cfg(windows)]
+static PEEK_SAVED: OnceLock<Mutex<Vec<SavedPeekWindow>>> = OnceLock::new();
+
+#[cfg(windows)]
+fn peek_store() -> &'static Mutex<Vec<SavedPeekWindow>> {
+    PEEK_SAVED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Toggles "Desktop Peek": makes all normal application windows completely transparent
+/// and click-through so you can see and interact with your DeskForge widgets without
+/// minimizing anything. Calling again restores every window's exact previous state.
+#[cfg(windows)]
+pub fn toggle_desktop_peek() -> bool {
+    let mut store = peek_store().lock().unwrap();
+    if !store.is_empty() {
+        restore_saved_windows(&mut store);
+        return false;
+    }
+
+    let own_pid = std::process::id();
+    let mut collected: Vec<SavedPeekWindow> = Vec::new();
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut (u32, Vec<SavedPeekWindow>)) };
+        let own_pid = ctx.0;
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == own_pid {
+                return BOOL(1);
+            }
+
+            // Skip desktop host, taskbar, and system shell windows
+            let mut cls_buf = [0u16; 128];
+            let cls_len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut cls_buf);
+            if cls_len > 0 {
+                let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
+                if matches!(
+                    cls.as_str(),
+                    "Progman"
+                        | "WorkerW"
+                        | "Shell_TrayWnd"
+                        | "Shell_SecondaryTrayWnd"
+                        | "NotifyIconOverflowWindow"
+                        | "TaskListThumbnailWnd"
+                        | "ForegroundStaging"
+                        | "ApplicationManager_DesktopShellWindow"
+                ) {
+                    return BOOL(1);
+                }
+            }
+
+            // Skip tiny/invisible helper windows
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_err()
+                || (rect.right - rect.left) < 40
+                || (rect.bottom - rect.top) < 40
+            {
+                return BOOL(1);
+            }
+
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let had_layered = (ex & WS_EX_LAYERED.0 as i32) != 0;
+            let mut prev_alpha = 255u8;
+            if had_layered {
+                let _ = GetLayeredWindowAttributes(hwnd, None, Some(&mut prev_alpha), None);
+            }
+
+            let new_ex = ex | (WS_EX_LAYERED.0 as i32) | (WS_EX_TRANSPARENT.0 as i32);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex);
+            if SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 0, LWA_ALPHA)
+                .is_ok()
+            {
+                ctx.1.push(SavedPeekWindow {
+                    hwnd: hwnd.0 as isize,
+                    prev_ex_style: ex,
+                    had_layered,
+                    prev_alpha,
+                });
+            } else {
+                // Roll back if window refused layered attributes (e.g. elevated process)
+                SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut ctx = (own_pid, Vec::new());
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_cb),
+            LPARAM(&mut ctx as *mut (u32, Vec<SavedPeekWindow>) as isize),
+        );
+    }
+    collected.extend(ctx.1);
+    let active = !collected.is_empty();
+    *store = collected;
+    active
+}
+
+#[cfg(windows)]
+fn restore_saved_windows(store: &mut Vec<SavedPeekWindow>) {
+    for item in store.drain(..) {
+        let hwnd = HWND(item.hwnd as *mut core::ffi::c_void);
+        unsafe {
+            if !IsWindow(hwnd).as_bool() {
+                continue;
+            }
+            if item.had_layered {
+                let _ = SetLayeredWindowAttributes(
+                    hwnd,
+                    windows::Win32::Foundation::COLORREF(0),
+                    item.prev_alpha,
+                    LWA_ALPHA,
+                );
+            } else {
+                let _ = SetLayeredWindowAttributes(
+                    hwnd,
+                    windows::Win32::Foundation::COLORREF(0),
+                    255,
+                    LWA_ALPHA,
+                );
+            }
+            SetWindowLongW(hwnd, GWL_EXSTYLE, item.prev_ex_style);
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn restore_desktop_peek() {
+    if let Ok(mut store) = peek_store().lock() {
+        if !store.is_empty() {
+            restore_saved_windows(&mut store);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn toggle_desktop_peek() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn restore_desktop_peek() {}
+
+/// RAII guard that ensures all peeked windows are always restored if DeskForge exits.
+pub struct PeekGuard;
+
+impl Drop for PeekGuard {
+    fn drop(&mut self) {
+        restore_desktop_peek();
+    }
+}
+
+/// RAII guard that ensures the Windows taskbar is always restored when DeskForge exits.
+pub struct TaskbarGuard;
+
+impl Drop for TaskbarGuard {
+    fn drop(&mut self) {
+        set_taskbar_visible(true);
+    }
+}
+
+/// Returns the monitor currently containing the mouse cursor (falls back to primary monitor).
+#[cfg(windows)]
+pub fn monitor_under_cursor() -> MonitorRect {
+    use windows::Win32::Foundation::POINT;
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        return monitor_for_rect(pt.x, pt.y, 1, 1);
+    }
+    list_monitors().into_iter().next().unwrap()
+}
+
+#[cfg(not(windows))]
+pub fn monitor_under_cursor() -> MonitorRect {
+    list_monitors().into_iter().next().unwrap()
 }

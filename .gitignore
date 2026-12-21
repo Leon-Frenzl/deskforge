@@ -2,7 +2,11 @@
 /config.local.toml
 /models
 /dist
+/icon_cache
+/launcher_usage.json
 *.zip
 widgets/*/data.json
+chrome-newtab/wallpaper.jpg
+chrome-newtab/wallpaper.sixel
 deskforge.exe.WebView2/
 .env

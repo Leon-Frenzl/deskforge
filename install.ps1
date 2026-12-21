@@ -30,6 +30,13 @@ foreach ($doc in @("README.md", "AI_WIDGET_GUIDE.md", "uninstall.ps1")) {
     if (Test-Path $p) { Copy-Item $p (Join-Path $dst $doc) -Force }
 }
 
+foreach ($ext in @("chrome-theme", "chrome-newtab")) {
+    $extSrc = Join-Path $src $ext
+    if (Test-Path $extSrc) {
+        Copy-Item $extSrc $dst -Recurse -Force
+    }
+}
+
 # Register Windows Startup (HKCU Run)
 Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "DeskForge" -Value "`"$dst\deskforge.exe`""
 
@@ -44,4 +51,4 @@ $sc.Save()
 
 # Launch silently via Windows Explorer
 Start-Process "explorer.exe" -ArgumentList "`"$dst\deskforge.exe`""
-Write-Host "DeskForge installed, added to Windows Startup, and launched! Press Ctrl+Alt+W to open the Launcher." -ForegroundColor Green
+Write-Host "DeskForge installed, added to Windows Startup, and launched! Alt+Space: App-Launcher | Alt+D: Desktop-Peek | Ctrl+Alt+W: Studio." -ForegroundColor Green
