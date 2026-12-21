@@ -406,6 +406,13 @@ fn main() {
     if app_config.lock().unwrap().hide_taskbar {
         win_desktop::set_taskbar_visible(false);
     }
+    win_desktop::start_taskbar_watchdog();
+    {
+        let proxy_win = proxy.clone();
+        win_desktop::start_win_key_interceptor(move || {
+            let _ = proxy_win.send_event(UserEvent::ToggleSpotlight);
+        });
+    }
 
     // Register WM_EXITSIZEMOVE callback for crisp grid snapping on drag release
     {
