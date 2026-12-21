@@ -471,22 +471,25 @@ static ON_SOLO_WIN_KEY: OnceLock<Box<dyn Fn() + Send + Sync + 'static>> = OnceLo
 static WIN_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static WIN_COMBO_USED: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static WIN_DOWN_VK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x5B);
 
-/// Installs a low-level keyboard hook that suppresses the Windows Start Menu when the
-/// Windows key is pressed alone (while `hide_taskbar` is active) and invokes `on_solo_win`
-/// (e.g. to open the DeskForge App-Launcher). All `Win+<Key>` combos (Win+Shift+S, Win+V,
-/// Win+E, Win+L, etc.) continue working normally.
+/// Installs a low-level keyboard hook that completely absorbs a solo Windows-key tap
+/// (while `hide_taskbar` is active) so Windows Start Menu / Search NEVER receive it,
+/// and instead opens/closes the DeskForge App-Launcher.
+/// If any other key is pressed while Win is held (`Win+Shift+S`, `Win+V`, `Win+E`, `Win+L`, ...),
+/// the deferred `Win DOWN` is immediately replayed before that key so all `Win+<Key>` combos work.
 #[cfg(windows)]
 pub fn start_win_key_interceptor<F>(on_solo_win: F)
 where
     F: Fn() + Send + Sync + 'static,
 {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, SendInput, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, MSG, SetWindowsHookExW,
-        TranslateMessage, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        CallNextHookEx, KBDLLHOOKSTRUCT, SetWindowsHookExW, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP,
+        WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
     let _ = ON_SOLO_WIN_KEY.set(Box::new(on_solo_win));
@@ -498,8 +501,8 @@ where
     ) -> LRESULT {
         if code >= 0 && TASKBAR_HIDE_DESIRED.load(Ordering::Relaxed) && lparam.0 != 0 {
             let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-            // Ignore our own injected events (LLKHF_INJECTED = 0x10) to avoid recursion
-            if (kb.flags.0 & 0x10) != 0 {
+            const DESKFORGE_INJECT_TAG: usize = 0xDF00_7777;
+            if kb.dwExtraInfo == DESKFORGE_INJECT_TAG {
                 return unsafe { CallNextHookEx(None, code, wparam, lparam) };
             }
             let vk = kb.vkCode;
@@ -508,76 +511,57 @@ where
             let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
             const VK_LWIN: u32 = 0x5B;
             const VK_RWIN: u32 = 0x5C;
-            const VK_DUMMY_MASK: u16 = 0xE8; // Unassigned VK to mask Start Menu cleanly
 
             if vk == VK_LWIN || vk == VK_RWIN {
                 if is_down {
                     if !WIN_KEY_DOWN.swap(true, Ordering::SeqCst) {
                         WIN_COMBO_USED.store(false, Ordering::SeqCst);
+                        WIN_DOWN_VK.store(vk, Ordering::SeqCst);
                     }
+                    // Absorb Win-DOWN until we know whether it's a solo tap or a Win+combo
+                    return LRESULT(1);
                 } else if is_up {
                     let was_down = WIN_KEY_DOWN.swap(false, Ordering::SeqCst);
                     let had_combo = WIN_COMBO_USED.swap(false, Ordering::SeqCst);
                     if was_down && !had_combo {
-                        // Swallow the original Win-UP and inject [Dummy DOWN, Dummy UP, Win UP]
-                        // in strict order so Windows NEVER triggers the Start Menu.
-                        let inputs = [
-                            INPUT {
-                                r#type: INPUT_KEYBOARD,
-                                Anonymous: INPUT_0 {
-                                    ki: KEYBDINPUT {
-                                        wVk: VIRTUAL_KEY(VK_DUMMY_MASK),
-                                        ..Default::default()
-                                    },
-                                },
-                            },
-                            INPUT {
-                                r#type: INPUT_KEYBOARD,
-                                Anonymous: INPUT_0 {
-                                    ki: KEYBDINPUT {
-                                        wVk: VIRTUAL_KEY(VK_DUMMY_MASK),
-                                        dwFlags: KEYEVENTF_KEYUP,
-                                        ..Default::default()
-                                    },
-                                },
-                            },
-                            INPUT {
-                                r#type: INPUT_KEYBOARD,
-                                Anonymous: INPUT_0 {
-                                    ki: KEYBDINPUT {
-                                        wVk: VIRTUAL_KEY(vk as u16),
-                                        dwFlags: KEYEVENTF_KEYUP,
-                                        ..Default::default()
-                                    },
-                                },
-                            },
-                        ];
-                        unsafe {
-                            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-                        }
+                        // Solo Win tap: Windows never saw Win-DOWN, and we absorb Win-UP too!
                         if let Some(cb) = ON_SOLO_WIN_KEY.get() {
                             cb();
                         }
                         return LRESULT(1);
                     }
+                    // If a combo was used, Win-DOWN was already replayed, so let Win-UP pass through!
                 }
-            } else if is_down && vk != VK_DUMMY_MASK as u32 && WIN_KEY_DOWN.load(Ordering::Relaxed) {
-                WIN_COMBO_USED.store(true, Ordering::SeqCst);
+            } else if is_down && WIN_KEY_DOWN.load(Ordering::Relaxed) {
+                if !WIN_COMBO_USED.swap(true, Ordering::SeqCst) {
+                    // First companion key pressed while Win is held: replay deferred Win-DOWN now
+                    let win_vk = WIN_DOWN_VK.load(Ordering::Relaxed) as u16;
+                    let win_scan: u16 = if win_vk == VK_LWIN as u16 { 0x5B } else { 0x5C };
+                    let input = [INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: VIRTUAL_KEY(win_vk),
+                                wScan: win_scan,
+                                dwFlags: KEYEVENTF_EXTENDEDKEY,
+                                dwExtraInfo: DESKFORGE_INJECT_TAG,
+                                ..Default::default()
+                            },
+                        },
+                    }];
+                    unsafe {
+                        let _ = SendInput(&input, std::mem::size_of::<INPUT>() as i32);
+                    }
+                }
             }
         }
         unsafe { CallNextHookEx(None, code, wparam, lparam) }
     }
 
-    std::thread::spawn(|| unsafe {
-        let Ok(_hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) else {
-            return;
-        };
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    });
+    // Install directly on the main UI thread (which runs tao's Win32 message pump)
+    unsafe {
+        let _ = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0);
+    }
 }
 
 #[cfg(not(windows))]
@@ -587,10 +571,125 @@ where
 {
 }
 
+#[cfg(windows)]
+pub fn current_foreground_hwnd() -> isize {
+    let h = unsafe { GetForegroundWindow() };
+    h.0 as isize
+}
+
+#[cfg(not(windows))]
+pub fn current_foreground_hwnd() -> isize {
+    0
+}
+
+/// Restores foreground focus to a previously focused window (if still valid and visible)
+/// using `force_foreground_window` so hiding an always-on-top WebView2 overlay never lets
+/// Windows fall through to SearchHost / StartMenu.
+#[cfg(windows)]
+pub fn is_windows_start_or_search(hwnd_raw: isize) -> bool {
+    if hwnd_raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    let mut cls_buf = [0u16; 128];
+    let cls_len =
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut cls_buf) };
+    if cls_len > 0 {
+        let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
+        if cls == "Windows.UI.Core.CoreWindow" {
+            let mut title_buf = [0u16; 128];
+            let tlen = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(hwnd, &mut title_buf)
+            };
+            if tlen > 0 {
+                let t = String::from_utf16_lossy(&title_buf[..tlen as usize]).to_ascii_lowercase();
+                if t.contains("suche") || t.contains("search") || t.contains("start") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+pub fn is_windows_start_or_search(_hwnd_raw: isize) -> bool {
+    false
+}
+
+/// Dismisses Windows Start Menu / SearchHost immediately if it currently holds foreground focus
+/// by sending a synthetic Escape keystroke (works reliably across UWP CoreWindow boundaries).
+#[cfg(windows)]
+pub fn dismiss_windows_start_or_search() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    };
+    if !is_windows_start_or_search(current_foreground_hwnd()) {
+        return;
+    }
+    const VK_ESCAPE: u16 = 0x1B;
+    const DESKFORGE_INJECT_TAG: usize = 0xDF00_7777;
+    let esc = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(VK_ESCAPE),
+                    wScan: 0x01,
+                    dwExtraInfo: DESKFORGE_INJECT_TAG,
+                    ..Default::default()
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(VK_ESCAPE),
+                    wScan: 0x01,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    dwExtraInfo: DESKFORGE_INJECT_TAG,
+                    ..Default::default()
+                },
+            },
+        },
+    ];
+    unsafe {
+        let _ = SendInput(&esc, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn dismiss_windows_start_or_search() {}
+
+#[cfg(windows)]
+pub fn restore_foreground_hwnd(hwnd_raw: isize) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    unsafe extern "system" {
+        fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        if IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() {
+            let _ = AllowSetForegroundWindow(u32::MAX); // ASFW_ANY
+            force_foreground_window(hwnd_raw);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn restore_foreground_hwnd(_hwnd_raw: isize) {}
+
 /// Reliably brings a DeskForge overlay window (e.g. Spotlight) to the foreground and gives it
 /// keyboard focus even when another process (like the Windows taskbar) currently holds focus.
 #[cfg(windows)]
 pub fn force_foreground_window(hwnd_raw: isize) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+        SendInput, VIRTUAL_KEY,
+    };
     unsafe extern "system" {
         fn GetCurrentThreadId() -> u32;
         fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
@@ -598,6 +697,35 @@ pub fn force_foreground_window(hwnd_raw: isize) {
 
     let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
     unsafe {
+        // Release Windows' foreground lock reliably (same pattern as PowerToys / Flow Launcher)
+        const VK_MENU: u16 = 0x12;
+        const DESKFORGE_INJECT_TAG: usize = 0xDF00_7777;
+        let unlock = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(VK_MENU),
+                        dwFlags: KEYEVENTF_EXTENDEDKEY,
+                        dwExtraInfo: DESKFORGE_INJECT_TAG,
+                        ..Default::default()
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(VK_MENU),
+                        dwFlags: KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+                        dwExtraInfo: DESKFORGE_INJECT_TAG,
+                        ..Default::default()
+                    },
+                },
+            },
+        ];
+        let _ = SendInput(&unlock, std::mem::size_of::<INPUT>() as i32);
+
         let fg = GetForegroundWindow();
         let fg_tid = if !fg.0.is_null() {
             GetWindowThreadProcessId(fg, None)
