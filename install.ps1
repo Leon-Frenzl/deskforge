@@ -1,3 +1,8 @@
+param(
+    [switch]$RemapWinKey,
+    [switch]$SkipWinKeyPrompt
+)
+
 $ErrorActionPreference = "Stop"
 $src = $PSScriptRoot
 $dst = Join-Path $env:LOCALAPPDATA "DeskForge"
@@ -25,7 +30,7 @@ Get-ChildItem (Join-Path $src "widgets") -Directory | ForEach-Object {
     }
 }
 
-foreach ($doc in @("README.md", "AI_WIDGET_GUIDE.md", "uninstall.ps1")) {
+foreach ($doc in @("README.md", "AI_WIDGET_GUIDE.md", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg")) {
     $p = Join-Path $src $doc
     if (Test-Path $p) { Copy-Item $p (Join-Path $dst $doc) -Force }
 }
@@ -49,6 +54,28 @@ $sc.WorkingDirectory = $dst
 $sc.Description = "DeskForge Windows Desktop Widgets"
 $sc.Save()
 
+# Optional: map Left Windows key -> F24 so solo Win opens DeskForge Spotlight (no Start Menu)
+# while DeskForge keeps Win+Shift+S, Win+L, Win+E, Win+V, Win+D, Win+Tab, Win+Arrows working.
+$regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout"
+$existingMap = (Get-ItemProperty -Path $regPath -Name "Scancode Map" -ErrorAction SilentlyContinue)."Scancode Map"
+$regFile = Join-Path $dst "enable-win-to-f24.reg"
+$needsReboot = $false
+if (-not $existingMap -and (Test-Path $regFile)) {
+    $apply = $RemapWinKey.IsPresent
+    if (-not $apply -and -not $SkipWinKeyPrompt.IsPresent) {
+        $ans = Read-Host "Linke Windows-Taste auf DeskForge Spotlight umlegen (Win+Shift+S, Win+L, Win+E bleiben erhalten)? [J/n]"
+        $apply = [string]::IsNullOrWhiteSpace($ans) -or $ans -match '^(j|y)'
+    }
+    if ($apply) {
+        Write-Host "Applying Left Win -> F24 Scancode Map (UAC prompt)..." -ForegroundColor Cyan
+        Start-Process "reg.exe" -ArgumentList "import `"$regFile`"" -Verb RunAs -Wait
+        $needsReboot = $true
+    }
+}
+
 # Launch silently via Windows Explorer
 Start-Process "explorer.exe" -ArgumentList "`"$dst\deskforge.exe`""
-Write-Host "DeskForge installed, added to Windows Startup, and launched! Alt+Space: App-Launcher | Alt+D: Desktop-Peek | Ctrl+Alt+W: Studio." -ForegroundColor Green
+Write-Host "DeskForge installed, added to Windows Startup, and launched! Win / Alt+Space: App-Launcher | Alt+D: Desktop-Peek | Ctrl+Alt+W: Studio." -ForegroundColor Green
+if ($needsReboot) {
+    Write-Host "Hinweis: Einmal Windows neu starten, damit das linke Win-Taste -> Spotlight Mapping aktiv wird (Rueckgaengig jederzeit per restore-win-key.reg)." -ForegroundColor Yellow
+}

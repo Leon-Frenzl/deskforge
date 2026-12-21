@@ -1,0 +1,6 @@
+Windows Registry Editor Version 5.00
+
+; Restores the default Left Windows key behavior (removes Scancode Map).
+; Requires 1 Windows restart to take effect.
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Keyboard Layout]
+"Scancode Map"=-

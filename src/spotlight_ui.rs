@@ -883,7 +883,10 @@ document.getElementById('query').addEventListener('input', () => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
+  if (e.key === 'F24' || e.keyCode === 135) {
+    e.preventDefault();
+    call('hideSpotlight').catch(() => {});
+  } else if (e.key === 'Escape') {
     e.preventDefault();
     if (confirmId) {
       confirmId = null;

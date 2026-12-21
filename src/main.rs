@@ -107,6 +107,8 @@ enum UserEvent {
     SyncWidgets,
     ToggleLauncher,
     ToggleSpotlight,
+    OpenSpotlight,
+    CloseSpotlight,
     ToggleTaskbar,
     TogglePeek,
     DragEnded(isize),
@@ -501,6 +503,12 @@ fn main() {
         win_desktop::set_taskbar_visible(false);
     }
     win_desktop::start_taskbar_watchdog();
+    {
+        let proxy_open = proxy.clone();
+        win_desktop::start_f24_win_chord_hook(move || {
+            let _ = proxy_open.send_event(UserEvent::OpenSpotlight);
+        });
+    }
 
     // Register WM_EXITSIZEMOVE callback for crisp grid snapping on drag release
     {
@@ -566,17 +574,20 @@ fn main() {
         }));
     }
 
-    // Global Hotkeys: Ctrl+Alt+W (Studio), Alt+Space & F24 (Spotlight), Alt+D (Desktop-Peek)
+    // Global Hotkeys: Ctrl+Alt+W (Studio), Alt+Space (Spotlight), Alt+D (Desktop-Peek)
+    // Dynamic F24 hotkey: registered ONLY while Spotlight is open (for 100% reliable kernel-level close),
+    // unregistered while Spotlight is closed so the F24 chord hook handles Win solo + Win+<key> shortcuts.
     let hotkey_manager = GlobalHotKeyManager::new().ok();
     let launcher_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyW);
     let spotlight_hotkey = HotKey::new(Some(Modifiers::ALT), Code::Space);
     let spotlight_fallback_hotkey =
         HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
-    let spotlight_f24_hotkey = HotKey::new(None, Code::F24);
+    let spotlight_f24_close_hotkey = HotKey::new(None, Code::F24);
     let peek_hotkey = HotKey::new(Some(Modifiers::ALT), Code::KeyD);
     let peek_fallback_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyD);
     let mut active_spotlight_hk_id = spotlight_hotkey.id();
-    let f24_hk_id = spotlight_f24_hotkey.id();
+    let f24_close_hk_id = spotlight_f24_close_hotkey.id();
+    let mut f24_close_registered = false;
     let mut active_peek_hk_id = peek_hotkey.id();
     if let Some(ref mgr) = hotkey_manager {
         if let Err(e) = mgr.register(launcher_hotkey) {
@@ -592,9 +603,6 @@ fn main() {
             } else {
                 active_spotlight_hk_id = spotlight_fallback_hotkey.id();
             }
-        }
-        if let Err(e) = mgr.register(spotlight_f24_hotkey) {
-            eprintln!("[deskforge] could not register F24 hotkey: {}", e);
         }
         if let Err(e) = mgr.register(peek_hotkey) {
             eprintln!(
@@ -617,8 +625,10 @@ fn main() {
             }
             if event.id == hk_id {
                 let _ = proxy_hk.send_event(UserEvent::ToggleLauncher);
-            } else if event.id == active_spotlight_hk_id || event.id == f24_hk_id {
+            } else if event.id == active_spotlight_hk_id {
                 let _ = proxy_hk.send_event(UserEvent::ToggleSpotlight);
+            } else if event.id == f24_close_hk_id {
+                let _ = proxy_hk.send_event(UserEvent::CloseSpotlight);
             } else if event.id == active_peek_hk_id {
                 let _ = proxy_hk.send_event(UserEvent::TogglePeek);
             }
@@ -654,6 +664,7 @@ fn main() {
     let spotlight_win_id = spotlight_window.id();
     let mut spotlight_visible = false;
     let mut spotlight_opened_at = std::time::Instant::now();
+    let mut spotlight_closed_by_blur_at: Option<std::time::Instant> = None;
     let mut spotlight_prev_fg: isize = 0;
 
     // Active widgets state
@@ -706,37 +717,67 @@ fn main() {
                     }
                 }
             }
-            Event::UserEvent(UserEvent::ToggleSpotlight) => {
-                // Sync state with actual window visibility to prevent desync
-                if !spotlight_window.is_visible() {
-                    spotlight_visible = false;
+            Event::UserEvent(UserEvent::OpenSpotlight) => {
+                if spotlight_closed_by_blur_at
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250))
+                {
+                    spotlight_closed_by_blur_at = None;
+                    return;
                 }
-                spotlight_visible = !spotlight_visible;
-                if spotlight_visible {
-                    let fg = win_desktop::current_foreground_hwnd();
-                    #[cfg(windows)]
-                    if fg != 0 && fg != spotlight_window.hwnd() {
-                        spotlight_prev_fg = fg;
+                spotlight_closed_by_blur_at = None;
+                spotlight_visible = true;
+                win_desktop::set_spotlight_open_state(true);
+                if !f24_close_registered {
+                    if let Some(ref mgr) = hotkey_manager {
+                        if mgr.register(spotlight_f24_close_hotkey).is_ok() {
+                            f24_close_registered = true;
+                        }
                     }
-                    spotlight_opened_at = std::time::Instant::now();
-                    let mon = win_desktop::monitor_under_cursor();
-                    let size = spotlight_window.outer_size();
-                    let w = size.width.max(660) as i32;
-                    let x = mon.x + ((mon.width as i32 - w) / 2).max(16);
-                    let y = mon.y + ((mon.height as f64) * 0.20) as i32;
-                    spotlight_window.set_outer_position(PhysicalPosition::new(x, y));
-                    spotlight_window.set_visible(true);
-                    #[cfg(windows)]
-                    win_desktop::force_foreground_window(spotlight_window.hwnd());
-                    spotlight_window.set_focus();
-                    let palette = resolve_theme(&app_config.lock().unwrap().theme);
-                    let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
-                    let _ = spotlight_webview
-                        .evaluate_script("window.openSpotlight && window.openSpotlight();");
+                }
+                let fg = win_desktop::current_foreground_hwnd();
+                #[cfg(windows)]
+                if fg != 0 && fg != spotlight_window.hwnd() {
+                    spotlight_prev_fg = fg;
+                }
+                spotlight_opened_at = std::time::Instant::now();
+                let mon = win_desktop::monitor_under_cursor();
+                let size = spotlight_window.outer_size();
+                let w = size.width.max(660) as i32;
+                let x = mon.x + ((mon.width as i32 - w) / 2).max(16);
+                let y = mon.y + ((mon.height as f64) * 0.20) as i32;
+                spotlight_window.set_outer_position(PhysicalPosition::new(x, y));
+                spotlight_window.set_visible(true);
+                #[cfg(windows)]
+                win_desktop::force_foreground_window(spotlight_window.hwnd());
+                spotlight_window.set_focus();
+                let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                let _ = spotlight_webview
+                    .evaluate_script("window.openSpotlight && window.openSpotlight();");
+            }
+            Event::UserEvent(UserEvent::CloseSpotlight) => {
+                spotlight_closed_by_blur_at = None;
+                spotlight_visible = false;
+                win_desktop::set_spotlight_open_state(false);
+                if f24_close_registered {
+                    if let Some(ref mgr) = hotkey_manager {
+                        let _ = mgr.unregister(spotlight_f24_close_hotkey);
+                    }
+                    f24_close_registered = false;
+                }
+                win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
+                spotlight_window.set_visible(false);
+                #[cfg(windows)]
+                win_desktop::hide_window_now(spotlight_window.hwnd());
+            }
+            Event::UserEvent(UserEvent::ToggleSpotlight) => {
+                // Truth source: if the window is visibly on screen OR tracked as visible, ALWAYS close it.
+                let win_vis = spotlight_window.is_visible();
+                let is_open = spotlight_visible || win_vis;
+                if is_open {
+                    let _ = proxy.send_event(UserEvent::CloseSpotlight);
                 } else {
-                    win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
-                    spotlight_window.set_visible(false);
-                    win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
+                    let _ = proxy.send_event(UserEvent::OpenSpotlight);
                 }
             }
             Event::UserEvent(UserEvent::SpotlightIpc { body }) => {
@@ -745,10 +786,7 @@ fn main() {
                 };
                 match req.method.as_str() {
                     "hideSpotlight" => {
-                        spotlight_visible = false;
-                        win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
-                        spotlight_window.set_visible(false);
-                        win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
+                        let _ = proxy.send_event(UserEvent::CloseSpotlight);
                         let js = format_spotlight_resolve(req.id, true, &json!(true));
                         let _ = spotlight_webview.evaluate_script(&js);
                     }
@@ -767,8 +805,7 @@ fn main() {
                         let res = apps::open_external_target(target);
                         match res {
                             Ok(()) => {
-                                spotlight_visible = false;
-                                spotlight_window.set_visible(false);
+                                let _ = proxy.send_event(UserEvent::CloseSpotlight);
                                 let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
                                 let _ = spotlight_webview.evaluate_script(&js);
                             }
@@ -783,8 +820,7 @@ fn main() {
                         let res = app_index.lock().unwrap().launch(id);
                         match res {
                             Ok(LaunchOutcome::Launched) => {
-                                spotlight_visible = false;
-                                spotlight_window.set_visible(false);
+                                let _ = proxy.send_event(UserEvent::CloseSpotlight);
                                 let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
                                 let _ = spotlight_webview.evaluate_script(&js);
                             }
@@ -813,8 +849,7 @@ fn main() {
                                 let _ = spotlight_webview.evaluate_script(&js);
                             }
                             Ok(LaunchOutcome::OpenDeskForge) => {
-                                spotlight_visible = false;
-                                spotlight_window.set_visible(false);
+                                let _ = proxy.send_event(UserEvent::CloseSpotlight);
                                 if !launcher_visible {
                                     let _ = proxy.send_event(UserEvent::ToggleLauncher);
                                 } else if let Some((ref lwin, _)) = launcher_instance {
@@ -824,8 +859,7 @@ fn main() {
                                 let _ = spotlight_webview.evaluate_script(&js);
                             }
                             Ok(LaunchOutcome::TogglePeek) => {
-                                spotlight_visible = false;
-                                spotlight_window.set_visible(false);
+                                let _ = proxy.send_event(UserEvent::CloseSpotlight);
                                 let _ = win_desktop::toggle_desktop_peek();
                                 let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
                                 let _ = spotlight_webview.evaluate_script(&js);
@@ -1601,8 +1635,7 @@ fn main() {
                     }
                 }
                 if window_id == spotlight_win_id {
-                    spotlight_visible = false;
-                    spotlight_window.set_visible(false);
+                    let _ = proxy.send_event(UserEvent::CloseSpotlight);
                 }
             }
             Event::WindowEvent {
@@ -1610,12 +1643,29 @@ fn main() {
                 event: WindowEvent::Focused(false),
                 ..
             } => {
+                #[cfg(windows)]
+                let still_foreground =
+                    win_desktop::current_foreground_hwnd() == spotlight_window.hwnd();
+                #[cfg(not(windows))]
+                let still_foreground = false;
+
                 if window_id == spotlight_win_id
                     && spotlight_visible
+                    && !still_foreground
                     && spotlight_opened_at.elapsed() > std::time::Duration::from_millis(300)
                 {
+                    spotlight_closed_by_blur_at = Some(std::time::Instant::now());
                     spotlight_visible = false;
+                    win_desktop::set_spotlight_open_state(false);
+                    if f24_close_registered {
+                        if let Some(ref mgr) = hotkey_manager {
+                            let _ = mgr.unregister(spotlight_f24_close_hotkey);
+                        }
+                        f24_close_registered = false;
+                    }
                     spotlight_window.set_visible(false);
+                    #[cfg(windows)]
+                    win_desktop::hide_window_now(spotlight_window.hwnd());
                     if app_config.lock().unwrap().hide_taskbar {
                         win_desktop::dismiss_windows_start_or_search();
                         std::thread::spawn(|| {
