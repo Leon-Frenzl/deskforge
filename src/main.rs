@@ -43,7 +43,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder, WindowId};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
-use wry::{WebView, WebViewBuilder};
+use wry::{WebContext, WebView, WebViewBuilder};
 
 #[cfg(windows)]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -51,7 +51,56 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use wry::WebViewBuilderExtWindows;
 
 #[cfg(windows)]
-const WEBVIEW_LOW_RAM_ARGS: &str = "--renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-extensions --disable-sync --js-flags=--max-old-space-size=48";
+const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-features=SitePerProcess --disable-background-networking --disable-component-update --disable-extensions --disable-sync --js-flags=--max-old-space-size=48";
+
+fn serve_deskforge_protocol(
+    widgets_root: &Path,
+    req: wry::http::Request<Vec<u8>>,
+) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let path = req.uri().path();
+    let html_bytes: Option<Vec<u8>> = if path == "/spotlight/index.html" {
+        Some(spotlight_ui::SPOTLIGHT_HTML.as_bytes().to_vec())
+    } else if path == "/launcher/index.html" {
+        Some(launcher_ui::LAUNCHER_HTML.as_bytes().to_vec())
+    } else if let Some(rest) = path.strip_prefix("/widgets/") {
+        if let Some(widget_id) = rest.strip_suffix("/index.html") {
+            if is_valid_widget_id(widget_id) {
+                fs::read(widgets_root.join(widget_id).join("index.html")).ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    match html_bytes {
+        Some(body) => wry::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "text/html; charset=utf-8")
+            .header("Cache-Control", "no-store")
+            .body(std::borrow::Cow::Owned(body))
+            .unwrap(),
+        None => wry::http::Response::builder()
+            .status(404)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(std::borrow::Cow::Borrowed(b"Not found".as_slice()))
+            .unwrap(),
+    }
+}
+
+fn deskforge_url(path: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!("http://deskforge.localhost{}", path)
+    }
+    #[cfg(not(windows))]
+    {
+        format!("deskforge://localhost{}", path)
+    }
+}
 
 #[derive(Debug)]
 enum UserEvent {
@@ -146,6 +195,8 @@ fn resolve_app_root() -> PathBuf {
 fn create_widget_instance(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: EventLoopProxy<UserEvent>,
+    web_context: &mut WebContext,
+    widgets_root: &Path,
     dir: PathBuf,
     manifest: WidgetManifest,
     active_theme: &ThemePalette,
@@ -172,11 +223,16 @@ fn create_widget_instance(
     let init_script = format!("{}\n{}", WIDGET_BRIDGE_JS, theme_apply_js(active_theme));
 
     let widget_id = manifest.id.clone();
-    let mut wvb = WebViewBuilder::new()
+    let proto_root = widgets_root.to_path_buf();
+    let url = deskforge_url(&format!("/widgets/{}/index.html?v={}", manifest.id, html_hash));
+    let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
         .with_initialization_script(&init_script)
-        .with_html(&html)
+        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
+            serve_deskforge_protocol(&proto_root, req)
+        })
+        .with_url(&url)
         .with_ipc_handler(move |req| {
             let _ = proxy.send_event(UserEvent::WidgetIpc {
                 widget_id: widget_id.clone(),
@@ -215,6 +271,8 @@ fn create_widget_instance(
 fn create_launcher_window(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: EventLoopProxy<UserEvent>,
+    web_context: &mut WebContext,
+    widgets_root: &Path,
 ) -> Result<(Window, WebView), String> {
     let (sw, sh) = win_desktop::primary_screen_size();
     let width = 760.0;
@@ -239,9 +297,14 @@ fn create_launcher_window(
 
     let window = wb.build(event_loop).map_err(|e| e.to_string())?;
 
-    let mut wvb = WebViewBuilder::new()
+    let proto_root = widgets_root.to_path_buf();
+    let url = deskforge_url("/launcher/index.html");
+    let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
-        .with_html(launcher_ui::LAUNCHER_HTML)
+        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
+            serve_deskforge_protocol(&proto_root, req)
+        })
+        .with_url(&url)
         .with_ipc_handler(move |req| {
             let _ = proxy.send_event(UserEvent::LauncherIpc {
                 body: req.body().clone(),
@@ -259,6 +322,8 @@ fn create_launcher_window(
 fn create_spotlight_window(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: EventLoopProxy<UserEvent>,
+    web_context: &mut WebContext,
+    widgets_root: &Path,
     active_theme: &ThemePalette,
 ) -> Result<(Window, WebView), String> {
     let (sw, sh) = win_desktop::primary_screen_size();
@@ -290,11 +355,16 @@ fn create_spotlight_window(
     }
 
     let init_theme = theme_apply_js(active_theme);
-    let mut wvb = WebViewBuilder::new()
+    let proto_root = widgets_root.to_path_buf();
+    let url = deskforge_url("/spotlight/index.html");
+    let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
         .with_initialization_script(&init_theme)
-        .with_html(spotlight_ui::SPOTLIGHT_HTML)
+        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
+            serve_deskforge_protocol(&proto_root, req)
+        })
+        .with_url(&url)
         .with_ipc_handler(move |req| {
             let _ = proxy.send_event(UserEvent::SpotlightIpc {
                 body: req.body().clone(),
@@ -322,6 +392,7 @@ fn format_spotlight_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
 fn sync_widgets(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: &EventLoopProxy<UserEvent>,
+    web_context: &mut WebContext,
     widgets_root: &Path,
     active_theme: &ThemePalette,
     active: &mut HashMap<String, ActiveWidget>,
@@ -361,7 +432,8 @@ fn sync_widgets(
             if let Ok(html) = fs::read_to_string(dir.join("index.html")) {
                 let new_hash = hash_str(&html);
                 if new_hash != w.html_hash {
-                    let _ = w.webview.load_html(&html);
+                    let url = deskforge_url(&format!("/widgets/{}/index.html?v={}", id, new_hash));
+                    let _ = w.webview.load_url(&url);
                     let _ = w.webview.evaluate_script(&theme_js);
                     w.html_hash = new_hash;
                 }
@@ -369,7 +441,15 @@ fn sync_widgets(
             w.manifest = manifest;
             w.dir = dir;
         } else {
-            match create_widget_instance(event_loop, proxy.clone(), dir, manifest, active_theme) {
+            match create_widget_instance(
+                event_loop,
+                proxy.clone(),
+                web_context,
+                widgets_root,
+                dir,
+                manifest,
+                active_theme,
+            ) {
                 Ok(instance) => {
                     window_to_widget.insert(instance.window.id(), id.clone());
                     active.insert(id, instance);
@@ -554,17 +634,23 @@ fn main() {
         .ok()
     };
 
-    // Launcher window (Studio) & Spotlight App-Launcher window
-    let (launcher_window, launcher_webview) =
-        create_launcher_window(&event_loop, proxy.clone()).expect("Failed to create launcher");
-    let launcher_win_id = launcher_window.id();
+    // Shared WebView2 WebContext so all widgets + Spotlight share one low-RAM browser/renderer
+    let mut web_context = WebContext::new(Some(app_root.join("deskforge.exe.WebView2")));
+
+    // Studio Launcher is created lazily on first Ctrl+Alt+W to save ~65 MB RAM at startup
+    let mut launcher_instance: Option<(Window, WebView)> = None;
     let mut launcher_visible = false;
 
     let initial_palette = resolve_theme(&app_config.lock().unwrap().theme);
     theme::sync_chrome_theme(&app_root, &initial_palette);
-    let (spotlight_window, spotlight_webview) =
-        create_spotlight_window(&event_loop, proxy.clone(), &initial_palette)
-            .expect("Failed to create spotlight");
+    let (spotlight_window, spotlight_webview) = create_spotlight_window(
+        &event_loop,
+        proxy.clone(),
+        &mut web_context,
+        &widgets_root,
+        &initial_palette,
+    )
+    .expect("Failed to create spotlight");
     let spotlight_win_id = spotlight_window.id();
     let mut spotlight_visible = false;
     let mut spotlight_opened_at = std::time::Instant::now();
@@ -580,6 +666,7 @@ fn main() {
         sync_widgets(
             &event_loop,
             &proxy,
+            &mut web_context,
             &widgets_root,
             &palette,
             &mut active_widgets,
@@ -614,7 +701,9 @@ fn main() {
                 };
                 win_desktop::set_taskbar_visible(!new_hidden);
                 if launcher_visible {
-                    let _ = launcher_webview.evaluate_script("loadDesign && loadDesign();");
+                    if let Some((_, ref lwv)) = launcher_instance {
+                        let _ = lwv.evaluate_script("loadDesign && loadDesign();");
+                    }
                 }
             }
             Event::UserEvent(UserEvent::ToggleSpotlight) => {
@@ -712,8 +801,9 @@ fn main() {
                                 win_desktop::force_foreground_window(spotlight_window.hwnd());
                                 spotlight_window.set_focus();
                                 if launcher_visible {
-                                    let _ = launcher_webview
-                                        .evaluate_script("loadDesign && loadDesign();");
+                                    if let Some((_, ref lwv)) = launcher_instance {
+                                        let _ = lwv.evaluate_script("loadDesign && loadDesign();");
+                                    }
                                 }
                                 let js = format_spotlight_resolve(
                                     req.id,
@@ -727,8 +817,8 @@ fn main() {
                                 spotlight_window.set_visible(false);
                                 if !launcher_visible {
                                     let _ = proxy.send_event(UserEvent::ToggleLauncher);
-                                } else {
-                                    launcher_window.set_focus();
+                                } else if let Some((ref lwin, _)) = launcher_instance {
+                                    lwin.set_focus();
                                 }
                                 let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
                                 let _ = spotlight_webview.evaluate_script(&js);
@@ -757,13 +847,25 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::ToggleLauncher) => {
-                launcher_visible = !launcher_visible;
-                launcher_window.set_visible(launcher_visible);
-                if launcher_visible {
-                    launcher_window.set_focus();
-                    let _ = launcher_webview.evaluate_script(
-                        "refreshWidgets && refreshWidgets(); loadDesign && loadDesign();",
-                    );
+                if launcher_instance.is_none() {
+                    if let Ok(inst) = create_launcher_window(
+                        event_loop_target,
+                        proxy.clone(),
+                        &mut web_context,
+                        &widgets_root,
+                    ) {
+                        launcher_instance = Some(inst);
+                    }
+                }
+                if let Some((ref lwin, ref lwv)) = launcher_instance {
+                    launcher_visible = !launcher_visible;
+                    lwin.set_visible(launcher_visible);
+                    if launcher_visible {
+                        lwin.set_focus();
+                        let _ = lwv.evaluate_script(
+                            "refreshWidgets && refreshWidgets(); loadDesign && loadDesign();",
+                        );
+                    }
                 }
             }
             Event::UserEvent(UserEvent::SyncWidgets) => {
@@ -771,6 +873,7 @@ fn main() {
                 sync_widgets(
                     event_loop_target,
                     &proxy,
+                    &mut web_context,
                     &widgets_root,
                     &palette,
                     &mut active_widgets,
@@ -824,8 +927,10 @@ fn main() {
                 ok,
                 payload,
             }) => {
-                let js = format_launcher_resolve(req_id, ok, &payload);
-                let _ = launcher_webview.evaluate_script(&js);
+                if let Some((_, ref launcher_webview)) = launcher_instance {
+                    let js = format_launcher_resolve(req_id, ok, &payload);
+                    let _ = launcher_webview.evaluate_script(&js);
+                }
             }
             Event::UserEvent(UserEvent::WidgetIpc { widget_id, body }) => {
                 let Ok(req) = serde_json::from_str::<IpcRequest>(&body) else {
@@ -1122,6 +1227,9 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::LauncherIpc { body }) => {
+                let Some((ref launcher_window, ref launcher_webview)) = launcher_instance else {
+                    return;
+                };
                 let Ok(req) = serde_json::from_str::<IpcRequest>(&body) else {
                     return;
                 };
@@ -1353,7 +1461,11 @@ fn main() {
                         if let Some(w) = active_widgets.get_mut(id) {
                             if let Ok(html) = fs::read_to_string(w.dir.join("index.html")) {
                                 w.html_hash = hash_str(&html);
-                                let _ = w.webview.load_html(&html);
+                                let url = deskforge_url(&format!(
+                                    "/widgets/{}/index.html?v={}",
+                                    id, w.html_hash
+                                ));
+                                let _ = w.webview.load_url(&url);
                                 let _ = w.webview.evaluate_script(&theme_apply_js(&palette));
                             }
                         } else {
@@ -1482,10 +1594,13 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if window_id == launcher_win_id {
-                    launcher_visible = false;
-                    launcher_window.set_visible(false);
-                } else if window_id == spotlight_win_id {
+                if let Some((ref lwin, _)) = launcher_instance {
+                    if window_id == lwin.id() {
+                        launcher_visible = false;
+                        lwin.set_visible(false);
+                    }
+                }
+                if window_id == spotlight_win_id {
                     spotlight_visible = false;
                     spotlight_window.set_visible(false);
                 }

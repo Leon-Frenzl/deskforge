@@ -334,16 +334,16 @@ pub fn monitor_for_rect(x: i32, y: i32, width: u32, height: u32) -> MonitorRect 
 #[cfg(windows)]
 pub fn get_wallpaper_for_monitor(mon: &MonitorRect) -> Result<PathBuf, String> {
     use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     };
     use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
     use windows::Win32::UI::WindowsAndMessaging::{
         SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     };
 
-    // Try per-monitor IDesktopWallpaper COM API first
+    // Try per-monitor IDesktopWallpaper COM API first (STA-safe for UI thread / tao OleInitialize)
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         if let Ok(dw) = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL)
         {
             if let Ok(count) = dw.GetMonitorDevicePathCount() {
@@ -464,112 +464,6 @@ pub fn start_taskbar_watchdog() {
 
 #[cfg(not(windows))]
 pub fn start_taskbar_watchdog() {}
-
-#[cfg(windows)]
-static ON_SOLO_WIN_KEY: OnceLock<Box<dyn Fn() + Send + Sync + 'static>> = OnceLock::new();
-#[cfg(windows)]
-static WIN_KEY_DOWN: AtomicBool = AtomicBool::new(false);
-#[cfg(windows)]
-static WIN_COMBO_USED: AtomicBool = AtomicBool::new(false);
-#[cfg(windows)]
-static WIN_DOWN_VK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x5B);
-
-/// Installs a low-level keyboard hook that completely absorbs a solo Windows-key tap
-/// (while `hide_taskbar` is active) so Windows Start Menu / Search NEVER receive it,
-/// and instead opens/closes the DeskForge App-Launcher.
-/// If any other key is pressed while Win is held (`Win+Shift+S`, `Win+V`, `Win+E`, `Win+L`, ...),
-/// the deferred `Win DOWN` is immediately replayed before that key so all `Win+<Key>` combos work.
-#[cfg(windows)]
-pub fn start_win_key_interceptor<F>(on_solo_win: F)
-where
-    F: Fn() + Send + Sync + 'static,
-{
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, SendInput, VIRTUAL_KEY,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, KBDLLHOOKSTRUCT, SetWindowsHookExW, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP,
-        WM_SYSKEYDOWN, WM_SYSKEYUP,
-    };
-
-    let _ = ON_SOLO_WIN_KEY.set(Box::new(on_solo_win));
-
-    unsafe extern "system" fn ll_keyboard_proc(
-        code: i32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        if code >= 0 && TASKBAR_HIDE_DESIRED.load(Ordering::Relaxed) && lparam.0 != 0 {
-            let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-            const DESKFORGE_INJECT_TAG: usize = 0xDF00_7777;
-            if kb.dwExtraInfo == DESKFORGE_INJECT_TAG {
-                return unsafe { CallNextHookEx(None, code, wparam, lparam) };
-            }
-            let vk = kb.vkCode;
-            let msg = wparam.0 as u32;
-            let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-            let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
-            const VK_LWIN: u32 = 0x5B;
-            const VK_RWIN: u32 = 0x5C;
-
-            if vk == VK_LWIN || vk == VK_RWIN {
-                if is_down {
-                    if !WIN_KEY_DOWN.swap(true, Ordering::SeqCst) {
-                        WIN_COMBO_USED.store(false, Ordering::SeqCst);
-                        WIN_DOWN_VK.store(vk, Ordering::SeqCst);
-                    }
-                    // Absorb Win-DOWN until we know whether it's a solo tap or a Win+combo
-                    return LRESULT(1);
-                } else if is_up {
-                    let was_down = WIN_KEY_DOWN.swap(false, Ordering::SeqCst);
-                    let had_combo = WIN_COMBO_USED.swap(false, Ordering::SeqCst);
-                    if was_down && !had_combo {
-                        // Solo Win tap: Windows never saw Win-DOWN, and we absorb Win-UP too!
-                        if let Some(cb) = ON_SOLO_WIN_KEY.get() {
-                            cb();
-                        }
-                        return LRESULT(1);
-                    }
-                    // If a combo was used, Win-DOWN was already replayed, so let Win-UP pass through!
-                }
-            } else if is_down && WIN_KEY_DOWN.load(Ordering::Relaxed) {
-                if !WIN_COMBO_USED.swap(true, Ordering::SeqCst) {
-                    // First companion key pressed while Win is held: replay deferred Win-DOWN now
-                    let win_vk = WIN_DOWN_VK.load(Ordering::Relaxed) as u16;
-                    let win_scan: u16 = if win_vk == VK_LWIN as u16 { 0x5B } else { 0x5C };
-                    let input = [INPUT {
-                        r#type: INPUT_KEYBOARD,
-                        Anonymous: INPUT_0 {
-                            ki: KEYBDINPUT {
-                                wVk: VIRTUAL_KEY(win_vk),
-                                wScan: win_scan,
-                                dwFlags: KEYEVENTF_EXTENDEDKEY,
-                                dwExtraInfo: DESKFORGE_INJECT_TAG,
-                                ..Default::default()
-                            },
-                        },
-                    }];
-                    unsafe {
-                        let _ = SendInput(&input, std::mem::size_of::<INPUT>() as i32);
-                    }
-                }
-            }
-        }
-        unsafe { CallNextHookEx(None, code, wparam, lparam) }
-    }
-
-    // Install directly on the main UI thread (which runs tao's Win32 message pump)
-    unsafe {
-        let _ = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn start_win_key_interceptor<F>(_on_solo_win: F)
-where
-    F: Fn() + Send + Sync + 'static,
-{
-}
 
 #[cfg(windows)]
 pub fn current_foreground_hwnd() -> isize {
