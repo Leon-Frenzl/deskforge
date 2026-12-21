@@ -410,7 +410,11 @@ fn main() {
     {
         let proxy_win = proxy.clone();
         win_desktop::start_win_key_interceptor(move || {
-            let _ = proxy_win.send_event(UserEvent::ToggleSpotlight);
+            let p = proxy_win.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(35));
+                let _ = p.send_event(UserEvent::ToggleSpotlight);
+            });
         });
     }
 
@@ -555,6 +559,7 @@ fn main() {
     let spotlight_win_id = spotlight_window.id();
     let mut spotlight_visible = false;
     let mut spotlight_opened_at = std::time::Instant::now();
+    let mut spotlight_prev_fg: isize = 0;
 
     // Active widgets state
     let mut active_widgets: HashMap<String, ActiveWidget> = HashMap::new();
@@ -610,6 +615,11 @@ fn main() {
                 }
                 spotlight_visible = !spotlight_visible;
                 if spotlight_visible {
+                    let fg = win_desktop::current_foreground_hwnd();
+                    #[cfg(windows)]
+                    if fg != 0 && fg != spotlight_window.hwnd() {
+                        spotlight_prev_fg = fg;
+                    }
                     spotlight_opened_at = std::time::Instant::now();
                     let mon = win_desktop::monitor_under_cursor();
                     let size = spotlight_window.outer_size();
@@ -626,7 +636,9 @@ fn main() {
                     let _ = spotlight_webview
                         .evaluate_script("window.openSpotlight && window.openSpotlight();");
                 } else {
+                    win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
                     spotlight_window.set_visible(false);
+                    win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
                 }
             }
             Event::UserEvent(UserEvent::SpotlightIpc { body }) => {
@@ -636,7 +648,9 @@ fn main() {
                 match req.method.as_str() {
                     "hideSpotlight" => {
                         spotlight_visible = false;
+                        win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
                         spotlight_window.set_visible(false);
+                        win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
                         let js = format_spotlight_resolve(req.id, true, &json!(true));
                         let _ = spotlight_webview.evaluate_script(&js);
                     }
@@ -1478,6 +1492,15 @@ fn main() {
                 {
                     spotlight_visible = false;
                     spotlight_window.set_visible(false);
+                    if app_config.lock().unwrap().hide_taskbar {
+                        win_desktop::dismiss_windows_start_or_search();
+                        std::thread::spawn(|| {
+                            for delay in [35u64, 90, 180] {
+                                std::thread::sleep(std::time::Duration::from_millis(delay));
+                                win_desktop::dismiss_windows_start_or_search();
+                            }
+                        });
+                    }
                 }
             }
             Event::WindowEvent {
