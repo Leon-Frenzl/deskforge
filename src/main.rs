@@ -47,6 +47,11 @@ use wry::{WebView, WebViewBuilder};
 
 #[cfg(windows)]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
+
+#[cfg(windows)]
+const WEBVIEW_LOW_RAM_ARGS: &str = "--renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-extensions --disable-sync --js-flags=--max-old-space-size=48";
 
 #[derive(Debug)]
 enum UserEvent {
@@ -167,7 +172,7 @@ fn create_widget_instance(
     let init_script = format!("{}\n{}", WIDGET_BRIDGE_JS, theme_apply_js(active_theme));
 
     let widget_id = manifest.id.clone();
-    let webview = WebViewBuilder::new()
+    let mut wvb = WebViewBuilder::new()
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
         .with_initialization_script(&init_script)
@@ -177,9 +182,12 @@ fn create_widget_instance(
                 widget_id: widget_id.clone(),
                 body: req.body().clone(),
             });
-        })
-        .build(&window)
-        .map_err(|e| e.to_string())?;
+        });
+    #[cfg(windows)]
+    {
+        wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
+    }
+    let webview = wvb.build(&window).map_err(|e| e.to_string())?;
 
     #[cfg(windows)]
     let hwnd = {
@@ -231,16 +239,19 @@ fn create_launcher_window(
 
     let window = wb.build(event_loop).map_err(|e| e.to_string())?;
 
-    let webview = WebViewBuilder::new()
+    let mut wvb = WebViewBuilder::new()
         .with_transparent(true)
         .with_html(launcher_ui::LAUNCHER_HTML)
         .with_ipc_handler(move |req| {
             let _ = proxy.send_event(UserEvent::LauncherIpc {
                 body: req.body().clone(),
             });
-        })
-        .build(&window)
-        .map_err(|e| e.to_string())?;
+        });
+    #[cfg(windows)]
+    {
+        wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
+    }
+    let webview = wvb.build(&window).map_err(|e| e.to_string())?;
 
     Ok((window, webview))
 }
@@ -279,7 +290,7 @@ fn create_spotlight_window(
     }
 
     let init_theme = theme_apply_js(active_theme);
-    let webview = WebViewBuilder::new()
+    let mut wvb = WebViewBuilder::new()
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
         .with_initialization_script(&init_theme)
@@ -288,9 +299,12 @@ fn create_spotlight_window(
             let _ = proxy.send_event(UserEvent::SpotlightIpc {
                 body: req.body().clone(),
             });
-        })
-        .build(&window)
-        .map_err(|e| e.to_string())?;
+        });
+    #[cfg(windows)]
+    {
+        wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
+    }
+    let webview = wvb.build(&window).map_err(|e| e.to_string())?;
 
     Ok((window, webview))
 }

@@ -586,6 +586,25 @@ pub fn current_foreground_hwnd() -> isize {
 /// using `force_foreground_window` so hiding an always-on-top WebView2 overlay never lets
 /// Windows fall through to SearchHost / StartMenu.
 #[cfg(windows)]
+pub fn trim_working_set() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut core::ffi::c_void;
+        fn SetProcessWorkingSetSize(
+            h_process: *mut core::ffi::c_void,
+            dw_minimum_working_set_size: usize,
+            dw_maximum_working_set_size: usize,
+        ) -> i32;
+    }
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn trim_working_set() {}
+
+#[cfg(windows)]
 pub fn is_windows_start_or_search(hwnd_raw: isize) -> bool {
     if hwnd_raw == 0 {
         return false;
