@@ -94,7 +94,7 @@
     let scalePct = 100;
     let opacityPct = 84;
     let spreadPx = 0;
-    let tone = 'light';
+    let tone = 'theme';
     let maskTimer = null;
 
     const BASE_W = 1520;
@@ -206,14 +206,17 @@
           if (all.depth_mode) depthMode = all.depth_mode;
           if (typeof all.depth_sens_v2 === 'number') sensitivity = all.depth_sens_v2;
           if (typeof all.depth_tone === 'string') applyTone(all.depth_tone);
+          else applyTone('theme');
           if (typeof all.depth_opacity === 'number') applyOpacity(all.depth_opacity);
           else applyOpacity(84);
           if (typeof all.depth_spread === 'number') applySpread(all.depth_spread);
           if (typeof all.depth_scale === 'number') applyScale(all.depth_scale, false);
         } else {
+          applyTone('theme');
           applyOpacity(84);
         }
       } catch (e) {
+        applyTone('theme');
         applyOpacity(84);
       }
       refreshMask();
