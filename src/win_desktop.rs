@@ -17,9 +17,9 @@ use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, FindWindowExW, FindWindowW, GW_HWNDPREV, GWL_EXSTYLE,
     GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetSystemMetrics, GetWindow,
-    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindow,
-    IsWindowVisible, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, HWND_TOPMOST, IsIconic,
+    IsWindow, IsWindowVisible, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WINDOWPOS,
     WM_EXITSIZEMOVE, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT,
@@ -587,7 +587,8 @@ pub fn restore_foreground_hwnd(hwnd_raw: isize) {
     unsafe {
         if IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() {
             let _ = AllowSetForegroundWindow(u32::MAX); // ASFW_ANY
-            force_foreground_window(hwnd_raw);
+            // Do NOT inject synthetic Alt (VK_MENU) when restoring focus — that activates app menu bars.
+            let _ = SetForegroundWindow(hwnd);
         }
     }
 }
@@ -596,30 +597,32 @@ pub fn restore_foreground_hwnd(hwnd_raw: isize) {
 pub fn restore_foreground_hwnd(_hwnd_raw: isize) {}
 
 /// Reliably brings a DeskForge overlay window (e.g. Spotlight) to the foreground and gives it
-/// keyboard focus even when another process (like the Windows taskbar) currently holds focus.
+/// keyboard focus even when triggered from a low-level keyboard hook or when another process
+/// holds the foreground lock.
 #[cfg(windows)]
 pub fn force_foreground_window(hwnd_raw: isize) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-        SendInput, VIRTUAL_KEY,
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
     };
     unsafe extern "system" {
+        fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
         fn GetCurrentThreadId() -> u32;
         fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
     }
 
     let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
     unsafe {
-        // Release Windows' foreground lock reliably (same pattern as PowerToys / Flow Launcher)
-        const VK_MENU: u16 = 0x12;
+        let _ = AllowSetForegroundWindow(u32::MAX);
+
+        // Release Windows' foreground lock reliably using non-extended VK_LMENU (avoids AltGr on DE keyboards)
+        const VK_LMENU: u16 = 0xA4;
         const DESKFORGE_INJECT_TAG: usize = 0xDF00_7777;
         let unlock = [
             INPUT {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(VK_MENU),
-                        dwFlags: KEYEVENTF_EXTENDEDKEY,
+                        wVk: VIRTUAL_KEY(VK_LMENU),
                         dwExtraInfo: DESKFORGE_INJECT_TAG,
                         ..Default::default()
                     },
@@ -629,8 +632,8 @@ pub fn force_foreground_window(hwnd_raw: isize) {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(VK_MENU),
-                        dwFlags: KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+                        wVk: VIRTUAL_KEY(VK_LMENU),
+                        dwFlags: KEYEVENTF_KEYUP,
                         dwExtraInfo: DESKFORGE_INJECT_TAG,
                         ..Default::default()
                     },
@@ -648,6 +651,16 @@ pub fn force_foreground_window(hwnd_raw: isize) {
         let cur_tid = GetCurrentThreadId();
         let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
 
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE,
+        );
         let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
 
@@ -656,6 +669,21 @@ pub fn force_foreground_window(hwnd_raw: isize) {
         }
     }
 }
+
+/// Immediately hides a Win32 window synchronously via `ShowWindow(SW_HIDE)`.
+#[cfg(windows)]
+pub fn hide_window_now(hwnd_raw: isize) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn hide_window_now(_hwnd_raw: isize) {}
 
 #[cfg(not(windows))]
 pub fn force_foreground_window(_hwnd_raw: isize) {}
@@ -934,4 +962,253 @@ pub fn monitor_under_cursor() -> MonitorRect {
 #[cfg(not(windows))]
 pub fn monitor_under_cursor() -> MonitorRect {
     list_monitors().into_iter().next().unwrap()
+}
+
+/// Tracks whether the DeskForge Spotlight overlay is currently open so the F24 hook
+/// passes `VK_F24` through to the dynamically-registered kernel GlobalHotKey (`RegisterHotKey(F24)`).
+#[cfg(windows)]
+static SPOTLIGHT_IS_OPEN: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+pub fn set_spotlight_open_state(open: bool) {
+    SPOTLIGHT_IS_OPEN.store(open, Ordering::SeqCst);
+}
+
+#[cfg(not(windows))]
+pub fn set_spotlight_open_state(_open: bool) {}
+
+/// Starts a `WH_KEYBOARD_LL` hook for `VK_F24` (used when Windows Registry `Scancode Map`
+/// remaps Left Win -> F24):
+/// - Solo `F24` tap (no other key pressed before release) toggles DeskForge Spotlight.
+///   Because the kernel sees `F24` instead of `LWin`, Windows Start Menu can NEVER open.
+/// - `F24 + L` calls `LockWorkStation()` directly (since Windows ignores synthetic `Win+L`).
+/// - Any other `F24 + <key>` chord (`Win+Shift+S`, `Win+E`, `Win+V`, `Win+D`, `Win+Tab`,
+///   `Win+Arrows`, `Ctrl+Win+Left/Right`, etc.) dispatches `[VK_LWIN Down, <key> Down]` on a
+///   dedicated non-hook worker thread so `LowLevelKeyboardProc` returns in <5us and can NEVER
+///   stall, re-enter, or be unhooked by Windows `LowLevelHooksTimeout`.
+#[cfg(windows)]
+pub fn start_f24_win_chord_hook<FOpen>(on_open: FOpen)
+where
+    FOpen: Fn() + Send + Sync + 'static,
+{
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc::{self, Sender};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+        KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_F24, VK_LWIN,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
+        LLKHF_INJECTED, MSG, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WM_KEYDOWN,
+        WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    };
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn LockWorkStation() -> i32;
+    }
+
+    const DESKFORGE_F24_TAG: usize = 0xDF00_F240;
+
+    enum HookAction {
+        OpenSpotlight,
+        LockPc,
+        ChordStart {
+            other_vk: u16,
+            other_scan: u16,
+            other_extended: bool,
+        },
+        ReleaseLWin,
+    }
+
+    static ACTION_TX: OnceLock<Mutex<Option<Sender<HookAction>>>> = OnceLock::new();
+    static F24_HELD: AtomicBool = AtomicBool::new(false);
+    static F24_CHORD: AtomicBool = AtomicBool::new(false);
+    static WIN_INJECTED: AtomicBool = AtomicBool::new(false);
+    static F24_LAST_SEEN_MS: AtomicU32 = AtomicU32::new(0);
+
+    let (tx, rx) = mpsc::channel::<HookAction>();
+    let tx_slot = ACTION_TX.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = tx_slot.lock() {
+        *guard = Some(tx);
+    }
+
+    // Dedicated worker thread executes all SendInput / LockWorkStation / Spotlight callbacks
+    // completely outside WH_KEYBOARD_LL so the hook never stalls or re-enters.
+    std::thread::spawn(move || {
+        while let Ok(action) = rx.recv() {
+            match action {
+                HookAction::OpenSpotlight => {
+                    on_open();
+                }
+                HookAction::LockPc => unsafe {
+                    let _ = LockWorkStation();
+                },
+                HookAction::ChordStart {
+                    other_vk,
+                    other_scan,
+                    other_extended,
+                } => {
+                    let other_flags = if other_extended {
+                        KEYEVENTF_EXTENDEDKEY
+                    } else {
+                        KEYBD_EVENT_FLAGS(0)
+                    };
+                    let inputs = [
+                        INPUT {
+                            r#type: INPUT_KEYBOARD,
+                            Anonymous: INPUT_0 {
+                                ki: KEYBDINPUT {
+                                    wVk: VK_LWIN,
+                                    wScan: 0x5B,
+                                    dwFlags: KEYEVENTF_EXTENDEDKEY,
+                                    time: 0,
+                                    dwExtraInfo: DESKFORGE_F24_TAG,
+                                },
+                            },
+                        },
+                        INPUT {
+                            r#type: INPUT_KEYBOARD,
+                            Anonymous: INPUT_0 {
+                                ki: KEYBDINPUT {
+                                    wVk: VIRTUAL_KEY(other_vk),
+                                    wScan: other_scan,
+                                    dwFlags: other_flags,
+                                    time: 0,
+                                    dwExtraInfo: DESKFORGE_F24_TAG,
+                                },
+                            },
+                        },
+                    ];
+                    unsafe {
+                        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+                    }
+                }
+                HookAction::ReleaseLWin => {
+                    let input = [INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: VK_LWIN,
+                                wScan: 0x5B,
+                                dwFlags: KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+                                time: 0,
+                                dwExtraInfo: DESKFORGE_F24_TAG,
+                            },
+                        },
+                    }];
+                    unsafe {
+                        let _ = SendInput(&input, std::mem::size_of::<INPUT>() as i32);
+                    }
+                }
+            }
+        }
+    });
+
+    #[inline]
+    fn enqueue(action: HookAction) {
+        if let Some(slot) = ACTION_TX.get() {
+            if let Ok(guard) = slot.try_lock() {
+                if let Some(tx) = guard.as_ref() {
+                    let _ = tx.send(action);
+                }
+            }
+        }
+    }
+
+    unsafe extern "system" fn f24_hook_proc(
+        n_code: i32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if n_code >= 0 && lparam.0 != 0 {
+            let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+            if (kb.flags & LLKHF_INJECTED).0 == 0 && kb.dwExtraInfo != DESKFORGE_F24_TAG {
+                let msg = wparam.0 as u32;
+                let vk = kb.vkCode as u16;
+                let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+                if vk == VK_F24.0 {
+                    // While Spotlight is open, let VK_F24 pass through to the dynamically-registered
+                    // kernel GlobalHotKey (RegisterHotKey(VK_F24)), which closes Spotlight 100%
+                    // reliably regardless of WebView2 focus or wait duration.
+                    if SPOTLIGHT_IS_OPEN.load(Ordering::SeqCst) {
+                        F24_HELD.store(false, Ordering::SeqCst);
+                        F24_CHORD.store(false, Ordering::SeqCst);
+                        return unsafe { CallNextHookEx(None, n_code, wparam, lparam) };
+                    }
+                    if is_down {
+                        F24_LAST_SEEN_MS.store(kb.time, Ordering::SeqCst);
+                        if !F24_HELD.swap(true, Ordering::SeqCst) {
+                            F24_CHORD.store(false, Ordering::SeqCst);
+                            if WIN_INJECTED.swap(false, Ordering::SeqCst) {
+                                enqueue(HookAction::ReleaseLWin);
+                            }
+                        }
+                        // Always absorb F24 Down (including auto-repeat)
+                        return LRESULT(1);
+                    } else if is_up {
+                        let was_held = F24_HELD.swap(false, Ordering::SeqCst);
+                        let was_chord = F24_CHORD.swap(false, Ordering::SeqCst);
+                        let was_win_injected = WIN_INJECTED.swap(false, Ordering::SeqCst);
+                        if was_win_injected {
+                            enqueue(HookAction::ReleaseLWin);
+                        } else if was_held && !was_chord && !SPOTLIGHT_IS_OPEN.load(Ordering::SeqCst) {
+                            enqueue(HookAction::OpenSpotlight);
+                        }
+                        return LRESULT(1);
+                    }
+                } else if F24_HELD.load(Ordering::SeqCst) {
+                    // Self-heal if F24 Up was lost (e.g. elevated/secure desktop transition):
+                    // auto-repeat refreshes F24_LAST_SEEN_MS while physically held, so >4s gap = stale.
+                    let age_ms = kb.time.wrapping_sub(F24_LAST_SEEN_MS.load(Ordering::SeqCst));
+                    if age_ms > 4000 {
+                        F24_HELD.store(false, Ordering::SeqCst);
+                        F24_CHORD.store(false, Ordering::SeqCst);
+                        if WIN_INJECTED.swap(false, Ordering::SeqCst) {
+                            enqueue(HookAction::ReleaseLWin);
+                        }
+                    } else if is_down && !F24_CHORD.swap(true, Ordering::SeqCst) {
+                        // Special case: Win+L cannot be triggered via SendInput (Winlogon security)
+                        if vk == 0x4C {
+                            F24_HELD.store(false, Ordering::SeqCst);
+                            F24_CHORD.store(false, Ordering::SeqCst);
+                            WIN_INJECTED.store(false, Ordering::SeqCst);
+                            enqueue(HookAction::LockPc);
+                            return LRESULT(1);
+                        }
+                        WIN_INJECTED.store(true, Ordering::SeqCst);
+                        let other_ext = (kb.flags & LLKHF_EXTENDED).0 != 0;
+                        enqueue(HookAction::ChordStart {
+                            other_vk: vk,
+                            other_scan: kb.scanCode as u16,
+                            other_extended: other_ext,
+                        });
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+        unsafe { CallNextHookEx(None, n_code, wparam, lparam) }
+    }
+
+    std::thread::spawn(move || unsafe {
+        let Ok(_hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(f24_hook_proc), None, 0) else {
+            eprintln!("[deskforge] failed to install WH_KEYBOARD_LL for F24 chords");
+            return;
+        };
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_f24_win_chord_hook<FOpen>(_on_open: FOpen)
+where
+    FOpen: Fn() + Send + Sync + 'static,
+{
 }
