@@ -498,13 +498,17 @@ where
     ) -> LRESULT {
         if code >= 0 && TASKBAR_HIDE_DESIRED.load(Ordering::Relaxed) && lparam.0 != 0 {
             let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+            // Ignore our own injected events (LLKHF_INJECTED = 0x10) to avoid recursion
+            if (kb.flags.0 & 0x10) != 0 {
+                return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+            }
             let vk = kb.vkCode;
             let msg = wparam.0 as u32;
             let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
             const VK_LWIN: u32 = 0x5B;
             const VK_RWIN: u32 = 0x5C;
-            const VK_DUMMY_MASK: u16 = 0xE8; // Unassigned VK used to suppress Start Menu without breaking Win+combos
+            const VK_DUMMY_MASK: u16 = 0xE8; // Unassigned VK to mask Start Menu cleanly
 
             if vk == VK_LWIN || vk == VK_RWIN {
                 if is_down {
@@ -515,7 +519,8 @@ where
                     let was_down = WIN_KEY_DOWN.swap(false, Ordering::SeqCst);
                     let had_combo = WIN_COMBO_USED.swap(false, Ordering::SeqCst);
                     if was_down && !had_combo {
-                        // Inject an unassigned keystroke before Win-up so Windows suppresses the Start Menu
+                        // Swallow the original Win-UP and inject [Dummy DOWN, Dummy UP, Win UP]
+                        // in strict order so Windows NEVER triggers the Start Menu.
                         let inputs = [
                             INPUT {
                                 r#type: INPUT_KEYBOARD,
@@ -536,6 +541,16 @@ where
                                     },
                                 },
                             },
+                            INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: VIRTUAL_KEY(vk as u16),
+                                        dwFlags: KEYEVENTF_KEYUP,
+                                        ..Default::default()
+                                    },
+                                },
+                            },
                         ];
                         unsafe {
                             let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
@@ -543,6 +558,7 @@ where
                         if let Some(cb) = ON_SOLO_WIN_KEY.get() {
                             cb();
                         }
+                        return LRESULT(1);
                     }
                 }
             } else if is_down && vk != VK_DUMMY_MASK as u32 && WIN_KEY_DOWN.load(Ordering::Relaxed) {
