@@ -169,7 +169,7 @@ function Configure-WindowsTerminalRice {
             $d | Add-Member -NotePropertyName "opacity" -NotePropertyValue 86 -Force
             $d | Add-Member -NotePropertyName "padding" -NotePropertyValue "12, 12, 12, 12" -Force
             if (-not $d.font) { $d | Add-Member -NotePropertyName "font" -NotePropertyValue ([pscustomobject]@{}) }
-            $d.font | Add-Member -NotePropertyName "face" -NotePropertyValue "JetBrainsMono Nerd Font" -Force
+            $d.font | Add-Member -NotePropertyName "face" -NotePropertyValue "JetBrainsMono NF" -Force
             $d.font | Add-Member -NotePropertyName "size" -NotePropertyValue 11 -Force
             $json | Add-Member -NotePropertyName "useAcrylicInTabRow" -NotePropertyValue $true -Force
 

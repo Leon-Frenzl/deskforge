@@ -766,7 +766,7 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
                 .filter(|p| p.is_file())
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| "yazi".to_string());
-            if spawn_detached("wt.exe", &["-p", "DeskForge Obsidian", &yazi_exe]).is_err()
+            if spawn_detached("wt.exe", &["--title", "Yazi", &yazi_exe]).is_err()
                 && spawn_detached("wt.exe", &[&yazi_exe]).is_err()
             {
                 shell_open_str(&yazi_exe)?;

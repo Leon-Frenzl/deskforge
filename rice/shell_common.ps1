@@ -1,4 +1,8 @@
 # DeskForge unified shell commands & Starship prompt for PowerShell (5.1 & 7+)
+$dfBin = Join-Path $env:LOCALAPPDATA "DeskForge\bin"
+if ((Test-Path $dfBin) -and (($env:Path -split ';') -notcontains $dfBin)) {
+    $env:Path = "$dfBin;$env:Path"
+}
 if (Get-Command starship -ErrorAction SilentlyContinue) {
     Invoke-Expression (&starship init powershell)
 }
