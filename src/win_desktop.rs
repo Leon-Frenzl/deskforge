@@ -1225,3 +1225,112 @@ where
     FOpen: Fn() + Send + Sync + 'static,
 {
 }
+
+/// Checks each monitor to see whether a visible, non-minimized, non-DeskForge top-level
+/// window covers >= 85% of that monitor's area (maximized app or fullscreen game/video).
+#[cfg(windows)]
+pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
+    use std::collections::HashMap;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+    };
+
+    let monitors = list_monitors();
+    let occluded: HashMap<usize, bool> = monitors.iter().map(|m| (m.index, false)).collect();
+    if monitors.is_empty() {
+        return occluded;
+    }
+
+    struct Ctx {
+        my_pid: u32,
+        monitors: Vec<MonitorRect>,
+        occluded: HashMap<usize, bool>,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == ctx.my_pid {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 {
+                return BOOL(1);
+            }
+            if (ex & WS_EX_LAYERED.0) != 0 {
+                let mut alpha = 255u8;
+                let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags))
+                    .is_ok()
+                    && (flags.0 & LWA_ALPHA.0) != 0
+                    && alpha < 10
+                {
+                    return BOOL(1);
+                }
+            }
+
+            let mut cls_buf = [0u16; 64];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf) as usize;
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len]);
+            if matches!(
+                cls.as_str(),
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "Windows.UI.Core.CoreWindow"
+                    | "ApplicationFrameInputSinkWindow"
+            ) {
+                return BOOL(1);
+            }
+
+            let mut rc = RECT::default();
+            if GetWindowRect(hwnd, &mut rc).is_err() {
+                return BOOL(1);
+            }
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
+            if w < 200 || h < 200 {
+                return BOOL(1);
+            }
+
+            for m in &ctx.monitors {
+                if *ctx.occluded.get(&m.index).unwrap_or(&false) {
+                    continue;
+                }
+                let ix0 = rc.left.max(m.x);
+                let iy0 = rc.top.max(m.y);
+                let ix1 = rc.right.min(m.x + m.width as i32);
+                let iy1 = rc.bottom.min(m.y + m.height as i32);
+                if ix1 > ix0 && iy1 > iy0 {
+                    let inter = (ix1 - ix0) as u64 * (iy1 - iy0) as u64;
+                    let mon_area = (m.width as u64 * m.height as u64).max(1);
+                    if inter * 100 >= mon_area * 85 {
+                        ctx.occluded.insert(m.index, true);
+                    }
+                }
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut ctx = Ctx {
+        my_pid: std::process::id(),
+        monitors,
+        occluded,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.occluded
+}
+
+#[cfg(not(windows))]
+pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
+    std::collections::HashMap::new()
+}

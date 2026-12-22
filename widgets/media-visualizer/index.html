@@ -269,15 +269,47 @@
       } catch (e) {}
     }
 
+    let isVisible = true;
+    let rafHandle = null;
+    let audioTimer = null;
     let audioPending = false;
-    async function pollAudio() {
-      if (audioPending) return;
-      audioPending = true;
-      try { latestAudio = await window.deskforge.getAudioSpectrum(); } catch (e) {}
-      audioPending = false;
+
+    function drawIdleBars() {
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      const n = 32;
+      const barW = 3;
+      const step = (w - barW) / (n - 1);
+      const midY = h * 0.5;
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.24;
+      for (let i = 0; i < n; i++) {
+        displayBands[i] = 0;
+        const x = i * step;
+        ctx.beginPath();
+        ctx.roundRect(x, midY - 1.5, barW, 3, 1.5);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1.0;
     }
 
-    function drawViz(t) {
+    function ensureVizLoop() {
+      if (rafHandle === null && isVisible && latestAudio.active) {
+        rafHandle = requestAnimationFrame(drawViz);
+      }
+    }
+
+    function stopVizLoop() {
+      if (rafHandle !== null) {
+        cancelAnimationFrame(rafHandle);
+        rafHandle = null;
+      }
+    }
+
+    function drawViz() {
+      rafHandle = null;
+      if (!isVisible) return;
+
       const w = canvas.width, h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
@@ -287,34 +319,76 @@
       const barW = 3;
       const step = (w - barW) / (n - 1);
       const midY = h * 0.5;
+      let maxVal = 0;
 
       for (let i = 0; i < n; i++) {
         const srcIdx = Math.abs(i - (n / 2 - 0.5)) * 1.9;
         const idx = Math.min(n - 1, Math.floor(srcIdx));
-        const raw = active
-          ? (bands[idx] || 0)
-          : (0.06 + 0.03 * Math.sin(t * 0.002 + i * 0.35));
+        const raw = active ? (bands[idx] || 0) : 0;
 
         displayBands[i] = displayBands[i] * 0.65 + raw * 0.35;
         const val = displayBands[i];
+        if (val > maxVal) maxVal = val;
         const barH = Math.max(3, val * (h * 0.94));
         const x = i * step;
 
         ctx.fillStyle = accent;
-        ctx.globalAlpha = active ? (0.40 + val * 0.60) : 0.28;
+        ctx.globalAlpha = active ? (0.40 + val * 0.60) : 0.24;
         ctx.beginPath();
         ctx.roundRect(x, midY - barH * 0.5, barW, barH, 1.5);
         ctx.fill();
       }
       ctx.globalAlpha = 1.0;
-      requestAnimationFrame(drawViz);
+
+      // Only keep 60fps loop alive while audio is playing or bars are settling to zero
+      if (active || maxVal > 0.015) {
+        rafHandle = requestAnimationFrame(drawViz);
+      } else {
+        drawIdleBars();
+      }
     }
 
+    function scheduleAudioPoll(delayMs) {
+      clearTimeout(audioTimer);
+      if (!isVisible) return;
+      audioTimer = setTimeout(pollAudio, delayMs);
+    }
+
+    async function pollAudio() {
+      if (!isVisible || audioPending) return;
+      audioPending = true;
+      try {
+        latestAudio = await window.deskforge.getAudioSpectrum();
+        if (latestAudio && latestAudio.active) {
+          ensureVizLoop();
+        }
+      } catch (e) {}
+      audioPending = false;
+      scheduleAudioPoll(latestAudio && latestAudio.active ? 33 : 500);
+    }
+
+    window.addEventListener('deskforge:visibility', (e) => {
+      const next = !(e.detail && e.detail.visible === false);
+      if (next === isVisible) return;
+      isVisible = next;
+      if (isVisible) {
+        pollMedia();
+        pollAudio();
+      } else {
+        stopVizLoop();
+        clearTimeout(audioTimer);
+      }
+    });
+
+    window.addEventListener('deskforge:theme', () => {
+      if (!latestAudio.active) drawIdleBars();
+    });
+
+    drawIdleBars();
     pollMedia();
-    setInterval(pollMedia, 900);
-    setInterval(renderProgress, 250);
-    setInterval(pollAudio, 33);
-    requestAnimationFrame(drawViz);
+    pollAudio();
+    setInterval(() => { if (isVisible) pollMedia(); }, 1500);
+    setInterval(() => { if (isVisible && mediaState.status === 'Playing') renderProgress(); }, 500);
   </script>
 </body>
 </html>

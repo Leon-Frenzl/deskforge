@@ -139,8 +139,17 @@
       }
     }
 
+    let isVisible = true;
+    window.addEventListener('deskforge:visibility', (e) => {
+      const next = !(e.detail && e.detail.visible === false);
+      if (next !== isVisible) {
+        isVisible = next;
+        if (isVisible) poll();
+      }
+    });
+
     poll();
-    setInterval(poll, 2000);
+    setInterval(() => { if (isVisible) poll(); }, 2500);
   </script>
 </body>
 </html>
