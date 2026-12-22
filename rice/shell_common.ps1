@@ -1,0 +1,30 @@
+# DeskForge unified shell commands & Starship prompt for PowerShell (5.1 & 7+)
+if (Get-Command starship -ErrorAction SilentlyContinue) {
+    Invoke-Expression (&starship init powershell)
+}
+
+function ll { Get-ChildItem -Force @args | Format-Table Mode, LastWriteTime, Length, Name -AutoSize }
+function la { Get-ChildItem -Force @args }
+function .. { Set-Location .. }
+function ... { Set-Location ..\.. }
+function which {
+    param([Parameter(Mandatory=$true)][string]$Name)
+    (Get-Command $Name -ErrorAction SilentlyContinue).Source
+}
+function touch {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if (Test-Path $Path) { (Get-Item $Path).LastWriteTime = Get-Date }
+    else { New-Item -ItemType File -Path $Path -Force | Out-Null }
+}
+function grep {
+    param([Parameter(Mandatory=$true)][string]$Pattern, [string]$Path = "*")
+    Select-String -Pattern $Pattern -Path $Path
+}
+function ff {
+    if (Get-Command fastfetch -ErrorAction SilentlyContinue) { fastfetch @args }
+    else { Write-Host "fastfetch nicht gefunden." -ForegroundColor Yellow }
+}
+function gs { git status -sb @args }
+function gl { git log --oneline -15 @args }
+function gd { git diff @args }
+function gp { git push @args }
