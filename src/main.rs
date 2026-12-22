@@ -1373,6 +1373,7 @@ fn main() {
                         let req_id = req.id;
                         std::thread::spawn(move || {
                             static MASK_NONCE: AtomicU64 = AtomicU64::new(1);
+                            let my_gen = MASK_NONCE.fetch_add(1, Ordering::Relaxed) + 1;
                             let res = svc.lock().unwrap().get_mask_crop_png(
                                 &dir,
                                 pos.x,
@@ -1388,11 +1389,10 @@ fn main() {
                                     if let Ok(mut store) = depth_mask_store().lock() {
                                         store.insert(wid.clone(), png_bytes);
                                     }
-                                    let nonce = MASK_NONCE.fetch_add(1, Ordering::Relaxed);
                                     let snap = DepthMaskSnapshot {
                                         mask_url: deskforge_url(&format!(
                                             "/depth-mask/{}?v={}",
-                                            wid, nonce
+                                            wid, my_gen
                                         )),
                                         source,
                                         x: pos.x,
@@ -1410,6 +1410,14 @@ fn main() {
                                 ok,
                                 payload,
                             });
+
+                            // Keep full-res bitmaps hot for 12s while user drags/tunes sliders, then drop ~70 MB
+                            std::thread::sleep(std::time::Duration::from_secs(12));
+                            if MASK_NONCE.load(Ordering::Relaxed) == my_gen {
+                                if let Ok(mut guard) = svc.lock() {
+                                    guard.release_in_memory_caches();
+                                }
+                            }
                         });
                     }
                     "getTheme" => {
