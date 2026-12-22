@@ -31,72 +31,72 @@
     width: 100%;
     height: 100%;
     display: block;
-    transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  .cava-root.idle canvas {
-    opacity: 0;
-  }
-  .cava-root:hover canvas,
-  body.df-edit-mode .cava-root canvas {
-    opacity: 1 !important;
   }
 
-  .mode-toast {
+  /* Subtle hover-only style switcher pill (blocks drag mousedown so clicks always work) */
+  .style-bar {
     position: absolute;
     top: 4px;
     left: 50%;
     transform: translateX(-50%) translateY(-4px);
-    font-family: var(--df-font-mono, "JetBrainsMono Nerd Font", Consolas, monospace);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--df-fg, #f4f6fa);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 5px;
+    border-radius: 99px;
+    background: rgba(14, 15, 20, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.2s ease, transform 0.2s ease;
-    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    z-index: 5;
   }
-  .mode-toast.show {
-    opacity: 0.85;
+  .cava-root:hover .style-bar,
+  body.df-edit-mode .cava-root .style-bar {
+    opacity: 1;
+    pointer-events: auto;
     transform: translateX(-50%) translateY(0);
   }
 
-  .idle-hint {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+  .sbtn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: rgba(244, 246, 250, 0.65);
     font-family: var(--df-font-mono, "JetBrainsMono Nerd Font", Consolas, monospace);
-    font-size: 10px;
-    letter-spacing: 0.18em;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
-    color: var(--df-fg-muted, rgba(244, 246, 250, 0.55));
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s ease;
+    padding: 3px 8px;
+    border-radius: 99px;
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
   }
-  .cava-root.idle:hover .idle-hint,
-  body.df-edit-mode .cava-root.idle .idle-hint {
-    opacity: 0.72;
+  .sbtn:hover {
+    color: #f4f6fa;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .sbtn.active {
+    color: var(--df-accent, #c59659);
+    border-color: var(--df-accent, #c59659);
+    background: rgba(255, 255, 255, 0.06);
   }
 </style>
 </head>
 <body>
-  <div id="root" class="cava-root idle" data-deskforge-drag title="Doppelklick wechselt Stil (BARS / MIRROR / WAVE)">
+  <div id="root" class="cava-root" data-deskforge-drag>
     <canvas id="cv"></canvas>
-    <div id="toast" class="mode-toast">CAVA · BARS</div>
-    <div class="idle-hint">CAVA · WARTET AUF AUDIO (DOPPELKLICK: STIL)</div>
+    <div class="style-bar" id="styleBar" onmousedown="event.stopPropagation()">
+      <button type="button" class="sbtn active" data-style="bars" onclick="setStyle('bars')">BARS</button>
+      <button type="button" class="sbtn" data-style="mirror" onclick="setStyle('mirror')">MIRROR</button>
+      <button type="button" class="sbtn" data-style="wave" onclick="setStyle('wave')">WAVE</button>
+    </div>
   </div>
 <script>
-const STYLES = ['bars', 'mirror', 'wave'];
-let styleIdx = 0;
+let currentStyle = 'bars';
 
-const root = document.getElementById('root');
 const canvas = document.getElementById('cv');
 const ctx = canvas.getContext('2d');
-const toast = document.getElementById('toast');
 
 const N = 32;
 const target = new Float32Array(N);
@@ -105,16 +105,13 @@ const peak = new Float32Array(N);
 const peakVel = new Float32Array(N);
 
 let accentHex = '#c59659';
-let fgHex = '#f4f6fa';
+let audioActive = false;
 let lastActiveAt = 0;
-let toastTimer = null;
 
 function readThemeVars() {
   const cs = getComputedStyle(document.documentElement);
   const a = cs.getPropertyValue('--df-accent').trim();
-  const f = cs.getPropertyValue('--df-fg').trim();
   if (a) accentHex = a;
-  if (f) fgHex = f;
 }
 
 function hexToRgb(hex) {
@@ -129,37 +126,39 @@ function hexToRgb(hex) {
   return [197, 150, 89];
 }
 
-function flashMode() {
-  toast.textContent = 'CAVA · ' + STYLES[styleIdx].toUpperCase();
-  toast.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('show'), 1200);
+function updateStyleButtons() {
+  document.querySelectorAll('#styleBar .sbtn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.style === currentStyle);
+  });
 }
+
+function setStyle(style) {
+  if (!['bars', 'mirror', 'wave'].includes(style)) return;
+  currentStyle = style;
+  updateStyleButtons();
+  if (window.deskforge && window.deskforge.storage) {
+    window.deskforge.storage.set('style', style).catch(() => {});
+  }
+}
+window.setStyle = setStyle;
 
 window.addEventListener('deskforge:theme', () => readThemeVars());
 window.addEventListener('deskforge:widget-settings', (e) => {
   const d = e.detail || {};
-  if (typeof d.style === 'string') {
-    const idx = STYLES.indexOf(d.style);
-    if (idx >= 0) styleIdx = idx;
+  if (typeof d.style === 'string' && ['bars', 'mirror', 'wave'].includes(d.style)) {
+    currentStyle = d.style;
+    updateStyleButtons();
   }
 });
 
 if (window.deskforge && window.deskforge.storage) {
   window.deskforge.storage.get('style').then((v) => {
-    const idx = STYLES.indexOf(v);
-    if (idx >= 0) styleIdx = idx;
+    if (typeof v === 'string' && ['bars', 'mirror', 'wave'].includes(v)) {
+      currentStyle = v;
+      updateStyleButtons();
+    }
   }).catch(() => {});
 }
-
-root.addEventListener('dblclick', (e) => {
-  e.preventDefault();
-  styleIdx = (styleIdx + 1) % STYLES.length;
-  flashMode();
-  if (window.deskforge && window.deskforge.storage) {
-    window.deskforge.storage.set('style', STYLES[styleIdx]).catch(() => {});
-  }
-});
 
 function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -174,49 +173,49 @@ window.addEventListener('resize', resize);
 resize();
 readThemeVars();
 
-// Poll Rust WASAPI FFT at ~30 Hz (smooth 60 FPS interpolation in requestAnimationFrame)
+// Poll Rust WASAPI FFT at ~30 Hz
 async function pollAudio() {
   try {
     if (window.deskforge && window.deskforge.getAudioSpectrum) {
       const snap = await window.deskforge.getAudioSpectrum();
       if (snap && Array.isArray(snap.bands)) {
-        let energy = 0;
+        let maxB = 0;
         for (let i = 0; i < N; i++) {
           const v = Math.max(0, Math.min(1, Number(snap.bands[i]) || 0));
           target[i] = v;
-          energy += v;
+          if (v > maxB) maxB = v;
         }
-        if (snap.active || energy > 0.12) {
+        audioActive = Boolean(snap.active) || maxB > 0.02;
+        if (audioActive) {
           lastActiveAt = performance.now();
         }
       }
     }
   } catch {}
-  setTimeout(pollAudio, 33);
+  setTimeout(pollAudio, audioActive ? 30 : 120);
 }
 pollAudio();
 
-function drawBars(w, h, r, g, b, mirrored) {
-  const count = mirrored ? N : N;
+function drawBars(w, h, r, g, b, mirrored, isIdle) {
   const padX = Math.round(w * 0.02);
   const usableW = w - padX * 2;
-  const gap = Math.max(3, Math.round(usableW / count * 0.30));
-  const barW = Math.max(2, (usableW - gap * (count - 1)) / count);
-  const maxH = h * 0.84;
-  const baseY = h - Math.round(h * 0.06);
+  const gap = Math.max(3, Math.round((usableW / N) * 0.30));
+  const barW = Math.max(2, (usableW - gap * (N - 1)) / N);
+  const maxH = h * 0.80;
+  const baseY = h - Math.round(h * 0.08);
 
   const grad = ctx.createLinearGradient(0, baseY - maxH, 0, baseY);
-  grad.addColorStop(0, `rgba(${r},${g},${b},0.96)`);
-  grad.addColorStop(0.65, `rgba(${r},${g},${b},0.68)`);
-  grad.addColorStop(1, `rgba(${r},${g},${b},0.20)`);
+  grad.addColorStop(0, `rgba(${r},${g},${b},${isIdle ? 0.25 : 0.96})`);
+  grad.addColorStop(0.65, `rgba(${r},${g},${b},${isIdle ? 0.18 : 0.68})`);
+  grad.addColorStop(1, `rgba(${r},${g},${b},${isIdle ? 0.12 : 0.22})`);
 
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < N; i++) {
     const srcIdx = mirrored
-      ? Math.min(N - 1, Math.abs(Math.floor(i - (count - 1) / 2)) * 2)
+      ? Math.min(N - 1, Math.abs(Math.floor(i - (N - 1) / 2)) * 2)
       : i;
     const v = level[srcIdx];
     const p = peak[srcIdx];
-    const bh = Math.max(2, v * maxH);
+    const bh = Math.max(3, v * maxH);
     const x = padX + i * (barW + gap);
     const y = baseY - bh;
     const rad = Math.min(barW * 0.45, 4);
@@ -226,8 +225,7 @@ function drawBars(w, h, r, g, b, mirrored) {
     ctx.roundRect(x, y, barW, bh, [rad, rad, 1, 1]);
     ctx.fill();
 
-    // Floating Cava peak cap
-    if (p > 0.03) {
+    if (!isIdle && p > 0.04) {
       const py = baseY - p * maxH - 3;
       ctx.fillStyle = `rgba(${r},${g},${b},0.95)`;
       ctx.fillRect(x, py, barW, Math.max(2, h * 0.02));
@@ -235,11 +233,11 @@ function drawBars(w, h, r, g, b, mirrored) {
   }
 }
 
-function drawWave(w, h, r, g, b) {
+function drawWave(w, h, r, g, b, isIdle) {
   const padX = Math.round(w * 0.02);
   const usableW = w - padX * 2;
-  const baseY = h - Math.round(h * 0.08);
-  const maxH = h * 0.80;
+  const baseY = h - Math.round(h * 0.10);
+  const maxH = h * 0.78;
 
   const pts = [];
   for (let i = 0; i < N; i++) {
@@ -248,9 +246,8 @@ function drawWave(w, h, r, g, b) {
     pts.push({ x, y });
   }
 
-  // Soft filled gradient silhouette
   const grad = ctx.createLinearGradient(0, baseY - maxH, 0, baseY);
-  grad.addColorStop(0, `rgba(${r},${g},${b},0.42)`);
+  grad.addColorStop(0, `rgba(${r},${g},${b},${isIdle ? 0.12 : 0.44})`);
   grad.addColorStop(1, `rgba(${r},${g},${b},0.0)`);
 
   ctx.beginPath();
@@ -268,7 +265,6 @@ function drawWave(w, h, r, g, b) {
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Crisp top stroke
   ctx.beginPath();
   ctx.moveTo(pts[0].x, pts[0].y);
   for (let i = 0; i < pts.length - 1; i++) {
@@ -277,7 +273,7 @@ function drawWave(w, h, r, g, b) {
     ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
   }
   ctx.lineTo(last.x, last.y);
-  ctx.strokeStyle = `rgba(${r},${g},${b},0.94)`;
+  ctx.strokeStyle = `rgba(${r},${g},${b},${isIdle ? 0.28 : 0.94})`;
   ctx.lineWidth = Math.max(2, h * 0.022);
   ctx.lineCap = 'round';
   ctx.stroke();
@@ -290,13 +286,11 @@ function frame(now) {
   ctx.clearRect(0, 0, w, h);
 
   const isIdle = (now - lastActiveAt) > 1800;
-  root.classList.toggle('idle', isIdle);
 
-  // Cava physics: fast attack, smooth decay, quadratic gravity peak caps
   for (let i = 0; i < N; i++) {
     const t = isIdle ? 0 : target[i];
     if (t > level[i]) {
-      level[i] += (t - level[i]) * 0.42;
+      level[i] += (t - level[i]) * 0.44;
     } else {
       level[i] += (t - level[i]) * 0.16;
     }
@@ -304,19 +298,18 @@ function frame(now) {
       peak[i] = level[i];
       peakVel[i] = 0;
     } else {
-      peakVel[i] += 0.0016;
+      peakVel[i] += 0.0018;
       peak[i] = Math.max(0, peak[i] - peakVel[i]);
     }
   }
 
   const [r, g, b] = hexToRgb(accentHex);
-  const style = STYLES[styleIdx];
-  if (style === 'bars') {
-    drawBars(w, h, r, g, b, false);
-  } else if (style === 'mirror') {
-    drawBars(w, h, r, g, b, true);
+  if (currentStyle === 'bars') {
+    drawBars(w, h, r, g, b, false, isIdle);
+  } else if (currentStyle === 'mirror') {
+    drawBars(w, h, r, g, b, true, isIdle);
   } else {
-    drawWave(w, h, r, g, b);
+    drawWave(w, h, r, g, b, isIdle);
   }
 
   requestAnimationFrame(frame);

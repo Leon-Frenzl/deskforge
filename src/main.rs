@@ -1259,17 +1259,17 @@ fn main() {
                     }
                 }
                 monitor_occluded = next_occ;
-                let media_visible = active_widgets
-                    .get("media-visualizer")
-                    .map(|w| {
+                let audio_widget_visible = ["media-visualizer", "cava-hud"]
+                    .iter()
+                    .filter_map(|id| active_widgets.get(*id))
+                    .any(|w| {
                         #[cfg(windows)]
                         let idx = win_desktop::monitor_for_hwnd(w.hwnd).index;
                         #[cfg(not(windows))]
                         let idx = w.manifest.monitor.unwrap_or(0);
                         !*monitor_occluded.get(&idx).unwrap_or(&false)
-                    })
-                    .unwrap_or(false);
-                audio_service.set_paused(!media_visible);
+                    });
+                audio_service.set_paused(!audio_widget_visible);
             }
             Event::UserEvent(UserEvent::WallpaperChanged) => {
                 // If auto-profiles are enabled and a local profile exists for the new wallpaper,
