@@ -1038,6 +1038,7 @@ static OSD_LAST_SELF_VOL_MS: std::sync::atomic::AtomicU64 =
 
 pub fn set_osd_enabled(enabled: bool) {
     OSD_ENABLED.store(enabled, std::sync::atomic::Ordering::SeqCst);
+    set_windows_volume_osd_suppressed(enabled);
 }
 
 pub fn set_osd_key_handler<F>(cb: F)
@@ -2600,16 +2601,16 @@ pub fn show_osd_window_no_activate(hwnd_raw: isize, width_px: i32, height_px: i3
 #[cfg(not(windows))]
 pub fn show_osd_window_no_activate(_hwnd_raw: isize, _width_px: i32, _height_px: i32) {}
 
-/// Hides the native Windows 10/11 volume flyout window (`XamlExplorerHostIslandWindow` in
-/// Windows 11's immersive Z-band, or legacy `NativeHWNDHost` -> `DirectUIHWND`).
-/// Uses `FindWindowExW` instead of `EnumWindows` because `EnumWindows` skips Windows 11
-/// ZBID_IMMERSIVE_* band windows.
+/// Permanently sets Windows 11's reused `XamlExplorerHostIslandWindow` volume flyout to
+/// `LWA_ALPHA = 0` (zero-frame flicker suppression) when `suppressed == true`, and cleanly
+/// restores `LWA_ALPHA = 255` when `suppressed == false` or when DeskForge exits.
 #[cfg(windows)]
-pub fn suppress_windows_volume_osd_once() {
-    use windows::Win32::Foundation::RECT;
+pub fn set_windows_volume_osd_suppressed(suppressed: bool) {
+    use windows::Win32::Foundation::{COLORREF, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-        SW_HIDE, SWP_HIDEWINDOW, ShowWindow,
+        FindWindowExW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible, LWA_ALPHA, SW_HIDE, SetLayeredWindowAttributes, SetWindowLongW,
+        ShowWindow,
     };
     use windows::core::PCWSTR;
 
@@ -2618,7 +2619,6 @@ pub fn suppress_windows_volume_osd_once() {
     let dui_cls: Vec<u16> = "DirectUIHWND\0".encode_utf16().collect();
 
     unsafe {
-        // 1. Windows 11 XAML volume/brightness flyout (e.g. 234x62, untitled, ZBID immersive band)
         let mut after = HWND::default();
         while let Ok(hwnd) = FindWindowExW(
             HWND::default(),
@@ -2630,12 +2630,8 @@ pub fn suppress_windows_volume_osd_once() {
                 break;
             }
             after = hwnd;
-            if !IsWindowVisible(hwnd).as_bool() {
-                continue;
-            }
             let mut title_buf = [0u16; 64];
-            let title_len = GetWindowTextW(hwnd, &mut title_buf) as usize;
-            if title_len != 0 {
+            if GetWindowTextW(hwnd, &mut title_buf) != 0 {
                 continue;
             }
             let mut rect = RECT::default();
@@ -2646,48 +2642,56 @@ pub fn suppress_windows_volume_osd_once() {
                     let mut pid = 0u32;
                     let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
                     if pid != std::process::id() {
-                        let _ = ShowWindow(hwnd, SW_HIDE);
-                        let _ = SetWindowPos(
-                            hwnd,
-                            HWND_TOPMOST,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
-                        );
+                        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                        if (ex & (WS_EX_LAYERED.0 as i32)) == 0 {
+                            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, ex | (WS_EX_LAYERED.0 as i32));
+                        }
+                        if suppressed {
+                            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
+                            if IsWindowVisible(hwnd).as_bool() {
+                                let _ = ShowWindow(hwnd, SW_HIDE);
+                            }
+                        } else {
+                            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                        }
                     }
                 }
             }
         }
 
-        // 2. Legacy Windows 10/11 NativeHWNDHost -> DirectUIHWND volume flyout
-        let mut after_n = HWND::default();
-        while let Ok(hwnd) = FindWindowExW(
-            HWND::default(),
-            after_n,
-            PCWSTR(native_cls.as_ptr()),
-            PCWSTR::null(),
-        ) {
-            if hwnd.is_invalid() {
-                break;
-            }
-            after_n = hwnd;
-            if !IsWindowVisible(hwnd).as_bool() {
-                continue;
-            }
-            if let Ok(child) = FindWindowExW(
-                hwnd,
+        if suppressed {
+            let mut after_n = HWND::default();
+            while let Ok(hwnd) = FindWindowExW(
                 HWND::default(),
-                PCWSTR(dui_cls.as_ptr()),
+                after_n,
+                PCWSTR(native_cls.as_ptr()),
                 PCWSTR::null(),
             ) {
-                if !child.is_invalid() {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
+                if hwnd.is_invalid() {
+                    break;
+                }
+                after_n = hwnd;
+                if let Ok(child) = FindWindowExW(
+                    hwnd,
+                    HWND::default(),
+                    PCWSTR(dui_cls.as_ptr()),
+                    PCWSTR::null(),
+                ) {
+                    if !child.is_invalid() {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    }
                 }
             }
         }
     }
+}
+
+#[cfg(not(windows))]
+pub fn set_windows_volume_osd_suppressed(_suppressed: bool) {}
+
+#[cfg(windows)]
+pub fn suppress_windows_volume_osd_once() {
+    set_windows_volume_osd_suppressed(true);
 }
 
 /// Runs a brief 350ms suppression burst right after a volume/media trigger so even

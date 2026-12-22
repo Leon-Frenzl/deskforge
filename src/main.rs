@@ -1107,6 +1107,7 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::LoopDestroyed => {
+                win_desktop::set_windows_volume_osd_suppressed(false);
                 win_desktop::restore_desktop_peek();
                 win_desktop::set_taskbar_visible(true);
             }
