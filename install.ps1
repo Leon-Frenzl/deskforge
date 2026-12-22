@@ -240,6 +240,44 @@ if ($doRice) {
     $null = Install-GitHubZipBinary -CmdName "starship" -ExeName "starship.exe" -ZipUrl "https://github.com/starship/starship/releases/latest/download/starship-x86_64-pc-windows-msvc.zip" -BinDir $binDir -Label "Starship Prompt"
     $null = Install-GitHubZipBinary -CmdName "fastfetch" -ExeName "fastfetch.exe" -ZipUrl "https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-windows-amd64.zip" -BinDir $binDir -Label "Fastfetch"
 
+    # Install Clink for cmd.exe (brings Starship prompt + unified commands to Command Prompt)
+    $clinkDir = Join-Path $dst "clink"
+    $clinkBat = Join-Path $clinkDir "clink.bat"
+    if (-not (Test-Path $clinkBat)) {
+        Write-Host "  [+] Lade Clink fuer Command Prompt (Starship + Aliase in cmd.exe)..." -ForegroundColor Cyan
+        $tmpClink = Join-Path $env:TEMP ("deskforge-clink-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force -Path $tmpClink | Out-Null
+        try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/chrisant996/clink/releases/latest" -Headers @{ "User-Agent" = "DeskForge" } -TimeoutSec 20
+            $asset = $rel.assets | Where-Object { $_.name -match '\.zip$' -and $_.name -notmatch 'symbols' } | Select-Object -First 1
+            if ($asset) {
+                $czip = Join-Path $tmpClink "clink.zip"
+                Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $czip -UseBasicParsing -TimeoutSec 45
+                New-Item -ItemType Directory -Force -Path $clinkDir | Out-Null
+                Expand-Archive -Path $czip -DestinationPath $clinkDir -Force
+                Write-Host "  [OK] Clink installiert nach $clinkDir." -ForegroundColor Green
+            }
+        } catch {
+            Write-Host "  [!] Clink Download fehlgeschlagen: $($_.Exception.Message)" -ForegroundColor Yellow
+        } finally {
+            Remove-Item $tmpClink -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } else {
+        Write-Host "  [OK] Clink ist bereits installiert." -ForegroundColor DarkGray
+    }
+    if (Test-Path $clinkBat) {
+        & cmd.exe /c "`"$clinkBat`" autorun install" | Out-Null
+        $clinkUserScripts = Join-Path $env:LOCALAPPDATA "clink"
+        New-Item -ItemType Directory -Force -Path $clinkUserScripts | Out-Null
+        $clinkSrc = Join-Path $dst "rice\clink"
+        if (Test-Path $clinkSrc) {
+            Get-ChildItem $clinkSrc -Filter "*.lua" | ForEach-Object {
+                Copy-Item $_.FullName (Join-Path $clinkUserScripts $_.Name) -Force
+            }
+            Write-Host "  [OK] Command Prompt konfiguriert (Clink + Starship + einheitliche Commands)." -ForegroundColor Green
+        }
+    }
+
     # Deploy bundled Starship & Fastfetch configs if not already customized by user
     $cfgDir = Join-Path $env:USERPROFILE ".config"
     New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
@@ -268,19 +306,20 @@ if ($doRice) {
         }
     } catch {}
 
-    # Wire Starship into Windows PowerShell & PowerShell 7 profiles
+    # Wire DeskForge unified PowerShell commands + Starship into PowerShell 5.1 & 7 profiles
     $profileTargets = @(
         (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"),
         (Join-Path $env:USERPROFILE "Documents\PowerShell\Microsoft.PowerShell_profile.ps1")
     )
-    $starshipHook = 'if (Get-Command starship -ErrorAction SilentlyContinue) { Invoke-Expression (&starship init powershell) }'
+    $shellCommon = Join-Path $dst "rice\shell_common.ps1"
+    $psHook = "if (Test-Path '$shellCommon') { . '$shellCommon' }"
     foreach ($prof in $profileTargets) {
         $profDir = Split-Path $prof -Parent
         New-Item -ItemType Directory -Force -Path $profDir | Out-Null
         $existingProf = if (Test-Path $prof) { Get-Content $prof -Raw -ErrorAction SilentlyContinue } else { "" }
-        if ($existingProf -notmatch "starship init powershell") {
-            Add-Content -Path $prof -Value "`r`n# DeskForge Starship Prompt`r`n$starshipHook" -Encoding UTF8
-            Write-Host "  [OK] Starship-Hook in PowerShell-Profil eingetragen: $prof" -ForegroundColor Green
+        if ($existingProf -notmatch "shell_common\.ps1") {
+            Add-Content -Path $prof -Value "`r`n# DeskForge Unified Shell (Starship + Commands)`r`n$psHook" -Encoding UTF8
+            Write-Host "  [OK] Einheitliches DeskForge-Profil eingetragen: $prof" -ForegroundColor Green
         }
     }
 
