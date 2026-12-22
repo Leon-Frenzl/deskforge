@@ -1022,6 +1022,50 @@ pub fn set_spotlight_open_state(open: bool) {
 #[cfg(not(windows))]
 pub fn set_spotlight_open_state(_open: bool) {}
 
+#[derive(Debug, Clone)]
+pub enum OsdKeyEvent {
+    VolumeStep(f32),
+    ToggleMute,
+    CapsLock(bool),
+    Media(&'static str),
+}
+
+static OSD_ENABLED: AtomicBool = AtomicBool::new(true);
+static OSD_KEY_CB: OnceLock<Mutex<Option<std::sync::Arc<dyn Fn(OsdKeyEvent) + Send + Sync>>>> =
+    OnceLock::new();
+static OSD_LAST_SELF_VOL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_osd_enabled(enabled: bool) {
+    OSD_ENABLED.store(enabled, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn set_osd_key_handler<F>(cb: F)
+where
+    F: Fn(OsdKeyEvent) + Send + Sync + 'static,
+{
+    let slot = OSD_KEY_CB.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = slot.lock() {
+        *g = Some(std::sync::Arc::new(cb));
+    }
+}
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn emit_osd_key(ev: OsdKeyEvent) {
+    if let Some(slot) = OSD_KEY_CB.get() {
+        let cb = slot.lock().ok().and_then(|g| g.clone());
+        if let Some(f) = cb {
+            f(ev);
+        }
+    }
+}
+
 /// Starts a `WH_KEYBOARD_LL` hook for `VK_F24` (used when Windows Registry `Scancode Map`
 /// remaps Left Win -> F24):
 /// - Solo `F24` tap (no other key pressed before release) toggles DeskForge Spotlight.
@@ -1051,6 +1095,7 @@ where
     #[link(name = "user32")]
     unsafe extern "system" {
         fn LockWorkStation() -> i32;
+        fn GetKeyState(n_virt_key: i32) -> i16;
     }
 
     const DESKFORGE_F24_TAG: usize = 0xDF00_F240;
@@ -1064,6 +1109,8 @@ where
             other_extended: bool,
         },
         ReleaseLWin,
+        OsdKey(OsdKeyEvent),
+        OsdCheckCapsLock,
     }
 
     static ACTION_TX: OnceLock<Mutex<Option<Sender<HookAction>>>> = OnceLock::new();
@@ -1146,6 +1193,15 @@ where
                         let _ = SendInput(&input, std::mem::size_of::<INPUT>() as i32);
                     }
                 }
+                HookAction::OsdKey(ev) => {
+                    emit_osd_key(ev);
+                }
+                HookAction::OsdCheckCapsLock => {
+                    // Wait 25ms so Windows finishes toggling the CapsLock state bit
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    let on = unsafe { (GetKeyState(0x14) & 1) != 0 };
+                    emit_osd_key(OsdKeyEvent::CapsLock(on));
+                }
             }
         }
     });
@@ -1173,6 +1229,50 @@ where
                 let vk = kb.vkCode as u16;
                 let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+                // SwayOSD hardware key interception (when enabled):
+                // - Absorb VK_VOLUME_UP/DOWN/MUTE so Windows never shows its legacy flyout;
+                //   worker thread updates Core Audio volume directly & displays DeskForge Glass OSD.
+                // - Observe CapsLock & Media keys without blocking them.
+                if OSD_ENABLED.load(Ordering::Relaxed) {
+                    match vk {
+                        0xAF => {
+                            // VK_VOLUME_UP
+                            if is_down {
+                                enqueue(HookAction::OsdKey(OsdKeyEvent::VolumeStep(0.02)));
+                            }
+                            return LRESULT(1);
+                        }
+                        0xAE => {
+                            // VK_VOLUME_DOWN
+                            if is_down {
+                                enqueue(HookAction::OsdKey(OsdKeyEvent::VolumeStep(-0.02)));
+                            }
+                            return LRESULT(1);
+                        }
+                        0xAD => {
+                            // VK_VOLUME_MUTE
+                            if is_down {
+                                enqueue(HookAction::OsdKey(OsdKeyEvent::ToggleMute));
+                            }
+                            return LRESULT(1);
+                        }
+                        0x14 if is_down => {
+                            // VK_CAPITAL (CapsLock) — pass through, notify after toggle
+                            enqueue(HookAction::OsdCheckCapsLock);
+                        }
+                        0xB3 if is_down => {
+                            enqueue(HookAction::OsdKey(OsdKeyEvent::Media("play_pause")));
+                        }
+                        0xB0 if is_down => {
+                            enqueue(HookAction::OsdKey(OsdKeyEvent::Media("next")));
+                        }
+                        0xB1 if is_down => {
+                            enqueue(HookAction::OsdKey(OsdKeyEvent::Media("prev")));
+                        }
+                        _ => {}
+                    }
+                }
 
                 if vk == VK_F24.0 {
                     // While Spotlight is open, let VK_F24 pass through to the dynamically-registered
@@ -2283,4 +2383,368 @@ pub fn set_default_audio_device(device_id: &str) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn set_default_audio_device(_device_id: &str) -> Result<(), String> {
     Err("Nur unter Windows unterstützt".into())
+}
+
+// ---------------------------------------------------------------------------
+// Core Audio Master Volume (IAudioEndpointVolume) + Delta Watcher for SwayOSD
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn with_endpoint_volume<T, F>(f: F) -> Option<T>
+where
+    F: FnOnce(&windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume) -> Option<T>,
+{
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+        let out = (|| -> Option<T> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let dev = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let ep: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None).ok()?;
+            f(&ep)
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        out
+    }
+}
+
+#[cfg(windows)]
+pub fn get_master_volume() -> Option<(f32, bool)> {
+    with_endpoint_volume(|ep| unsafe {
+        let vol = ep.GetMasterVolumeLevelScalar().ok()?;
+        let muted = ep.GetMute().ok()?.as_bool();
+        Some((vol.clamp(0.0, 1.0), muted))
+    })
+}
+
+#[cfg(not(windows))]
+pub fn get_master_volume() -> Option<(f32, bool)> {
+    None
+}
+
+#[cfg(windows)]
+pub fn step_master_volume(delta: f32) -> Option<(f32, bool)> {
+    OSD_LAST_SELF_VOL_MS.store(now_epoch_ms(), std::sync::atomic::Ordering::SeqCst);
+    with_endpoint_volume(|ep| unsafe {
+        let cur = ep.GetMasterVolumeLevelScalar().ok()?;
+        let next = (cur + delta).clamp(0.0, 1.0);
+        // Snap cleanly to exact 2% step multiples for crisp percentage display
+        let snapped = (next * 50.0).round() / 50.0;
+        let _ = ep.SetMasterVolumeLevelScalar(snapped, core::ptr::null());
+        let mut muted = ep.GetMute().ok().map(|b| b.as_bool()).unwrap_or(false);
+        if delta > 0.0 && muted {
+            let _ = ep.SetMute(false, core::ptr::null());
+            muted = false;
+        }
+        OSD_LAST_SELF_VOL_MS.store(now_epoch_ms(), std::sync::atomic::Ordering::SeqCst);
+        Some((snapped, muted))
+    })
+}
+
+#[cfg(not(windows))]
+pub fn step_master_volume(_delta: f32) -> Option<(f32, bool)> {
+    None
+}
+
+#[cfg(windows)]
+pub fn toggle_master_mute() -> Option<(f32, bool)> {
+    OSD_LAST_SELF_VOL_MS.store(now_epoch_ms(), std::sync::atomic::Ordering::SeqCst);
+    with_endpoint_volume(|ep| unsafe {
+        let cur_muted = ep.GetMute().ok()?.as_bool();
+        let next_muted = !cur_muted;
+        let _ = ep.SetMute(next_muted, core::ptr::null());
+        let vol = ep.GetMasterVolumeLevelScalar().ok().unwrap_or(0.0).clamp(0.0, 1.0);
+        OSD_LAST_SELF_VOL_MS.store(now_epoch_ms(), std::sync::atomic::Ordering::SeqCst);
+        Some((vol, next_muted))
+    })
+}
+
+#[cfg(not(windows))]
+pub fn toggle_master_mute() -> Option<(f32, bool)> {
+    None
+}
+
+/// Watches for external master volume changes (e.g., USB headset dials or Windows Volume Mixer)
+/// so the DeskForge Glass OSD appears even when changes did not come from keyboard media keys.
+#[cfg(windows)]
+pub fn start_external_volume_watcher<F>(on_change: F)
+where
+    F: Fn(f32, bool) + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let mut last: Option<(i32, bool)> = get_master_volume().map(|(v, m)| ((v * 100.0).round() as i32, m));
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if !OSD_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                last = get_master_volume().map(|(v, m)| ((v * 100.0).round() as i32, m));
+                continue;
+            }
+            let Some((vol, muted)) = get_master_volume() else {
+                continue;
+            };
+            let pct = (vol * 100.0).round() as i32;
+            let cur = (pct, muted);
+            if last != Some(cur) {
+                last = Some(cur);
+                let age = now_epoch_ms().saturating_sub(
+                    OSD_LAST_SELF_VOL_MS.load(std::sync::atomic::Ordering::SeqCst),
+                );
+                if age > 260 {
+                    on_change(vol, muted);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_external_volume_watcher<F>(_on_change: F)
+where
+    F: Fn(f32, bool) + Send + 'static,
+{
+}
+
+// ---------------------------------------------------------------------------
+// Click-Through, No-Activate, Topmost Glass OSD Window Helpers
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+pub fn configure_osd_window(hwnd_raw: isize, light: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SWP_FRAMECHANGED, SetWindowLongW, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    };
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let new_ex = (ex & !(WS_EX_APPWINDOW.0 as i32))
+            | (WS_EX_TOOLWINDOW.0 as i32)
+            | (WS_EX_NOACTIVATE.0 as i32)
+            | (WS_EX_TRANSPARENT.0 as i32)
+            | (WS_EX_LAYERED.0 as i32)
+            | (WS_EX_TOPMOST.0 as i32);
+        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+    enable_glass_blur(hwnd_raw);
+    set_glass_blur_tone(hwnd_raw, light);
+}
+
+#[cfg(not(windows))]
+pub fn configure_osd_window(_hwnd_raw: isize, _light: bool) {}
+
+/// Positions and displays the OSD glass pill at bottom-center of the monitor under the mouse
+/// cursor WITHOUT ever stealing keyboard focus (`SWP_NOACTIVATE`).
+#[cfg(windows)]
+pub fn show_osd_window_no_activate(hwnd_raw: isize, width_px: i32, height_px: i32) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::SWP_SHOWWINDOW;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetCursorPos(pt: *mut POINT) -> i32;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    let mut pt = POINT { x: 0, y: 0 };
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    let monitors = list_monitors();
+    let mon = monitors
+        .iter()
+        .find(|m| {
+            pt.x >= m.x
+                && pt.x < m.x + m.width as i32
+                && pt.y >= m.y
+                && pt.y < m.y + m.height as i32
+        })
+        .or_else(|| monitors.iter().find(|m| m.is_primary))
+        .or_else(|| monitors.first());
+
+    let (x, y) = if let Some(m) = mon {
+        let cx = m.x + (m.width as i32 - width_px) / 2;
+        let cy = m.y + m.height as i32 - height_px - 68;
+        (cx, cy)
+    } else {
+        (800, 920)
+    };
+
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x,
+            y,
+            width_px,
+            height_px,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn show_osd_window_no_activate(_hwnd_raw: isize, _width_px: i32, _height_px: i32) {}
+
+// ---------------------------------------------------------------------------
+// Native Windows File Dialogs for `.deskforge-rice` Export / Import
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn run_rice_file_dialog(save: bool, default_name: &str) -> Option<std::path::PathBuf> {
+    #[repr(C)]
+    struct OpenFileNameW {
+        l_struct_size: u32,
+        hwnd_owner: *mut core::ffi::c_void,
+        h_instance: *mut core::ffi::c_void,
+        lpstr_filter: *const u16,
+        lpstr_custom_filter: *mut u16,
+        n_max_cust_filter: u32,
+        n_filter_index: u32,
+        lpstr_file: *mut u16,
+        n_max_file: u32,
+        lpstr_file_title: *mut u16,
+        n_max_file_title: u32,
+        lpstr_initial_dir: *const u16,
+        lpstr_title: *const u16,
+        flags: u32,
+        n_file_offset: u16,
+        n_file_extension: u16,
+        lpstr_def_ext: *const u16,
+        l_cust_data: isize,
+        lpfn_hook: *mut core::ffi::c_void,
+        lp_template_name: *const u16,
+        pv_reserved: *mut core::ffi::c_void,
+        dw_reserved: u32,
+        flags_ex: u32,
+    }
+
+    #[link(name = "comdlg32")]
+    unsafe extern "system" {
+        fn GetSaveFileNameW(ofn: *mut OpenFileNameW) -> i32;
+        fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32;
+    }
+
+    const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
+    const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+    const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+    const OFN_EXPLORER: u32 = 0x0008_0000;
+
+    // Double-NUL terminated filter string
+    let filter: Vec<u16> = "DeskForge Rice Bundle (*.deskforge-rice)\0*.deskforge-rice\0Alle Dateien (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = if save {
+        "DeskForge Rice Bundle exportieren\0"
+    } else {
+        "DeskForge Rice Bundle importieren\0"
+    }
+    .encode_utf16()
+    .collect();
+    let def_ext: Vec<u16> = "deskforge-rice\0".encode_utf16().collect();
+
+    let mut file_buf = vec![0u16; 1024];
+    if save && !default_name.is_empty() {
+        for (i, u) in default_name.encode_utf16().take(file_buf.len() - 1).enumerate() {
+            file_buf[i] = u;
+        }
+    }
+
+    let mut ofn = OpenFileNameW {
+        l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+        hwnd_owner: core::ptr::null_mut(),
+        h_instance: core::ptr::null_mut(),
+        lpstr_filter: filter.as_ptr(),
+        lpstr_custom_filter: core::ptr::null_mut(),
+        n_max_cust_filter: 0,
+        n_filter_index: 1,
+        lpstr_file: file_buf.as_mut_ptr(),
+        n_max_file: file_buf.len() as u32,
+        lpstr_file_title: core::ptr::null_mut(),
+        n_max_file_title: 0,
+        lpstr_initial_dir: core::ptr::null(),
+        lpstr_title: title.as_ptr(),
+        flags: if save {
+            OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT
+        } else {
+            OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST
+        },
+        n_file_offset: 0,
+        n_file_extension: 0,
+        lpstr_def_ext: def_ext.as_ptr(),
+        l_cust_data: 0,
+        lpfn_hook: core::ptr::null_mut(),
+        lp_template_name: core::ptr::null(),
+        pv_reserved: core::ptr::null_mut(),
+        dw_reserved: 0,
+        flags_ex: 0,
+    };
+
+    let ok = unsafe {
+        if save {
+            GetSaveFileNameW(&mut ofn) != 0
+        } else {
+            GetOpenFileNameW(&mut ofn) != 0
+        }
+    };
+    if !ok {
+        return None;
+    }
+    let end = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+    let path_str = String::from_utf16_lossy(&file_buf[..end]);
+    if path_str.trim().is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(path_str))
+    }
+}
+
+#[cfg(windows)]
+pub fn pick_save_rice_path(default_name: &str) -> Option<std::path::PathBuf> {
+    run_rice_file_dialog(true, default_name)
+}
+
+#[cfg(not(windows))]
+pub fn pick_save_rice_path(_default_name: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(windows)]
+pub fn pick_open_rice_path() -> Option<std::path::PathBuf> {
+    run_rice_file_dialog(false, "")
+}
+
+#[cfg(not(windows))]
+pub fn pick_open_rice_path() -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_audio_reads_master_volume_and_output_devices() {
+        let devices = list_audio_output_devices();
+        // On a Windows desktop with audio outputs, verify valid scalar range if an endpoint exists
+        if !devices.is_empty() {
+            let (vol, _muted) = get_master_volume().expect("master volume should be readable");
+            assert!((0.0..=1.0).contains(&vol), "volume out of range: {}", vol);
+        }
+    }
 }
