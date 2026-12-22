@@ -165,13 +165,16 @@ function Configure-WindowsTerminalRice {
             if (-not $json.profiles.defaults) { $json.profiles | Add-Member -NotePropertyName "defaults" -NotePropertyValue ([pscustomobject]@{}) }
             $d = $json.profiles.defaults
             $d | Add-Member -NotePropertyName "colorScheme" -NotePropertyValue "DeskForge Obsidian" -Force
-            $d | Add-Member -NotePropertyName "useAcrylic" -NotePropertyValue $true -Force
-            $d | Add-Member -NotePropertyName "opacity" -NotePropertyValue 86 -Force
+            $d | Add-Member -NotePropertyName "useAcrylic" -NotePropertyValue $false -Force
+            $d | Add-Member -NotePropertyName "opacity" -NotePropertyValue 88 -Force
             $d | Add-Member -NotePropertyName "padding" -NotePropertyValue "12, 12, 12, 12" -Force
+            if ($d.PSObject.Properties.Name -contains "unfocusedAppearance") {
+                $d.PSObject.Properties.Remove("unfocusedAppearance")
+            }
             if (-not $d.font) { $d | Add-Member -NotePropertyName "font" -NotePropertyValue ([pscustomobject]@{}) }
             $d.font | Add-Member -NotePropertyName "face" -NotePropertyValue "JetBrainsMono NF" -Force
             $d.font | Add-Member -NotePropertyName "size" -NotePropertyValue 11 -Force
-            $json | Add-Member -NotePropertyName "useAcrylicInTabRow" -NotePropertyValue $true -Force
+            $json | Add-Member -NotePropertyName "useAcrylicInTabRow" -NotePropertyValue $false -Force
 
             # Make Windows Terminal the default host for PowerShell, CMD & Git CMD
             $startupKey = "HKCU:\Console\%%Startup"
