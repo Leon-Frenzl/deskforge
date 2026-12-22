@@ -4,123 +4,114 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>New Tab</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111317'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23c59659'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="newtab.css" />
 </head>
 <body>
-  <div class="wp-layer" id="wpLayer"></div>
-  <div class="ambient-layer"></div>
+  <div class="wp-layer" id="wpLayer" aria-hidden="true"></div>
+  <div class="ambient-layer" aria-hidden="true"></div>
+  <div class="grain-layer" aria-hidden="true"></div>
 
   <div class="hud-frame">
     <!-- Top Meta Hairline -->
     <header class="meta-bar">
       <div class="meta-left">
-        <span class="accent-dot"></span>
-        <span class="mono-tag">DESKFORGE // HUD</span>
-        <span class="meta-sep">·</span>
+        <span class="accent-dot" aria-hidden="true"></span>
+        <span class="mono-tag">DESKFORGE</span>
+        <span class="meta-sep" aria-hidden="true">/</span>
         <span class="mono-tag muted" id="themeName">WALLPAPER AUTO</span>
       </div>
       <div class="meta-right">
-        <button class="ghost-btn" id="bgModeBtn" type="button" title="Hintergrund umschalten">BG: WALLPAPER</button>
-        <span class="meta-sep">·</span>
+        <button class="ghost-btn" id="bgModeBtn" type="button" title="Hintergrund-Intensität umschalten">BG: ATMOSPHERE</button>
+        <span class="meta-sep" aria-hidden="true">·</span>
         <span class="mono-tag muted" id="isoWeek">KW —</span>
       </div>
     </header>
 
-    <!-- Upper Architectural Row: Depth-Style Clock + Weather Sun-Arc & Week Strip -->
-    <section class="hero-grid">
-      <div class="clock-zone">
-        <div class="clock-digits" id="clockDigits">00:00</div>
-        <div class="clock-sub">
-          <span class="date-label" id="dateLabel">—</span>
-          <div class="sec-bar" id="secBar" aria-hidden="true"></div>
-        </div>
-      </div>
-
-      <aside class="telemetry-zone">
-        <!-- Atmosphere & Sun Arc (weather-hud style) -->
-        <div class="weather-block">
-          <div class="w-head">
-            <button class="city-btn" id="cityBtn" type="button" title="Stadt ändern">BERLIN</button>
-            <span class="mono-tag muted" id="wDesc">LADEN…</span>
-          </div>
-          <div class="w-main">
-            <div class="w-temp" id="wTemp">--°</div>
-            <svg class="sun-arc" viewBox="0 0 180 56" aria-hidden="true">
-              <line x1="8" y1="44" x2="172" y2="44" class="arc-horizon" />
-              <path d="M 16 44 Q 90 -8 164 44" class="arc-track" />
-              <path id="sunProgress" d="M 16 44 Q 90 -8 164 44" class="arc-fill" />
-              <circle id="sunDot" cx="90" cy="18" r="4.2" class="sun-dot" />
-            </svg>
-          </div>
-          <div class="w-foot">
-            <span id="wSunrise">↑ --:--</span>
-            <span id="wFeels">FEELS --°</span>
-            <span id="wSunset">↓ --:--</span>
+    <!-- Main Centered Stage -->
+    <main class="stage">
+      <!-- Architectural Hero: Monumental Clock + Horology Telemetry -->
+      <section class="hero-grid" aria-label="Zeit und Wetter">
+        <div class="clock-zone">
+          <h1 class="clock-digits" id="clockDigits">00:00</h1>
+          <div class="clock-sub">
+            <span class="date-label" id="dateLabel">—</span>
+            <div class="sec-bar" id="secBar" aria-hidden="true"></div>
           </div>
         </div>
 
-        <div class="hairline"></div>
-
-        <!-- Minimal Week Calendar Strip (calendar-hud style) -->
-        <div class="cal-block">
-          <div class="cal-head">
-            <span class="mono-tag muted" id="calMonth">—</span>
-            <span class="mono-tag muted">7D STRIP</span>
+        <aside class="telemetry-zone" aria-label="Wetter und Woche">
+          <div class="weather-block">
+            <div class="w-head">
+              <button class="city-btn" id="cityBtn" type="button" title="Wetter-Standort ändern">BERLIN</button>
+              <span class="mono-tag muted" id="wDesc">LADEN…</span>
+            </div>
+            <div class="w-main">
+              <div class="w-temp" id="wTemp">--°</div>
+              <svg class="sun-arc" viewBox="0 0 180 54" aria-hidden="true">
+                <line x1="8" y1="44" x2="172" y2="44" class="arc-horizon" />
+                <path d="M 16 44 Q 90 -6 164 44" class="arc-track" pathLength="1" />
+                <path id="sunProgress" d="M 16 44 Q 90 -6 164 44" class="arc-fill" pathLength="1" />
+                <circle id="sunDot" cx="90" cy="19" r="3.8" class="sun-dot" />
+              </svg>
+            </div>
+            <div class="w-foot">
+              <span id="wSunrise">↑ --:--</span>
+              <span id="wFeels">FEELS --°</span>
+              <span id="wSunset">↓ --:--</span>
+            </div>
           </div>
-          <div class="week-strip" id="weekStrip"></div>
-        </div>
-      </aside>
-    </section>
 
-    <!-- Middle Command Line (Alt+Space Spotlight style) -->
-    <section class="cmd-zone">
-      <form class="cmd-form" id="cmdForm" autocomplete="off">
-        <span class="cmd-prompt">&gt;</span>
-        <input
-          id="cmdInput"
-          type="text"
-          placeholder="Suchen, URL öffnen oder rechnen (z. B. 1440 / 16)…"
-          spellcheck="false"
-          autofocus
-        />
-        <span class="cmd-live" id="cmdLive"></span>
-        <span class="cmd-kbd">/ · ↵</span>
-      </form>
-    </section>
+          <div class="hairline" aria-hidden="true"></div>
 
-    <!-- Lower Zone: Indexed Quick Links + Focus Scratchpad -->
-    <section class="lower-grid">
-      <div class="links-col">
+          <div class="cal-block">
+            <div class="cal-head">
+              <span class="mono-tag muted" id="calMonth">—</span>
+              <span class="mono-tag muted">7D</span>
+            </div>
+            <div class="week-strip" id="weekStrip"></div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- Precision Spotlight Command Line -->
+      <section class="cmd-zone" aria-label="Suche und Rechner">
+        <form class="cmd-form" id="cmdForm" autocomplete="off">
+          <span class="cmd-prompt" aria-hidden="true">&gt;</span>
+          <input
+            id="cmdInput"
+            type="text"
+            aria-label="Suchen, URL öffnen oder rechnen"
+            placeholder="Suchen, URL öffnen oder rechnen (z. B. 1440 / 16)…"
+            spellcheck="false"
+            autofocus
+          />
+          <span class="cmd-live" id="cmdLive" aria-live="polite"></span>
+          <span class="cmd-kbd" aria-hidden="true">/ · ↵</span>
+        </form>
+      </section>
+
+      <!-- Clean Full-Width Quick Access Index (No Scratchpad) -->
+      <nav class="links-section" aria-label="Quick Access">
         <div class="col-head">
           <span class="mono-tag muted">QUICK ACCESS</span>
-          <button class="ghost-btn" id="openAddLink" type="button">+ ADD</button>
+          <button class="ghost-btn" id="openAddLink" type="button">+ LINK</button>
         </div>
-        <div class="links-list" id="linksList"></div>
-      </div>
+        <div class="links-grid" id="linksList"></div>
+      </nav>
+    </main>
 
-      <div class="focus-col">
-        <div class="col-head">
-          <span class="mono-tag muted">FOCUS // SCRATCHPAD</span>
-          <span class="mono-tag muted" id="todoCount">0 OPEN</span>
-        </div>
-        <form class="todo-form" id="todoForm" autocomplete="off">
-          <input id="todoInput" type="text" placeholder="+ Aufgabe notieren & Enter…" maxlength="80" />
-        </form>
-        <div class="todo-list" id="todoList"></div>
-      </div>
-    </section>
-
-    <!-- Quiet Zen Haiku Footer (haiku-hud style) -->
+    <!-- Quiet Editorial Footer -->
     <footer class="zen-bar">
       <button class="zen-quote" id="zenQuote" type="button" title="Klicken für nächstes Zitat"></button>
-      <span class="mono-tag muted">ALT+1..8 LINKS · / SEARCH</span>
+      <span class="mono-tag muted">ALT+1..9 LINKS · / SEARCH</span>
     </footer>
   </div>
 
   <!-- Add Link Modal -->
-  <dialog id="linkDialog" class="modal">
+  <dialog id="linkDialog" class="modal" aria-labelledby="linkDialogTitle">
     <form method="dialog" id="linkForm" class="modal-card">
-      <div class="mono-tag accent">QUICK LINK HINZUFÜGEN</div>
+      <div class="mono-tag accent" id="linkDialogTitle">QUICK LINK HINZUFÜGEN</div>
       <label class="m-field">
         <span>NAME</span>
         <input id="linkName" type="text" placeholder="z. B. GitHub" required maxlength="28" />
@@ -137,9 +128,9 @@
   </dialog>
 
   <!-- Change City Modal -->
-  <dialog id="cityDialog" class="modal">
+  <dialog id="cityDialog" class="modal" aria-labelledby="cityDialogTitle">
     <form method="dialog" id="cityForm" class="modal-card">
-      <div class="mono-tag accent">WETTER-STANDORT</div>
+      <div class="mono-tag accent" id="cityDialogTitle">WETTER-STANDORT</div>
       <label class="m-field">
         <span>STADT</span>
         <input id="cityInput" type="text" placeholder="z. B. Berlin, München, Wien" required maxlength="48" />
