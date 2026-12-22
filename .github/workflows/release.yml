@@ -45,7 +45,7 @@ jobs:
           foreach ($f in @("install.ps1", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg", "README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md")) {
             if (Test-Path $f) { Copy-Item $f $stage -Force }
           }
-          foreach ($d in @("chrome-theme", "chrome-newtab")) {
+          foreach ($d in @("chrome-theme", "chrome-newtab", "rice")) {
             if (Test-Path $d) { Copy-Item $d $stage -Recurse -Force }
           }
           $zip = "deskforge-$tag-windows-x64.zip"

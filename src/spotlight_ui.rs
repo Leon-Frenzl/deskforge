@@ -441,11 +441,11 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     <svg class="prompt-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="11" cy="11" r="7.5"/><line x1="20.5" y1="20.5" x2="16.4" y2="16.4"/>
     </svg>
-    <input id="query" type="text" placeholder="App, Fenster (w), Clip (cb), Wallpaper (wp), Rechnung…" autocomplete="off" spellcheck="false" />
+    <input id="query" type="text" placeholder="App, Fenster (w), Audio (aud), Clip (cb), Wallpaper (wp)…" autocomplete="off" spellcheck="false" />
     <div class="filter-pills">
       <button class="fpill active" data-filter="all" onclick="setFilter('all')">All</button>
       <button class="fpill" data-filter="window" onclick="setFilter('window')">Win</button>
-      <button class="fpill" data-filter="app" onclick="setFilter('app')">Apps</button>
+      <button class="fpill" data-filter="audio" onclick="setFilter('audio')">Audio</button>
       <button class="fpill" data-filter="clip" onclick="setFilter('clip')">Clip</button>
       <button class="fpill" data-filter="power" onclick="setFilter('power')">Sys</button>
     </div>
@@ -486,6 +486,7 @@ let nextId = 1;
 const pending = new Map();
 let allItems = [];
 let openWindows = [];
+let audioDevices = [];
 let clipItems = [];
 let wpProfiles = [];
 let renderList = []; // flat selectable items
@@ -672,6 +673,9 @@ function iconMarkup(item) {
   if (item.kind === 'window') {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/></svg>';
   }
+  if (item.kind === 'audio') {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  }
   if (item.kind === 'clip') {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>';
   }
@@ -690,6 +694,7 @@ function iconMarkup(item) {
     case 'sys:logout':
       return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>';
     case 'sys:terminal':
+    case 'sys:quake':
       return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
     case 'sys:explorer':
       return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
@@ -754,11 +759,19 @@ function updateResults() {
     }
   };
 
-  // Explicit prefix shortcuts: w <q> (Windows), cb <q> (Clipboard), wp <q> (Wallpaper Profiles)
+  // Explicit prefix shortcuts: w <q> (Windows), aud <q> (Audio), cb <q> (Clipboard), wp <q> (Wallpaper Profiles)
   if (activeFilter === 'window' || q === 'w' || q.startsWith('w ')) {
     const sub = q.startsWith('w ') ? q.slice(2).trim() : (q === 'w' ? '' : q);
     const list = openWindows.filter(w => !sub || w.name.toLowerCase().includes(sub) || w.keywords.toLowerCase().includes(sub));
     pushSection('Offene Fenster', list.slice(0, 24));
+    selectedIdx = Math.min(selectedIdx, Math.max(0, renderList.length - 1));
+    render();
+    return;
+  }
+  if (activeFilter === 'audio' || q === 'aud' || q.startsWith('aud ')) {
+    const sub = q.startsWith('aud ') ? q.slice(4).trim() : (q === 'aud' ? '' : q);
+    const list = audioDevices.filter(a => !sub || a.name.toLowerCase().includes(sub) || a.keywords.toLowerCase().includes(sub));
+    pushSection('Audio-Ausgabegeräte', list.slice(0, 20));
     selectedIdx = Math.min(selectedIdx, Math.max(0, renderList.length - 1));
     render();
     return;
@@ -814,7 +827,7 @@ function updateResults() {
 
     const scored = [];
     const searchPool = activeFilter === 'all'
-      ? [...openWindows, ...wpProfiles, ...allItems]
+      ? [...openWindows, ...audioDevices, ...wpProfiles, ...allItems]
       : allItems;
     for (const item of searchPool) {
       if (activeFilter === 'app' && item.kind !== 'app') continue;
@@ -855,8 +868,9 @@ function render() {
       : (item.kind === 'calc' || item.kind === 'clip' ? '↵ COPY'
         : (item.kind === 'web' ? '↵ WEB'
           : (item.kind === 'window' ? '↵ FOCUS'
-            : (item.kind === 'wallpaper' ? '↵ SWITCH'
-              : (i === selectedIdx ? '↵ OPEN' : (item.kind === 'power' ? 'PWR' : (item.kind === 'system' ? 'SYS' : 'APP')))))));
+            : (item.kind === 'audio' ? (item.isDefault ? '● AKTIV' : '↵ AUDIO')
+              : (item.kind === 'wallpaper' ? '↵ SWITCH'
+                : (i === selectedIdx ? '↵ OPEN' : (item.kind === 'power' ? 'PWR' : (item.kind === 'system' ? 'SYS' : 'APP'))))))));
     const titleHtml = (item.kind === 'calc' || item.kind === 'web')
       ? escapeHtml(item.name)
       : highlightName(item.name, q);
@@ -916,6 +930,20 @@ async function triggerEntry(item) {
   if (!item) return;
   if (item.kind === 'window' && item.hwnd) {
     await call('focusWindow', { hwnd: item.hwnd }).catch(() => {});
+    return;
+  }
+  if (item.kind === 'audio' && item.audioId) {
+    try {
+      const res = await call('setAudioDevice', { id: item.audioId });
+      if (res && Array.isArray(res.audio_devices)) {
+        audioDevices = mapAudioDevices(res.audio_devices);
+        updateResults();
+      }
+      flashHint('AUDIO: ' + item.name.slice(0, 26).toUpperCase());
+      setTimeout(() => call('hideSpotlight').catch(() => {}), 320);
+    } catch (e) {
+      flashHint('AUDIO FEHLER');
+    }
     return;
   }
   if (item.kind === 'clip' && item.clipText !== undefined) {
@@ -1024,11 +1052,26 @@ document.addEventListener('keydown', (e) => {
     triggerEntry(renderList[selectedIdx]);
   } else if (e.key === 'Tab') {
     e.preventDefault();
-    const order = ['all', 'window', 'app', 'clip', 'power'];
+    const order = ['all', 'window', 'audio', 'clip', 'power'];
     const next = order[(order.indexOf(activeFilter) + 1) % order.length];
     setFilter(next);
   }
 });
+
+function mapAudioDevices(list) {
+  return Array.isArray(list)
+    ? list.map(a => ({
+        id: 'aud:' + a.id,
+        name: a.name,
+        subtitle: a.is_default ? 'Standard-Ausgabegerät · Aktiv' : 'Klicken / ↵ zum Umschalten',
+        kind: 'audio',
+        keywords: 'audio sound speaker kopfhoerer headset ausgabe ' + a.name,
+        audioId: a.id,
+        isDefault: !!a.is_default,
+        uses: 0,
+      }))
+    : [];
+}
 
 window.openSpotlight = async () => {
   confirmId = null;
@@ -1056,6 +1099,7 @@ window.openSpotlight = async () => {
           uses: 0,
         }))
       : [];
+    audioDevices = mapAudioDevices(data.audio_devices);
     clipItems = Array.isArray(data.clipboard)
       ? data.clipboard.map(c => ({
           id: 'clip:' + c.id,
@@ -1084,6 +1128,7 @@ window.openSpotlight = async () => {
   } catch (e) {
     allItems = [];
     openWindows = [];
+    audioDevices = [];
     clipItems = [];
     wpProfiles = [];
   }

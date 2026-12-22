@@ -175,6 +175,7 @@ enum UserEvent {
     SpotlightIpc {
         body: String,
     },
+    ToggleQuakeTerminal,
 }
 
 struct ActiveWidget {
@@ -753,6 +754,7 @@ fn main() {
     let tray_menu = Menu::new();
     let item_spotlight = MenuItem::new("App-Launcher (Win / Alt+Space)", true, None);
     let item_peek = MenuItem::new("Desktop-Peek (Alt+D)", true, None);
+    let item_quake = MenuItem::new("Quake-Terminal (Alt+Enter)", true, None);
     let item_edit = MenuItem::new("Edit-Modus umschalten (Ctrl+Alt+E)", true, None);
     let item_launcher = MenuItem::new("DeskForge Studio & Design (Ctrl+Alt+W)", true, None);
     let item_taskbar = MenuItem::new("Windows-Taskbar ein-/ausblenden", true, None);
@@ -760,6 +762,7 @@ fn main() {
     let item_quit = MenuItem::new("Beenden (Taskbar wiederherstellen)", true, None);
     let id_spotlight = item_spotlight.id().clone();
     let id_peek = item_peek.id().clone();
+    let id_quake = item_quake.id().clone();
     let id_edit = item_edit.id().clone();
     let id_launcher = item_launcher.id().clone();
     let id_taskbar = item_taskbar.id().clone();
@@ -767,6 +770,7 @@ fn main() {
     let id_quit = item_quit.id().clone();
     let _ = tray_menu.append(&item_spotlight);
     let _ = tray_menu.append(&item_peek);
+    let _ = tray_menu.append(&item_quake);
     let _ = tray_menu.append(&item_edit);
     let _ = tray_menu.append(&item_launcher);
     let _ = tray_menu.append(&item_taskbar);
@@ -774,7 +778,7 @@ fn main() {
     let _ = tray_menu.append(&item_quit);
 
     let _tray_icon = TrayIconBuilder::new()
-        .with_tooltip("DeskForge – App-Launcher (Alt+Space) · Peek (Alt+D)")
+        .with_tooltip("DeskForge – Spotlight (Alt+Space) · Quake (Alt+Enter) · Peek (Alt+D)")
         .with_menu(Box::new(tray_menu))
         .with_icon(build_tray_icon())
         .build()
@@ -787,6 +791,8 @@ fn main() {
                 let _ = proxy_menu.send_event(UserEvent::ToggleSpotlight);
             } else if event.id == id_peek {
                 let _ = proxy_menu.send_event(UserEvent::TogglePeek);
+            } else if event.id == id_quake {
+                let _ = proxy_menu.send_event(UserEvent::ToggleQuakeTerminal);
             } else if event.id == id_edit {
                 let _ = proxy_menu.send_event(UserEvent::ToggleEditMode);
             } else if event.id == id_launcher {
@@ -822,16 +828,21 @@ fn main() {
     let spotlight_f24_close_hotkey = HotKey::new(None, Code::F24);
     let peek_hotkey = HotKey::new(Some(Modifiers::ALT), Code::KeyD);
     let peek_fallback_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyD);
+    let quake_hotkey = HotKey::new(Some(Modifiers::ALT), Code::Enter);
     let mut active_spotlight_hk_id = spotlight_hotkey.id();
     let f24_close_hk_id = spotlight_f24_close_hotkey.id();
     let mut f24_close_registered = false;
     let mut active_peek_hk_id = peek_hotkey.id();
+    let quake_hk_id = quake_hotkey.id();
     if let Some(ref mgr) = hotkey_manager {
         if let Err(e) = mgr.register(launcher_hotkey) {
             eprintln!("[deskforge] could not register Ctrl+Alt+W hotkey: {}", e);
         }
         if let Err(e) = mgr.register(edit_mode_hotkey) {
             eprintln!("[deskforge] could not register Ctrl+Alt+E hotkey: {}", e);
+        }
+        if let Err(e) = mgr.register(quake_hotkey) {
+            eprintln!("[deskforge] could not register Alt+Enter quake hotkey: {}", e);
         }
         if let Err(e) = mgr.register(spotlight_hotkey) {
             eprintln!(
@@ -874,6 +885,8 @@ fn main() {
                 let _ = proxy_hk.send_event(UserEvent::CloseSpotlight);
             } else if event.id == active_peek_hk_id {
                 let _ = proxy_hk.send_event(UserEvent::TogglePeek);
+            } else if event.id == quake_hk_id {
+                let _ = proxy_hk.send_event(UserEvent::ToggleQuakeTerminal);
             }
         }));
     }
@@ -981,6 +994,9 @@ fn main() {
                 let _ = win_desktop::toggle_desktop_peek();
                 let next_occ = win_desktop::monitor_occlusion_map();
                 let _ = proxy.send_event(UserEvent::MonitorOcclusionChanged(next_occ));
+            }
+            Event::UserEvent(UserEvent::ToggleQuakeTerminal) => {
+                let _ = win_desktop::toggle_quake_terminal();
             }
             Event::UserEvent(UserEvent::ToggleEditMode) => {
                 edit_mode = !edit_mode;
@@ -1243,14 +1259,32 @@ fn main() {
                         let windows = win_desktop::list_open_windows();
                         let clipboard = win_desktop::list_clipboard_history();
                         let wp_profiles = profiles::list_profiles(&app_root);
+                        let audio_devices = win_desktop::list_audio_output_devices();
                         let payload = json!({
                             "items": items,
                             "windows": windows,
                             "clipboard": clipboard,
                             "profiles": wp_profiles,
+                            "audio_devices": audio_devices,
                             "hide_taskbar": hide_taskbar,
                         });
                         let js = format_spotlight_resolve(req.id, true, &payload);
+                        let _ = spotlight_webview.evaluate_script(&js);
+                    }
+                    "setAudioDevice" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let res = win_desktop::set_default_audio_device(id);
+                        let js = match res {
+                            Ok(()) => {
+                                let updated = win_desktop::list_audio_output_devices();
+                                format_spotlight_resolve(
+                                    req.id,
+                                    true,
+                                    &json!({ "ok": true, "audio_devices": updated }),
+                                )
+                            }
+                            Err(e) => format_spotlight_resolve(req.id, false, &json!(e)),
+                        };
                         let _ = spotlight_webview.evaluate_script(&js);
                     }
                     "focusWindow" => {
@@ -1389,6 +1423,12 @@ fn main() {
                             Ok(LaunchOutcome::TogglePeek) => {
                                 let _ = proxy.send_event(UserEvent::CloseSpotlight);
                                 let _ = win_desktop::toggle_desktop_peek();
+                                let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                            Ok(LaunchOutcome::ToggleQuakeTerminal) => {
+                                let _ = proxy.send_event(UserEvent::CloseSpotlight);
+                                let _ = win_desktop::toggle_quake_terminal();
                                 let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
                                 let _ = spotlight_webview.evaluate_script(&js);
                             }
@@ -2412,6 +2452,7 @@ fn main() {
                         for w in active_widgets.values() {
                             let _ = w.webview.evaluate_script(&fjs);
                         }
+                        theme::sync_terminal_font(&clean);
                         let js = format_launcher_resolve(req.id, true, &json!({ "font": clean }));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
