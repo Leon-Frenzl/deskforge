@@ -2600,6 +2600,100 @@ pub fn show_osd_window_no_activate(hwnd_raw: isize, width_px: i32, height_px: i3
 #[cfg(not(windows))]
 pub fn show_osd_window_no_activate(_hwnd_raw: isize, _width_px: i32, _height_px: i32) {}
 
+/// Hides the native Windows 10/11 volume flyout window (`NativeHWNDHost` with `DirectUIHWND`
+/// child, or Windows 11's compact bottom-center `XamlExplorerHostIslandWindow` volume toast)
+/// without touching Task Switcher, Start Menu, or Quick Settings.
+#[cfg(windows)]
+pub fn suppress_windows_volume_osd_once() {
+    use windows::Win32::Foundation::{BOOL, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, FindWindowExW, GetClassNameW, GetWindowRect, GetWindowTextW,
+        GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SWP_HIDEWINDOW, ShowWindow,
+    };
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, _lparam: LPARAM) -> BOOL {
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut cls_buf = [0u16; 128];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf) as usize;
+            if cls_len == 0 {
+                return BOOL(1);
+            }
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len]);
+
+            // 1. Windows 10 / legacy Windows 11 volume flyout: NativeHWNDHost -> DirectUIHWND
+            if cls == "NativeHWNDHost" {
+                let child_cls: Vec<u16> = "DirectUIHWND\0".encode_utf16().collect();
+                if let Ok(child) = FindWindowExW(
+                    hwnd,
+                    HWND::default(),
+                    windows::core::PCWSTR(child_cls.as_ptr()),
+                    windows::core::PCWSTR::null(),
+                ) {
+                    if !child.is_invalid() {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    }
+                }
+                return BOOL(1);
+            }
+
+            // 2. Windows 11 XAML volume/brightness flyout:
+            //    Untitled small XamlExplorerHostIslandWindow (120..=440 x 32..=120 px)
+            //    owned by explorer.exe or ShellHost.exe
+            if cls == "XamlExplorerHostIslandWindow" {
+                let mut title_buf = [0u16; 64];
+                let title_len = GetWindowTextW(hwnd, &mut title_buf) as usize;
+                if title_len == 0 {
+                    let mut rect = RECT::default();
+                    if GetWindowRect(hwnd, &mut rect).is_ok() {
+                        let w = rect.right - rect.left;
+                        let h = rect.bottom - rect.top;
+                        if (120..=440).contains(&w) && (32..=124).contains(&h) {
+                            let mut pid = 0u32;
+                            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                            if pid != std::process::id() {
+                                let _ = ShowWindow(hwnd, SW_HIDE);
+                                let _ = SetWindowPos(
+                                    hwnd,
+                                    HWND_TOPMOST,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            BOOL(1)
+        }
+    }
+
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(0));
+    }
+}
+
+/// Runs a brief 350ms suppression burst right after a volume/media trigger so even
+/// HID-triggered Windows 11 volume flyouts are hidden immediately.
+#[cfg(windows)]
+pub fn suppress_windows_volume_osd_burst() {
+    suppress_windows_volume_osd_once();
+    std::thread::spawn(|| {
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            suppress_windows_volume_osd_once();
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn suppress_windows_volume_osd_burst() {}
+
 // ---------------------------------------------------------------------------
 // Native Windows File Dialogs for `.deskforge-rice` Export / Import
 // ---------------------------------------------------------------------------

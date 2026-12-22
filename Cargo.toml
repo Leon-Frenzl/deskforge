@@ -1,6 +1,6 @@
 [package]
 name = "deskforge"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 description = "AI-powered Windows Desktop Widget System in Rust using WebView2"
 

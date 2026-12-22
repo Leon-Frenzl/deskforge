@@ -18,6 +18,7 @@ mod theme;
 mod watcher;
 mod widget_sdk;
 mod win_desktop;
+mod window_opacity;
 
 use crate::apps::{AppIndex, LaunchOutcome, SharedAppIndex};
 
@@ -794,12 +795,18 @@ fn main() {
     let app_index: SharedAppIndex = Arc::new(Mutex::new(AppIndex::load(&app_root)));
     AppIndex::hydrate_icons_async(app_index.clone());
 
-    // RAII guards ensure taskbar and peeked windows are always restored when DeskForge exits
+    // RAII guards ensure taskbar, peeked windows, and translucent app windows are always restored on exit
     let _taskbar_guard = win_desktop::TaskbarGuard;
     let _peek_guard = win_desktop::PeekGuard;
-    if app_config.lock().unwrap().hide_taskbar {
-        win_desktop::set_taskbar_visible(false);
+    let _opacity_guard = window_opacity::WindowOpacityGuard;
+    {
+        let cfg = app_config.lock().unwrap().clone();
+        if cfg.hide_taskbar {
+            win_desktop::set_taskbar_visible(false);
+        }
+        window_opacity::update_rules(cfg.window_opacity_enabled, cfg.window_opacity_rules);
     }
+    window_opacity::start_watcher();
     win_desktop::start_taskbar_watchdog();
     win_desktop::start_clipboard_watcher();
     win_desktop::set_osd_enabled(app_config.lock().unwrap().osd_enabled);
@@ -1115,6 +1122,7 @@ fn main() {
                 if !app_config.lock().unwrap().osd_enabled {
                     return;
                 }
+                win_desktop::suppress_windows_volume_osd_burst();
                 let g = osd_gen.fetch_add(1, Ordering::SeqCst) + 1;
                 let sf = osd_window.scale_factor();
                 let w_px = (304.0 * sf).round() as i32;
@@ -1158,6 +1166,10 @@ fn main() {
                         }
                         win_desktop::set_osd_enabled(new_cfg.osd_enabled);
                         win_desktop::set_taskbar_visible(!new_cfg.hide_taskbar);
+                        window_opacity::update_rules(
+                            new_cfg.window_opacity_enabled,
+                            new_cfg.window_opacity_rules.clone(),
+                        );
                         let palette = resolve_theme(&new_cfg.theme);
                         sync_widgets(
                             event_loop_target,
@@ -2530,6 +2542,9 @@ fn main() {
                             "auto_wallpaper_profiles": cfg.auto_wallpaper_profiles,
                             "lock_outside_edit": cfg.lock_outside_edit,
                             "osd_enabled": cfg.osd_enabled,
+                            "window_opacity_enabled": cfg.window_opacity_enabled,
+                            "window_opacity_rules": cfg.window_opacity_rules,
+                            "running_app_processes": window_opacity::list_running_app_processes(),
                             "edit_mode": edit_mode,
                             "current_wallpaper_id": current_wp_id,
                             "wallpaper_profiles": wp_profiles,
@@ -2655,6 +2670,87 @@ fn main() {
                             vol, muted,
                         )));
                         let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setWindowOpacityEnabled" => {
+                        let enabled = req.params["enabled"].as_bool().unwrap_or(true);
+                        let rules = {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.window_opacity_enabled = enabled;
+                            let _ = cfg.save(&app_root);
+                            cfg.window_opacity_rules.clone()
+                        };
+                        window_opacity::update_rules(enabled, rules);
+                        let js = format_launcher_resolve(req.id, true, &json!(enabled));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "upsertWindowOpacityRule" => {
+                        let proc_norm = window_opacity::normalize_process_name(
+                            req.params["process"].as_str().unwrap_or(""),
+                        );
+                        if proc_norm.is_empty() || proc_norm == "deskforge.exe" {
+                            let js = format_launcher_resolve(
+                                req.id,
+                                false,
+                                &json!("Ungültiger Prozessname (z. B. code.exe)"),
+                            );
+                            let _ = launcher_webview.evaluate_script(&js);
+                        } else {
+                            let active = req.params["active_opacity"]
+                                .as_u64()
+                                .unwrap_or(92)
+                                .clamp(40, 100) as u8;
+                            let inactive = req.params["inactive_opacity"]
+                                .as_u64()
+                                .unwrap_or(82)
+                                .clamp(40, 100) as u8;
+                            let enabled = req.params["enabled"].as_bool().unwrap_or(true);
+                            let (global_en, rules) = {
+                                let mut cfg = app_config.lock().unwrap();
+                                if let Some(existing) = cfg
+                                    .window_opacity_rules
+                                    .iter_mut()
+                                    .find(|r| r.process == proc_norm)
+                                {
+                                    existing.active_opacity = active;
+                                    existing.inactive_opacity = inactive;
+                                    existing.enabled = enabled;
+                                } else {
+                                    cfg.window_opacity_rules.push(config::WindowOpacityRule {
+                                        process: proc_norm.clone(),
+                                        active_opacity: active,
+                                        inactive_opacity: inactive,
+                                        enabled,
+                                    });
+                                }
+                                let _ = cfg.save(&app_root);
+                                (cfg.window_opacity_enabled, cfg.window_opacity_rules.clone())
+                            };
+                            window_opacity::update_rules(global_en, rules.clone());
+                            let js = format_launcher_resolve(
+                                req.id,
+                                true,
+                                &json!({ "rules": rules }),
+                            );
+                            let _ = launcher_webview.evaluate_script(&js);
+                        }
+                    }
+                    "deleteWindowOpacityRule" => {
+                        let proc_norm = window_opacity::normalize_process_name(
+                            req.params["process"].as_str().unwrap_or(""),
+                        );
+                        let (global_en, rules) = {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.window_opacity_rules.retain(|r| r.process != proc_norm);
+                            let _ = cfg.save(&app_root);
+                            (cfg.window_opacity_enabled, cfg.window_opacity_rules.clone())
+                        };
+                        window_opacity::update_rules(global_en, rules.clone());
+                        let js = format_launcher_resolve(
+                            req.id,
+                            true,
+                            &json!({ "rules": rules }),
+                        );
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "exportRiceBundle" => {

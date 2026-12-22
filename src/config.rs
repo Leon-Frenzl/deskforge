@@ -77,6 +77,27 @@ impl WidgetManifest {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowOpacityRule {
+    /// Lowercase process executable name (e.g. "code.exe", "obsidian.exe")
+    pub process: String,
+    /// Opacity percentage when focused (40..=100)
+    #[serde(default = "default_active_opacity")]
+    pub active_opacity: u8,
+    /// Opacity percentage when unfocused (40..=100)
+    #[serde(default = "default_inactive_opacity")]
+    pub inactive_opacity: u8,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_active_opacity() -> u8 {
+    94
+}
+fn default_inactive_opacity() -> u8 {
+    84
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncConfig {
     #[serde(default = "default_true")]
@@ -125,6 +146,12 @@ pub struct AppConfig {
     /// Show DeskForge SwayOSD-style glass overlays for volume, mute, media & CapsLock
     #[serde(default = "default_true")]
     pub osd_enabled: bool,
+    /// Enable Hyprland-style per-app window transparency rules
+    #[serde(default = "default_true")]
+    pub window_opacity_enabled: bool,
+    /// Per-process opacity rules (active/inactive %)
+    #[serde(default)]
+    pub window_opacity_rules: Vec<WindowOpacityRule>,
     /// Per-adapter toggle flags for System-Wide Theme-Sync
     #[serde(default)]
     pub sync: SyncConfig,
@@ -147,6 +174,8 @@ impl Default for AppConfig {
             auto_wallpaper_profiles: true,
             lock_outside_edit: false,
             osd_enabled: true,
+            window_opacity_enabled: true,
+            window_opacity_rules: Vec::new(),
             sync: SyncConfig::default(),
         }
     }

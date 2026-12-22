@@ -1,4 +1,4 @@
-use crate::config::{AppConfig, SyncConfig};
+use crate::config::{AppConfig, SyncConfig, WindowOpacityRule};
 use crate::profiles::{
     self, WallpaperProfile, WidgetProfileEntry, apply_profile_to_disk, capture_current_profile,
     hash_file_content, profile_wallpaper_copy_path, save_profile, switch_wallpaper_for_profile,
@@ -39,6 +39,10 @@ pub struct RiceBundleManifest {
     pub lock_outside_edit: bool,
     #[serde(default = "default_true")]
     pub osd_enabled: bool,
+    #[serde(default = "default_true")]
+    pub window_opacity_enabled: bool,
+    #[serde(default)]
+    pub window_opacity_rules: Vec<WindowOpacityRule>,
     #[serde(default)]
     pub sync: SyncConfig,
     #[serde(default)]
@@ -191,6 +195,8 @@ pub fn export_bundle_to_path(
         hide_taskbar: cfg.hide_taskbar,
         lock_outside_edit: cfg.lock_outside_edit,
         osd_enabled: cfg.osd_enabled,
+        window_opacity_enabled: cfg.window_opacity_enabled,
+        window_opacity_rules: cfg.window_opacity_rules.clone(),
         sync: cfg.sync.clone(),
         widgets: captured.widgets,
         has_wallpaper: wp_jpeg_bytes.is_some(),
@@ -429,6 +435,8 @@ pub fn import_bundle_from_path(
     cfg.hide_taskbar = manifest.hide_taskbar;
     cfg.lock_outside_edit = manifest.lock_outside_edit;
     cfg.osd_enabled = manifest.osd_enabled;
+    cfg.window_opacity_enabled = manifest.window_opacity_enabled;
+    cfg.window_opacity_rules = manifest.window_opacity_rules.clone();
     cfg.sync = manifest.sync.clone();
 
     let pushes = apply_profile_to_disk(app_root, widgets_root, cfg, &profile)?;

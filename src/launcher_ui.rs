@@ -435,6 +435,29 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </div>
         </div>
 
+        <div class="group-title">Durchscheinende Fenster (Pro App &amp; Prozent)</div>
+        <div class="grid-row" style="margin-bottom: 14px; flex-direction: column; align-items: stretch; gap: 10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600; font-size:12.5px;">Per-App Fenster-Transparenz (Hyprland-Stil)</div>
+              <div class="hint">Legt pro App die Deckkraft (Aktiv &amp; Inaktiv in %) fest. Vollbild-Spiele bleiben automatisch bei 100 %; beim Beenden wird alles zurückgesetzt.</div>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button class="btn sm" onclick="loadDesign()">Apps neu laden</button>
+              <div class="seg" id="winOpacitySeg">
+                <button data-op="true" onclick="setWindowOpacityEnabled(true)">An</button>
+                <button data-op="false" onclick="setWindowOpacityEnabled(false)">Aus</button>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input id="winOpProcInput" type="text" placeholder="Prozessname (z. B. code.exe, obsidian.exe, explorer.exe)…" style="flex:1; min-width:190px; background:rgba(0,0,0,0.34); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-size:12px; font-family:inherit; outline:none;" />
+            <button class="btn sm primary" onclick="addWindowOpacityRuleFromInput()">+ Regel</button>
+          </div>
+          <div id="runningProcChips" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+          <div id="windowOpacityRuleList" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+
         <div class="group-title">SwayOSD Glass-Overlays (Lautstärke, Mute, Medien &amp; CapsLock)</div>
         <div class="grid-row" style="margin-bottom: 14px; gap: 10px;">
           <div>
@@ -722,6 +745,10 @@ async function loadDesign() {
   document.querySelectorAll('#osdSeg button').forEach(b => {
     b.classList.toggle('active', (b.dataset.osd === 'true') === (state.osd_enabled !== false));
   });
+  document.querySelectorAll('#winOpacitySeg button').forEach(b => {
+    b.classList.toggle('active', (b.dataset.op === 'true') === (state.window_opacity_enabled !== false));
+  });
+  renderWindowOpacityPanel(state.window_opacity_rules || [], state.running_app_processes || []);
 
   const sel = document.getElementById('fontSelect');
   if (sel) {
@@ -804,6 +831,90 @@ async function setOsdEnabled(enabled) {
   await call('setOsdEnabled', { enabled });
   await loadDesign();
   flashDesign(enabled ? 'DeskForge Glass-OSD aktiviert (Volume/Mute/Media/CapsLock).' : 'DeskForge Glass-OSD deaktiviert (Standard-Windows-OSD aktiv).');
+}
+
+function renderWindowOpacityPanel(rules, running) {
+  const chips = document.getElementById('runningProcChips');
+  const list = document.getElementById('windowOpacityRuleList');
+  if (chips) {
+    const existing = new Set((rules || []).map(r => r.process));
+    const avail = (running || []).filter(p => !existing.has(p.process)).slice(0, 12);
+    chips.innerHTML = avail.length
+      ? `<span class="hint" style="margin:0;align-self:center;font-size:11px;">Laufend:</span>` + avail.map(p =>
+          `<button class="btn sm" style="padding:3px 8px;font-size:11px;" title="${escapeHtml(p.sample_title)}" onclick="quickAddOpacityRule('${escapeHtml(p.process)}')">+ ${escapeHtml(p.process)}</button>`
+        ).join('')
+      : '';
+  }
+  if (list) {
+    if (!rules || !rules.length) {
+      list.innerHTML = '<div class="hint" style="margin:0;font-size:11.5px;">Noch keine Regeln — klicke oben auf eine laufende App oder gib z. B. <code>code.exe</code> ein.</div>';
+      return;
+    }
+    list.innerHTML = rules.map(r => {
+      const p = escapeHtml(r.process);
+      const toggleStyle = r.enabled ? 'border-color:var(--accent);color:var(--accent);' : 'opacity:0.6;';
+      return `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,0.025);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <b style="font-size:12px;color:var(--text);font-family:monospace;">${p}</b>
+          <div style="display:flex;gap:6px;">
+            <button class="btn sm" style="${toggleStyle}" onclick="saveOpacityRule('${p}', ${r.active_opacity}, ${r.inactive_opacity}, ${!r.enabled})">${r.enabled ? 'Aktiv' : 'Aus'}</button>
+            <button class="btn sm" onclick="deleteOpacityRule('${p}')" title="Regel entfernen & auf 100 % zurücksetzen">×</button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);">
+            <span style="min-width:68px;">Aktiv: <b id="opA_${p.replace(/[^a-z0-9]/g,'_')}">${r.active_opacity}%</b></span>
+            <input type="range" min="40" max="100" value="${r.active_opacity}" style="flex:1;accent-color:var(--accent);"
+              oninput="document.getElementById('opA_${p.replace(/[^a-z0-9]/g,'_')}').textContent=this.value+'%'"
+              onchange="saveOpacityRule('${p}', Number(this.value), ${r.inactive_opacity}, ${r.enabled})" />
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);">
+            <span style="min-width:76px;">Inaktiv: <b id="opI_${p.replace(/[^a-z0-9]/g,'_')}">${r.inactive_opacity}%</b></span>
+            <input type="range" min="40" max="100" value="${r.inactive_opacity}" style="flex:1;accent-color:var(--accent);"
+              oninput="document.getElementById('opI_${p.replace(/[^a-z0-9]/g,'_')}').textContent=this.value+'%'"
+              onchange="saveOpacityRule('${p}', ${r.active_opacity}, Number(this.value), ${r.enabled})" />
+          </label>
+        </div>
+      </div>`;
+    }).join('');
+  }
+}
+
+async function setWindowOpacityEnabled(enabled) {
+  await call('setWindowOpacityEnabled', { enabled });
+  await loadDesign();
+  flashDesign(enabled ? 'Per-App Fenster-Transparenz aktiviert.' : 'Per-App Fenster-Transparenz deaktiviert (alle Fenster auf 100 %).');
+}
+
+async function quickAddOpacityRule(proc) {
+  await call('upsertWindowOpacityRule', { process: proc, active_opacity: 92, inactive_opacity: 82, enabled: true });
+  await loadDesign();
+  flashDesign(`Transparenz-Regel für ${proc} (92% / 82%) live angewendet.`);
+}
+
+async function addWindowOpacityRuleFromInput() {
+  const input = document.getElementById('winOpProcInput');
+  const raw = input ? input.value.trim() : '';
+  if (!raw) return;
+  try {
+    await call('upsertWindowOpacityRule', { process: raw, active_opacity: 92, inactive_opacity: 82, enabled: true });
+    if (input) input.value = '';
+    await loadDesign();
+    flashDesign(`Transparenz-Regel für ${raw} hinzugefügt.`);
+  } catch (e) {
+    flashDesign(`Fehler: ${e.message}`);
+  }
+}
+
+async function saveOpacityRule(proc, active, inactive, enabled) {
+  await call('upsertWindowOpacityRule', { process: proc, active_opacity: active, inactive_opacity: inactive, enabled });
+  await loadDesign();
+}
+
+async function deleteOpacityRule(proc) {
+  await call('deleteWindowOpacityRule', { process: proc });
+  await loadDesign();
+  flashDesign(`Regel für ${proc} entfernt (Fenster auf 100 % zurückgesetzt).`);
 }
 
 async function testOsd() {
