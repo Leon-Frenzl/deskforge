@@ -1,4 +1,4 @@
-/// Embedded HTML/CSS/JS for the DeskForge AI Prompt Launcher (`Ctrl+Alt+W` or Tray Icon).
+/// Embedded HTML/CSS/JS for DeskForge Studio (`Ctrl+Alt+W` or Tray Icon).
 pub const LAUNCHER_HTML: &str = r#"<!doctype html>
 <html lang="de">
 <head>
@@ -148,95 +148,6 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
   .view { display: none; }
   .view.active { display: block; }
 
-  /* Prompt Composer */
-  .composer-grid {
-    display: grid;
-    grid-template-columns: 1fr 136px;
-    gap: 14px;
-    align-items: stretch;
-  }
-
-  .prompt-box {
-    display: flex;
-    flex-direction: column;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 12px 14px;
-    transition: border-color 0.15s, box-shadow 0.15s;
-  }
-  .prompt-box:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-glow);
-  }
-  .prompt-box textarea {
-    flex: 1;
-    width: 100%;
-    min-height: 118px;
-    background: transparent;
-    border: none;
-    outline: none;
-    color: var(--text);
-    font-family: inherit;
-    font-size: 13.5px;
-    line-height: 1.5;
-    resize: none;
-  }
-  .prompt-box textarea::placeholder { color: var(--text-3); }
-
-  .pos-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 10px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-  .pos-label { font-size: 11px; font-weight: 600; color: var(--text-2); text-align: center; margin-bottom: 8px; }
-  .pos-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 5px;
-    aspect-ratio: 16 / 10;
-    background: rgba(0, 0, 0, 0.35);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 6px;
-  }
-  .pos-cell {
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
-    border-radius: 4px;
-    cursor: pointer;
-    padding: 0;
-    transition: all 0.12s;
-  }
-  .pos-cell:hover { background: rgba(91, 140, 255, 0.25); border-color: rgba(91, 140, 255, 0.5); }
-  .pos-cell.active { background: var(--accent); border-color: var(--accent-2); box-shadow: 0 0 10px rgba(91, 140, 255, 0.5); }
-  .pos-caption { font-size: 10.5px; color: var(--text-3); text-align: center; margin-top: 7px; }
-
-  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-  .chip {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    color: var(--text-2);
-    border-radius: 99px;
-    padding: 5px 11px;
-    font-size: 11.5px;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-  .chip:hover { color: var(--text); border-color: var(--border-hi); background: var(--surface-2); }
-
-  .action-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 16px;
-    padding-top: 14px;
-    border-top: 1px solid var(--border);
-  }
   .hint { font-size: 11.5px; color: var(--text-3); }
   .hint b { color: var(--text-2); font-weight: 500; }
 
@@ -256,15 +167,6 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
     transition: all 0.15s;
   }
   .btn:hover { background: rgba(255, 255, 255, 0.09); border-color: var(--border-hi); }
-  .btn.primary {
-    background: linear-gradient(180deg, #5f91ff, #4577f5);
-    border-color: rgba(255, 255, 255, 0.15);
-    color: #fff;
-    font-weight: 600;
-    box-shadow: 0 4px 14px rgba(69, 119, 245, 0.35);
-  }
-  .btn.primary:hover { filter: brightness(1.08); }
-  .btn.primary:disabled { opacity: 0.55; cursor: wait; }
   .btn.sm { padding: 5px 10px; font-size: 11.5px; border-radius: 7px; }
   .btn.danger { color: var(--red); border-color: rgba(248, 113, 113, 0.25); }
   .btn.danger:hover { background: rgba(248, 113, 113, 0.14); }
@@ -278,10 +180,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
     display: none;
   }
   .banner.show { display: block; }
-  .banner.info { background: rgba(91, 140, 255, 0.12); border: 1px solid rgba(91, 140, 255, 0.32); color: #dbe7ff; }
   .banner.ok   { background: rgba(52, 211, 153, 0.11); border: 1px solid rgba(52, 211, 153, 0.32); color: #d1fae5; }
-  .banner.err  { background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.32); color: #fee2e2; }
-  .banner.warn { background: rgba(251, 191, 36, 0.11); border: 1px solid rgba(251, 191, 36, 0.35); color: #fef3c7; }
 
   /* Design Tab: Themes, Layouts, Grid */
   .group-title {
@@ -436,39 +335,6 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
     accent-color: var(--accent);
     cursor: pointer;
   }
-
-  /* Settings */
-  .provider-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
-  .preset-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 9px 10px;
-    text-align: center;
-    cursor: pointer;
-    color: var(--text-2);
-    font-size: 12px;
-    font-weight: 500;
-    transition: all 0.15s;
-  }
-  .preset-card:hover { border-color: var(--accent); color: var(--text); background: var(--surface-2); }
-  .preset-card span { display: block; font-size: 10.5px; color: var(--text-3); margin-top: 2px; font-weight: 400; }
-
-  .field { margin-bottom: 12px; }
-  .field label { display: block; font-size: 11.5px; color: var(--text-2); margin-bottom: 6px; font-weight: 500; }
-  .field input, .field select {
-    width: 100%;
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 9px 12px;
-    font-family: inherit;
-    font-size: 13px;
-    outline: none;
-  }
-  .field input:focus, .field select:focus { border-color: var(--accent); }
-  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 </style>
 </head>
 <body>
@@ -489,10 +355,8 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       </div>
 
       <div class="nav-pills">
-        <button class="pill active" data-tab="prompt">Erstellen</button>
-        <button class="pill" data-tab="design">Design</button>
+        <button class="pill active" data-tab="design">Design</button>
         <button class="pill" data-tab="widgets">Widgets</button>
-        <button class="pill" data-tab="settings">KI-Setup</button>
       </div>
 
       <div class="topbar-right">
@@ -506,50 +370,8 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
     </div>
 
     <div class="body">
-      <!-- PROMPT VIEW -->
-      <div id="view-prompt" class="view active">
-        <div class="composer-grid">
-          <div class="prompt-box">
-            <textarea id="promptInput" placeholder="Beschreibe dein Widget…&#10;z. B. „Minimalistischer Countdown bis zum Wochenende mit feinen SVG-Ringen.“"></textarea>
-          </div>
-          <div class="pos-card">
-            <div class="pos-label">Position</div>
-            <div class="pos-grid" id="posGrid">
-              <button class="pos-cell" data-pos="oben links" title="Oben links"></button>
-              <button class="pos-cell" data-pos="oben mittig" title="Oben mittig"></button>
-              <button class="pos-cell active" data-pos="oben rechts" title="Oben rechts"></button>
-              <button class="pos-cell" data-pos="mitte links" title="Mitte links"></button>
-              <button class="pos-cell" data-pos="zentriert" title="Zentriert"></button>
-              <button class="pos-cell" data-pos="mitte rechts" title="Mitte rechts"></button>
-              <button class="pos-cell" data-pos="unten links" title="Unten links"></button>
-              <button class="pos-cell" data-pos="unten mittig" title="Unten mittig"></button>
-              <button class="pos-cell" data-pos="unten rechts" title="Unten rechts"></button>
-            </div>
-            <div class="pos-caption" id="posCaption">Oben rechts</div>
-          </div>
-        </div>
-
-        <div class="presets">
-          <button class="chip" onclick="usePreset('Minimalistischer Radial-Audio-Visualizer (VisBubble-Stil) mit deskforge.getAudioSpectrum().')">VisBubble Audio-Ring</button>
-          <button class="chip" onclick="usePreset('Kompakter Weltuhr-Streifen für Berlin, New York und Tokio im Rainmeter-HUD-Stil.')">Weltuhr-Streifen</button>
-          <button class="chip" onclick="usePreset('Schwebender Bitcoin & Euro Kurs-Ticker über deskforge.httpGet() mit feiner Sparkline.')">Live Kurs-Ticker</button>
-          <button class="chip" onclick="usePreset('Minimalistischer Tages-Habit-Tracker mit 5 Kreisen, gespeichert in deskforge.storage.')">Habit-Tracker</button>
-        </div>
-
-        <div class="action-bar">
-          <span class="hint"><b>Alt + Ziehen</b> verschiebt & rastet am Raster ein · <b>Ctrl+Enter</b> generiert</span>
-          <button id="generateBtn" class="btn primary" onclick="generateWidget()">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            Erstellen & platzieren
-          </button>
-        </div>
-
-        <div id="promptStatus" class="banner"></div>
-        <div id="shellApproval" class="banner warn"></div>
-      </div>
-
       <!-- DESIGN VIEW (Themes + Layouts + Grid) -->
-      <div id="view-design" class="view">
+      <div id="view-design" class="view active">
         <div class="group-title">Globales Desktop-Theme (live für alle Widgets)</div>
         <div id="themeGrid" class="theme-grid"></div>
 
@@ -639,52 +461,12 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </div>
         </div>
       </div>
-
-      <!-- SETTINGS VIEW -->
-      <div id="view-settings" class="view">
-        <div class="provider-presets">
-          <button class="preset-card" onclick="applyPreset('ollama')">Ollama<span>Lokal (kein Key)</span></button>
-          <button class="preset-card" onclick="applyPreset('openai')">OpenAI<span>gpt-4o-mini</span></button>
-          <button class="preset-card" onclick="applyPreset('gemini')">Gemini<span>gemini-2.5-flash</span></button>
-          <button class="preset-card" onclick="applyPreset('openrouter')">OpenRouter<span>Multi-Modell</span></button>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label>Provider</label>
-            <select id="cfgProvider" onchange="onProviderChange()">
-              <option value="openai_compatible">OpenAI-kompatibel</option>
-              <option value="gemini">Google Gemini</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Modell</label>
-            <input id="cfgModel" type="text" placeholder="gpt-4o-mini" />
-          </div>
-        </div>
-
-        <div class="field" id="baseUrlField">
-          <label>Base URL</label>
-          <input id="cfgBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
-        </div>
-
-        <div class="field">
-          <label>API-Key (leer lassen für ENV-Variable oder lokales Ollama)</label>
-          <input id="cfgApiKey" type="password" placeholder="sk-... / AIza..." />
-        </div>
-
-        <div class="action-bar" style="margin-top: 12px;">
-          <span id="settingsHint" class="hint"></span>
-          <button class="btn primary" onclick="saveSettings()">Einstellungen speichern</button>
-        </div>
-      </div>
     </div>
   </div>
 </div>
 
 <script>
 let nextId = 1;
-let selectedPos = 'oben rechts';
 const pending = new Map();
 
 window.__launcherResolve = (id, ok, payload) => {
@@ -717,67 +499,8 @@ document.querySelectorAll('.pill').forEach(btn => {
     document.getElementById('view-' + btn.dataset.tab).classList.add('active');
     if (btn.dataset.tab === 'widgets') refreshWidgets();
     if (btn.dataset.tab === 'design') loadDesign();
-    if (btn.dataset.tab === 'settings') loadSettings();
   });
 });
-
-document.querySelectorAll('.pos-cell').forEach(cell => {
-  cell.addEventListener('click', () => {
-    document.querySelectorAll('.pos-cell').forEach(c => c.classList.remove('active'));
-    cell.classList.add('active');
-    selectedPos = cell.dataset.pos;
-    document.getElementById('posCaption').textContent = cell.title;
-  });
-});
-
-function usePreset(text) {
-  const ta = document.getElementById('promptInput');
-  ta.value = text;
-  ta.focus();
-}
-
-function setStatus(kind, html) {
-  const el = document.getElementById('promptStatus');
-  el.className = 'banner show ' + kind;
-  el.innerHTML = html;
-}
-
-async function generateWidget() {
-  const raw = document.getElementById('promptInput').value.trim();
-  if (!raw) return;
-  const fullPrompt = `${raw}\n\nGewünschte Desktop-Position: ${selectedPos}.`;
-
-  const btn = document.getElementById('generateBtn');
-  const shellBox = document.getElementById('shellApproval');
-  shellBox.className = 'banner warn';
-  btn.disabled = true;
-  setStatus('info', 'KI generiert dein Widget und platziert es auf dem Desktop …');
-  try {
-    const res = await call('generateWidget', { prompt: fullPrompt });
-    setStatus('ok', `<b>${escapeHtml(res.manifest.name)}</b> erstellt und bei (${res.manifest.x}, ${res.manifest.y}) platziert.`);
-    if (res.requested_shell && res.requested_shell.length > 0) {
-      const cmds = res.requested_shell.map(escapeHtml).join(', ');
-      shellBox.className = 'banner show warn';
-      shellBox.innerHTML = `<b>Sicherheits-Hinweis:</b> Das Widget möchte diese Befehle ausführen: <code>${cmds}</code>. Sie sind standardmäßig blockiert. <div style="margin-top:8px;"><button class="btn sm primary" onclick='approveShell(${JSON.stringify(res.manifest.id)}, ${JSON.stringify(res.requested_shell)})'>Befehle freigeben</button></div>`;
-    }
-    refreshWidgets();
-  } catch (err) {
-    setStatus('err', escapeHtml(err.message || String(err)));
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function approveShell(widgetId, commands) {
-  try {
-    await call('approveShell', { id: widgetId, commands });
-    const shellBox = document.getElementById('shellApproval');
-    shellBox.className = 'banner show ok';
-    shellBox.innerHTML = 'Shell-Befehle freigegeben und Widget neu geladen.';
-  } catch (err) {
-    setStatus('err', escapeHtml(err.message || String(err)));
-  }
-}
 
 async function loadDesign() {
   const state = await call('getDesignState');
@@ -937,67 +660,15 @@ async function deleteWidget(id) {
   refreshWidgets();
 }
 
-function applyPreset(kind) {
-  if (kind === 'ollama') {
-    document.getElementById('cfgProvider').value = 'openai_compatible';
-    document.getElementById('cfgBaseUrl').value = 'http://localhost:11434/v1';
-    document.getElementById('cfgModel').value = 'qwen2.5-coder:7b';
-  } else if (kind === 'openai') {
-    document.getElementById('cfgProvider').value = 'openai_compatible';
-    document.getElementById('cfgBaseUrl').value = 'https://api.openai.com/v1';
-    document.getElementById('cfgModel').value = 'gpt-4o-mini';
-  } else if (kind === 'gemini') {
-    document.getElementById('cfgProvider').value = 'gemini';
-    document.getElementById('cfgModel').value = 'gemini-2.5-flash';
-  } else if (kind === 'openrouter') {
-    document.getElementById('cfgProvider').value = 'openai_compatible';
-    document.getElementById('cfgBaseUrl').value = 'https://openrouter.ai/api/v1';
-    document.getElementById('cfgModel').value = 'anthropic/claude-3.5-sonnet';
-  }
-  onProviderChange();
-}
-
-function onProviderChange() {
-  const p = document.getElementById('cfgProvider').value;
-  document.getElementById('baseUrlField').style.display = p === 'gemini' ? 'none' : 'block';
-}
-
-async function loadSettings() {
-  const cfg = await call('getConfig');
-  document.getElementById('cfgProvider').value = cfg.provider || 'openai_compatible';
-  document.getElementById('cfgBaseUrl').value = cfg.base_url || 'https://api.openai.com/v1';
-  document.getElementById('cfgModel').value = cfg.model || 'gpt-4o-mini';
-  document.getElementById('cfgApiKey').value = '';
-  document.getElementById('cfgApiKey').placeholder = cfg.has_api_key
-    ? 'API-Key aktiv (leer lassen zum Beibehalten)'
-    : 'sk-... / AIza... (leer für ENV oder Ollama)';
-  onProviderChange();
-}
-
-async function saveSettings() {
-  const provider = document.getElementById('cfgProvider').value;
-  const base_url = document.getElementById('cfgBaseUrl').value.trim();
-  const model = document.getElementById('cfgModel').value.trim();
-  const api_key = document.getElementById('cfgApiKey').value.trim();
-  await call('saveConfig', { provider, base_url, model, api_key });
-  const h = document.getElementById('settingsHint');
-  h.textContent = 'Gespeichert!';
-  setTimeout(() => { h.textContent = ''; }, 2000);
-}
-
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') call('hideLauncher').catch(() => {});
-  if (e.ctrlKey && e.key === 'Enter' && document.getElementById('view-prompt').classList.contains('active')) {
-    generateWidget();
-  }
 });
 
 loadDesign().catch(() => {});
-loadSettings().catch(() => {});
 refreshWidgets().catch(() => {});
 </script>
 </body>

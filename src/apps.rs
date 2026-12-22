@@ -304,9 +304,9 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
         AppEntry {
             id: "sys:deskforge".into(),
             name: "DeskForge Studio".into(),
-            subtitle: "DeskForge · Widgets, Themes & KI-Generator (Ctrl+Alt+W)".into(),
+            subtitle: "DeskForge · Widgets, Themes & Layouts (Ctrl+Alt+W)".into(),
             kind: "system".into(),
-            keywords: "deskforge widgets themes design ki einstellungen".into(),
+            keywords: "deskforge widgets themes design layout einstellungen".into(),
             confirm: false,
             uses: 0,
             low_priority: false,
