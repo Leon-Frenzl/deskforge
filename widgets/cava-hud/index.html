@@ -32,65 +32,11 @@
     height: 100%;
     display: block;
   }
-
-  /* Subtle hover-only style switcher pill (blocks drag mousedown so clicks always work) */
-  .style-bar {
-    position: absolute;
-    top: 4px;
-    left: 50%;
-    transform: translateX(-50%) translateY(-4px);
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 5px;
-    border-radius: 99px;
-    background: rgba(14, 15, 20, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease;
-    z-index: 5;
-  }
-  .cava-root:hover .style-bar,
-  body.df-edit-mode .cava-root .style-bar {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translateX(-50%) translateY(0);
-  }
-
-  .sbtn {
-    background: transparent;
-    border: 1px solid transparent;
-    color: rgba(244, 246, 250, 0.65);
-    font-family: var(--df-font-mono, "JetBrainsMono Nerd Font", Consolas, monospace);
-    font-size: 9.5px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    padding: 3px 8px;
-    border-radius: 99px;
-    cursor: pointer;
-    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
-  }
-  .sbtn:hover {
-    color: #f4f6fa;
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .sbtn.active {
-    color: var(--df-accent, #c59659);
-    border-color: var(--df-accent, #c59659);
-    background: rgba(255, 255, 255, 0.06);
-  }
 </style>
 </head>
 <body>
   <div id="root" class="cava-root" data-deskforge-drag>
     <canvas id="cv"></canvas>
-    <div class="style-bar" id="styleBar" onmousedown="event.stopPropagation()">
-      <button type="button" class="sbtn active" data-style="bars" onclick="setStyle('bars')">BARS</button>
-      <button type="button" class="sbtn" data-style="mirror" onclick="setStyle('mirror')">MIRROR</button>
-      <button type="button" class="sbtn" data-style="wave" onclick="setStyle('wave')">WAVE</button>
-    </div>
   </div>
 <script>
 let currentStyle = 'bars';
@@ -126,16 +72,9 @@ function hexToRgb(hex) {
   return [197, 150, 89];
 }
 
-function updateStyleButtons() {
-  document.querySelectorAll('#styleBar .sbtn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.style === currentStyle);
-  });
-}
-
 function setStyle(style) {
   if (!['bars', 'mirror', 'wave'].includes(style)) return;
   currentStyle = style;
-  updateStyleButtons();
   if (window.deskforge && window.deskforge.storage) {
     window.deskforge.storage.set('style', style).catch(() => {});
   }
@@ -147,7 +86,6 @@ window.addEventListener('deskforge:widget-settings', (e) => {
   const d = e.detail || {};
   if (typeof d.style === 'string' && ['bars', 'mirror', 'wave'].includes(d.style)) {
     currentStyle = d.style;
-    updateStyleButtons();
   }
 });
 
@@ -155,13 +93,13 @@ if (window.deskforge && window.deskforge.storage) {
   window.deskforge.storage.get('style').then((v) => {
     if (typeof v === 'string' && ['bars', 'mirror', 'wave'].includes(v)) {
       currentStyle = v;
-      updateStyleButtons();
     }
   }).catch(() => {});
 }
 
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const zoom = parseFloat(document.documentElement.style.zoom) || 1;
+  const dpr = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * Math.max(1, zoom)));
   const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
   const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
   if (canvas.width !== w || canvas.height !== h) {
@@ -170,6 +108,7 @@ function resize() {
   }
 }
 window.addEventListener('resize', resize);
+window.addEventListener('deskforge:moved', () => setTimeout(resize, 30));
 resize();
 readThemeVars();
 

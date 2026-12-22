@@ -198,20 +198,32 @@
     function drawSparkline() {
       const canvas = document.getElementById('cpuGraph');
       const ctx = canvas.getContext('2d');
-      const w = canvas.width, h = canvas.height;
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(80, Math.round(rect.width || canvas.clientWidth || 356));
+      const h = Math.max(24, Math.round(rect.height || canvas.clientHeight || 44));
+      const zoom = parseFloat(document.documentElement.style.zoom) || 1;
+      const dpr = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * Math.max(1, zoom)));
+      const bw = Math.round(w * dpr);
+      const bh = Math.round(h * dpr);
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw;
+        canvas.height = bh;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle mid gridline
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      // Crisp 0.5px aligned mid gridline
+      const midY = Math.round(h * 0.5) + 0.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(0, h * 0.5);
-      ctx.lineTo(w, h * 0.5);
+      ctx.moveTo(0, midY);
+      ctx.lineTo(w, midY);
       ctx.stroke();
 
       const step = w / (history.length - 1);
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, withAlpha(accent, 0.28));
+      grad.addColorStop(0, withAlpha(accent, 0.24));
       grad.addColorStop(1, withAlpha(accent, 0.0));
 
       ctx.beginPath();
@@ -222,7 +234,9 @@
         else ctx.lineTo(x, y);
       });
       ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.stroke();
 
       ctx.lineTo(w, h);
@@ -231,6 +245,8 @@
       ctx.fillStyle = grad;
       ctx.fill();
     }
+    window.addEventListener('resize', drawSparkline);
+    window.addEventListener('deskforge:moved', () => setTimeout(drawSparkline, 35));
 
     async function poll() {
       try {
