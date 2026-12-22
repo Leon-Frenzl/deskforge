@@ -111,6 +111,7 @@ enum UserEvent {
     ToggleTaskbar,
     TogglePeek,
     DragEnded(isize),
+    MonitorOcclusionChanged(HashMap<usize, bool>),
     Quit,
     WidgetIpc {
         widget_id: String,
@@ -748,6 +749,23 @@ fn main() {
     let mut active_widgets: HashMap<String, ActiveWidget> = HashMap::new();
     let mut window_to_widget: HashMap<WindowId, String> = HashMap::new();
     let mut reload_nonce: u64 = 1;
+    let mut monitor_occluded: HashMap<usize, bool> = HashMap::new();
+
+    // Lightweight background occlusion watcher: auto-pauses widgets & audio FFT on covered monitors
+    {
+        let proxy_occ = proxy.clone();
+        std::thread::spawn(move || {
+            let mut last: HashMap<usize, bool> = HashMap::new();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(900));
+                let cur = win_desktop::monitor_occlusion_map();
+                if cur != last {
+                    last = cur.clone();
+                    let _ = proxy_occ.send_event(UserEvent::MonitorOcclusionChanged(cur));
+                }
+            }
+        });
+    }
 
     // Initial discovery
     {
@@ -780,6 +798,36 @@ fn main() {
             }
             Event::UserEvent(UserEvent::TogglePeek) => {
                 let _ = win_desktop::toggle_desktop_peek();
+            }
+            Event::UserEvent(UserEvent::MonitorOcclusionChanged(next_occ)) => {
+                for w in active_widgets.values() {
+                    #[cfg(windows)]
+                    let mon_idx = win_desktop::monitor_for_hwnd(w.hwnd).index;
+                    #[cfg(not(windows))]
+                    let mon_idx = w.manifest.monitor.unwrap_or(0);
+                    let was_occ = *monitor_occluded.get(&mon_idx).unwrap_or(&false);
+                    let is_occ = *next_occ.get(&mon_idx).unwrap_or(&false);
+                    if was_occ != is_occ {
+                        let visible = !is_occ;
+                        let js = format!(
+                            "window.__deskforgeVisible = {v}; window.dispatchEvent(new CustomEvent('deskforge:visibility', {{ detail: {{ visible: {v} }} }}));",
+                            v = if visible { "true" } else { "false" }
+                        );
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                }
+                monitor_occluded = next_occ;
+                let media_visible = active_widgets
+                    .get("media-visualizer")
+                    .map(|w| {
+                        #[cfg(windows)]
+                        let idx = win_desktop::monitor_for_hwnd(w.hwnd).index;
+                        #[cfg(not(windows))]
+                        let idx = w.manifest.monitor.unwrap_or(0);
+                        !*monitor_occluded.get(&idx).unwrap_or(&false)
+                    })
+                    .unwrap_or(false);
+                audio_service.set_paused(!media_visible);
             }
             Event::UserEvent(UserEvent::ToggleTaskbar) => {
                 let new_hidden = {

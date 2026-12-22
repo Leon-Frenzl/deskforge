@@ -269,9 +269,18 @@
       } catch (e) {}
     }
 
+    let isVisible = true;
+    window.addEventListener('deskforge:visibility', (e) => {
+      const next = !(e.detail && e.detail.visible === false);
+      if (next !== isVisible) {
+        isVisible = next;
+        if (isVisible) poll();
+      }
+    });
+
     drawSparkline();
     poll();
-    setInterval(poll, 1200);
+    setInterval(() => { if (isVisible) poll(); }, 1500);
   </script>
 </body>
 </html>

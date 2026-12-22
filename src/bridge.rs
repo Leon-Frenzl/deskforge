@@ -38,7 +38,9 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
     });
   }
 
+  window.__deskforgeVisible = true;
   window.deskforge = {
+    isVisible: () => window.__deskforgeVisible !== false,
     getSystemStats: () => call('getSystemStats'),
     getGpuStats: () => call('getGpuStats'),
     getMedia: () => call('getMedia'),
@@ -296,7 +298,190 @@ pub fn execute_shell_command(
     }))
 }
 
+#[cfg(windows)]
+mod nvml {
+    use serde_json::{Value, json};
+    use std::ffi::{CStr, c_char, c_void};
+    use std::sync::OnceLock;
+
+    #[repr(C)]
+    struct NvmlUtilization {
+        gpu: u32,
+        memory: u32,
+    }
+
+    #[repr(C)]
+    struct NvmlMemory {
+        total: u64,
+        free: u64,
+        used: u64,
+    }
+
+    type FnInit = unsafe extern "C" fn() -> u32;
+    type FnGetHandle = unsafe extern "C" fn(u32, *mut *mut c_void) -> u32;
+    type FnGetName = unsafe extern "C" fn(*mut c_void, *mut c_char, u32) -> u32;
+    type FnGetUtil = unsafe extern "C" fn(*mut c_void, *mut NvmlUtilization) -> u32;
+    type FnGetMem = unsafe extern "C" fn(*mut c_void, *mut NvmlMemory) -> u32;
+    type FnGetTemp = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> u32;
+    type FnGetPower = unsafe extern "C" fn(*mut c_void, *mut u32) -> u32;
+
+    struct NvmlClient {
+        device: *mut c_void,
+        short_name: String,
+        full_name: String,
+        get_util: FnGetUtil,
+        get_mem: FnGetMem,
+        get_temp: FnGetTemp,
+        get_power: Option<FnGetPower>,
+    }
+
+    // NVML device handles and function pointers are thread-safe per NVIDIA NVML specification.
+    unsafe impl Send for NvmlClient {}
+    unsafe impl Sync for NvmlClient {}
+
+    unsafe extern "system" {
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *const c_void;
+    }
+
+    fn load_client() -> Option<NvmlClient> {
+        let candidates = [
+            "nvml.dll\0",
+            "C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll\0",
+        ];
+        let mut hmod: *mut c_void = std::ptr::null_mut();
+        for c in candidates {
+            let wide: Vec<u16> = c.encode_utf16().collect();
+            hmod = unsafe { LoadLibraryW(wide.as_ptr()) };
+            if !hmod.is_null() {
+                break;
+            }
+        }
+        if hmod.is_null() {
+            return None;
+        }
+
+        unsafe {
+            let sym = |name: &[u8]| -> *const c_void { GetProcAddress(hmod, name.as_ptr()) };
+            let p_init = sym(b"nvmlInit_v2\0");
+            let p_handle = sym(b"nvmlDeviceGetHandleByIndex_v2\0");
+            let p_name = sym(b"nvmlDeviceGetName\0");
+            let p_util = sym(b"nvmlDeviceGetUtilizationRates\0");
+            let p_mem = sym(b"nvmlDeviceGetMemoryInfo\0");
+            let p_temp = sym(b"nvmlDeviceGetTemperature\0");
+            let p_power = sym(b"nvmlDeviceGetPowerUsage\0");
+
+            if p_init.is_null()
+                || p_handle.is_null()
+                || p_name.is_null()
+                || p_util.is_null()
+                || p_mem.is_null()
+                || p_temp.is_null()
+            {
+                return None;
+            }
+
+            let f_init: FnInit = std::mem::transmute(p_init);
+            let f_handle: FnGetHandle = std::mem::transmute(p_handle);
+            let f_name: FnGetName = std::mem::transmute(p_name);
+            let get_util: FnGetUtil = std::mem::transmute(p_util);
+            let get_mem: FnGetMem = std::mem::transmute(p_mem);
+            let get_temp: FnGetTemp = std::mem::transmute(p_temp);
+            let get_power: Option<FnGetPower> = if p_power.is_null() {
+                None
+            } else {
+                Some(std::mem::transmute(p_power))
+            };
+
+            if f_init() != 0 {
+                return None;
+            }
+            let mut device: *mut c_void = std::ptr::null_mut();
+            if f_handle(0, &mut device) != 0 || device.is_null() {
+                return None;
+            }
+
+            let mut name_buf = [0i8; 96];
+            let full_name = if f_name(device, name_buf.as_mut_ptr(), name_buf.len() as u32) == 0 {
+                CStr::from_ptr(name_buf.as_ptr())
+                    .to_string_lossy()
+                    .trim()
+                    .to_string()
+            } else {
+                "NVIDIA GPU".to_string()
+            };
+            let short_name = full_name
+                .trim_start_matches("NVIDIA ")
+                .trim_start_matches("GeForce ")
+                .to_string();
+
+            Some(NvmlClient {
+                device,
+                short_name,
+                full_name,
+                get_util,
+                get_mem,
+                get_temp,
+                get_power,
+            })
+        }
+    }
+
+    pub fn query() -> Option<Value> {
+        static CLIENT: OnceLock<Option<NvmlClient>> = OnceLock::new();
+        let c = CLIENT.get_or_init(load_client).as_ref()?;
+
+        unsafe {
+            let mut util = NvmlUtilization { gpu: 0, memory: 0 };
+            let mut mem = NvmlMemory {
+                total: 0,
+                free: 0,
+                used: 0,
+            };
+            let mut temp_c: u32 = 0;
+            let mut power_mw: u32 = 0;
+
+            let _ = (c.get_util)(c.device, &mut util);
+            let _ = (c.get_mem)(c.device, &mut mem);
+            let _ = (c.get_temp)(c.device, 0, &mut temp_c);
+            let power_w = if let Some(fp) = c.get_power {
+                if fp(c.device, &mut power_mw) == 0 {
+                    (power_mw as f32 / 100.0).round() / 10.0
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+
+            let mem_used_mb = (mem.used as f64 / 1_048_576.0).round();
+            let mem_total_mb = (mem.total as f64 / 1_048_576.0).round();
+            let mem_pct = if mem_total_mb > 0.0 {
+                ((mem_used_mb / mem_total_mb) * 100.0).round()
+            } else {
+                0.0
+            };
+
+            Some(json!({
+                "name": c.short_name,
+                "full_name": c.full_name,
+                "util_percent": util.gpu,
+                "mem_used_mb": mem_used_mb,
+                "mem_total_mb": mem_total_mb,
+                "mem_percent": mem_pct,
+                "temp_c": temp_c,
+                "power_w": power_w,
+            }))
+        }
+    }
+}
+
 pub fn execute_gpu_stats() -> Result<Value, String> {
+    #[cfg(windows)]
+    if let Some(val) = nvml::query() {
+        return Ok(val);
+    }
+
     let mut cmd = Command::new("nvidia-smi");
     cmd.args([
         "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",

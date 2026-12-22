@@ -188,8 +188,17 @@
       maskTimer = setTimeout(() => refreshMask(0), 60);
     });
 
+    let isVisible = true;
+    window.addEventListener('deskforge:visibility', (e) => {
+      const next = !(e.detail && e.detail.visible === false);
+      if (next !== isVisible) {
+        isVisible = next;
+        if (isVisible) updateClock();
+      }
+    });
+
     updateClock();
-    setInterval(updateClock, 1000);
+    setInterval(() => { if (isVisible) updateClock(); }, 1000);
 
     (async () => {
       try {

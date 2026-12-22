@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::f32::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const NUM_BANDS: usize = 32;
@@ -24,6 +25,7 @@ impl Default for AudioSnapshot {
 
 pub struct AudioService {
     latest: Arc<Mutex<AudioSnapshot>>,
+    paused: Arc<AtomicBool>,
 }
 
 pub type SharedAudioService = Arc<AudioService>;
@@ -31,16 +33,22 @@ pub type SharedAudioService = Arc<AudioService>;
 impl AudioService {
     pub fn start() -> SharedAudioService {
         let latest = Arc::new(Mutex::new(AudioSnapshot::default()));
+        let paused = Arc::new(AtomicBool::new(false));
 
         #[cfg(windows)]
         {
             let latest_bg = latest.clone();
+            let paused_bg = paused.clone();
             std::thread::spawn(move || {
-                run_wasapi_loopback(latest_bg);
+                run_wasapi_loopback(latest_bg, paused_bg);
             });
         }
 
-        Arc::new(Self { latest })
+        Arc::new(Self { latest, paused })
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> AudioSnapshot {
@@ -145,7 +153,7 @@ fn compute_bands(samples: &[f32; FFT_SIZE], sample_rate: u32) -> (f32, [f32; NUM
 }
 
 #[cfg(windows)]
-fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>) {
+fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool>) {
     use std::time::Duration;
     use windows::Win32::Media::Audio::{
         AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -163,7 +171,11 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>) {
     }
 
     loop {
-        if let Err(_e) = capture_session(&latest) {
+        if paused.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
+        if let Err(_e) = capture_session(&latest, &paused) {
             // Decay gently to silence and retry (e.g., if user switched headphones/output device)
             if let Ok(mut guard) = latest.lock() {
                 guard.active = false;
@@ -176,7 +188,10 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>) {
         }
     }
 
-    fn capture_session(latest: &Arc<Mutex<AudioSnapshot>>) -> windows::core::Result<()> {
+    fn capture_session(
+        latest: &Arc<Mutex<AudioSnapshot>>,
+        paused: &Arc<AtomicBool>,
+    ) -> windows::core::Result<()> {
         unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -223,7 +238,30 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>) {
             let mut silent_ticks = 0u32;
 
             loop {
-                std::thread::sleep(Duration::from_millis(16));
+                if paused.load(Ordering::Relaxed) {
+                    // Drain any queued packets cheaply and sleep longer while widgets are occluded
+                    while let Ok(pkt_len) = capture.GetNextPacketSize() {
+                        if pkt_len == 0 {
+                            break;
+                        }
+                        let mut data_ptr = std::ptr::null_mut();
+                        let mut num_frames = 0u32;
+                        let mut flags = 0u32;
+                        if capture
+                            .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
+                            .is_ok()
+                        {
+                            let _ = capture.ReleaseBuffer(num_frames);
+                        } else {
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+
+                let sleep_ms = if silent_ticks >= 30 { 120 } else { 16 };
+                std::thread::sleep(Duration::from_millis(sleep_ms));
 
                 let mut got_audio = false;
                 loop {

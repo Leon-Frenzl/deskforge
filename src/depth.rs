@@ -7,6 +7,7 @@ use ort::session::Session;
 use ort::value::Tensor;
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -54,6 +55,7 @@ struct CachedMask {
 
 pub struct DepthService {
     models_dir: PathBuf,
+    cache_dir: PathBuf,
     wp_cache: Option<CachedWallpaper>,
     ai_saliency_cache: Option<CachedSaliency>,
     mask_cache: Option<CachedMask>,
@@ -66,10 +68,93 @@ impl DepthService {
     pub fn new(app_root: &Path) -> Self {
         Self {
             models_dir: app_root.join("models"),
+            cache_dir: app_root.join("cache"),
             wp_cache: None,
             ai_saliency_cache: None,
             mask_cache: None,
             onnx_env: None,
+        }
+    }
+
+    fn disk_cache_paths(&self, wp_key: &str, sw: u32, sh: u32) -> (PathBuf, PathBuf) {
+        let mut h = DefaultHasher::new();
+        "depth_v1".hash(&mut h);
+        wp_key.hash(&mut h);
+        sw.hash(&mut h);
+        sh.hash(&mut h);
+        let tag = format!("depth_v1_{:016x}", h.finish());
+        (
+            self.cache_dir.join(format!("{}.alpha.png", tag)),
+            self.cache_dir.join(format!("{}.fg.png", tag)),
+        )
+    }
+
+    fn load_saliency_disk_cache(
+        &self,
+        wp_key: &str,
+        sw: u32,
+        sh: u32,
+    ) -> Option<(RgbaImage, GrayImage)> {
+        let (alpha_path, fg_path) = self.disk_cache_paths(wp_key, sw, sh);
+        if !alpha_path.is_file() || !fg_path.is_file() {
+            return None;
+        }
+        let alpha = image::open(&alpha_path).ok()?.to_luma8();
+        let fg = image::open(&fg_path).ok()?.to_rgba8();
+        if alpha.dimensions() != (sw, sh) || fg.dimensions() != (sw, sh) {
+            return None;
+        }
+        Some((fg, alpha))
+    }
+
+    fn save_saliency_disk_cache(
+        &self,
+        wp_key: &str,
+        sw: u32,
+        sh: u32,
+        fg: &RgbaImage,
+        alpha: &GrayImage,
+    ) {
+        if std::fs::create_dir_all(&self.cache_dir).is_err() {
+            return;
+        }
+        let (alpha_path, fg_path) = self.disk_cache_paths(wp_key, sw, sh);
+        let alpha_tmp = alpha_path.with_extension("png.part");
+        let fg_tmp = fg_path.with_extension("png.part");
+        if alpha.save_with_format(&alpha_tmp, ImageFormat::Png).is_ok()
+            && fg.save_with_format(&fg_tmp, ImageFormat::Png).is_ok()
+        {
+            let _ = std::fs::rename(&alpha_tmp, &alpha_path);
+            let _ = std::fs::rename(&fg_tmp, &fg_path);
+        } else {
+            let _ = std::fs::remove_file(&alpha_tmp);
+            let _ = std::fs::remove_file(&fg_tmp);
+        }
+        // Prune old cache pairs beyond 4 most recent wallpapers
+        if let Ok(entries) = std::fs::read_dir(&self.cache_dir) {
+            let mut alphas: Vec<(SystemTime, PathBuf)> = entries
+                .flatten()
+                .filter_map(|e| {
+                    let p = e.path();
+                    let name = p.file_name()?.to_str()?;
+                    if name.starts_with("depth_v1_") && name.ends_with(".alpha.png") {
+                        let mtime = e.metadata().ok()?.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                        Some((mtime, p))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if alphas.len() > 4 {
+                alphas.sort_by(|a, b| b.0.cmp(&a.0));
+                for (_, old_alpha) in alphas.into_iter().skip(4) {
+                    let old_fg = old_alpha
+                        .to_string_lossy()
+                        .replace(".alpha.png", ".fg.png");
+                    let _ = std::fs::remove_file(&old_alpha);
+                    let _ = std::fs::remove_file(&old_fg);
+                }
+            }
         }
     }
 
@@ -174,10 +259,18 @@ impl DepthService {
                         .unwrap_or(true);
 
                     if saliency_needs {
-                        let wp_clone = self.wp_cache.as_ref().unwrap().image.clone();
-                        let raw_alpha = self.run_birefnet_inference(&wp_clone, sw, sh)?;
-                        let (decontaminated_fg, clean_alpha) =
-                            refine_foreground_and_alpha(&wp_clone, &raw_alpha, 8);
+                        let (decontaminated_fg, clean_alpha) = if let Some(hit) =
+                            self.load_saliency_disk_cache(&wp_key, sw, sh)
+                        {
+                            hit
+                        } else {
+                            let wp_clone = self.wp_cache.as_ref().unwrap().image.clone();
+                            let raw_alpha = self.run_birefnet_inference(&wp_clone, sw, sh)?;
+                            let (fg, alpha) =
+                                refine_foreground_and_alpha(&wp_clone, &raw_alpha, 8);
+                            self.save_saliency_disk_cache(&wp_key, sw, sh, &fg, &alpha);
+                            (fg, alpha)
+                        };
                         self.ai_saliency_cache = Some(CachedSaliency {
                             wp_key: wp_key.clone(),
                             screen_w: sw,
