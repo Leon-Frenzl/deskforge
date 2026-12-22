@@ -217,6 +217,22 @@ fn resolve_app_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn scale_apply_js(scale: f64) -> String {
+    let s = if scale.is_finite() {
+        scale.clamp(0.5, 1.5)
+    } else {
+        1.0
+    };
+    let val = if (s - 1.0).abs() < 0.005 {
+        String::new()
+    } else {
+        format!("{:.2}", s)
+    };
+    format!(
+        "(() => {{ const apply = () => {{ if (document.documentElement) document.documentElement.style.zoom = '{val}'; }}; apply(); if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', apply, {{ once: true }}); }})();"
+    )
+}
+
 fn create_widget_instance(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: EventLoopProxy<UserEvent>,
@@ -246,7 +262,12 @@ fn create_widget_instance(
     }
 
     let window = wb.build(event_loop).map_err(|e| e.to_string())?;
-    let init_script = format!("{}\n{}", WIDGET_BRIDGE_JS, theme_apply_js(active_theme));
+    let init_script = format!(
+        "{}\n{}\n{}",
+        WIDGET_BRIDGE_JS,
+        theme_apply_js(active_theme),
+        scale_apply_js(manifest.scale)
+    );
 
     let widget_id = manifest.id.clone();
     let proto_root = widgets_root.to_path_buf();
@@ -270,7 +291,8 @@ fn create_widget_instance(
         wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
     }
     let webview = wvb.build(&window).map_err(|e| e.to_string())?;
-    let _ = webview.zoom(manifest.scale.clamp(0.5, 1.5));
+    // Keep WebView2's origin-level zoom locked at 1.0 so per-widget scaling never bleeds across widgets
+    let _ = webview.zoom(1.0);
 
     #[cfg(windows)]
     let hwnd = {
@@ -458,7 +480,7 @@ fn sync_widgets(
             {
                 let (sw, sh) = manifest.scaled_size();
                 w.window.set_inner_size(LogicalSize::new(sw as f64, sh as f64));
-                let _ = w.webview.zoom(manifest.scale.clamp(0.5, 1.5));
+                let _ = w.webview.evaluate_script(&scale_apply_js(manifest.scale));
             }
             if let Ok(html) = fs::read_to_string(dir.join("index.html")) {
                 let new_hash = hash_str(&html);
@@ -1247,7 +1269,7 @@ fn main() {
                         let (sw, sh) = w.manifest.scaled_size();
                         w.window
                             .set_inner_size(LogicalSize::new(sw as f64, sh as f64));
-                        let _ = w.webview.zoom(w.manifest.scale.clamp(0.5, 1.5));
+                        let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
                         let _ = save_widget_manifest(&w.dir, &w.manifest);
                         let js = format_js_resolve(req.id, true, &json!(true));
                         let _ = w.webview.evaluate_script(&js);
@@ -1786,7 +1808,7 @@ fn main() {
                                     let (sw, sh) = w.manifest.scaled_size();
                                     w.window
                                         .set_inner_size(LogicalSize::new(sw as f64, sh as f64));
-                                    let _ = w.webview.zoom(scale);
+                                    let _ = w.webview.evaluate_script(&scale_apply_js(scale));
                                     let push = format!(
                                         "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {}, scale: {} }} }}));",
                                         w.manifest.x, w.manifest.y, scale
@@ -1815,7 +1837,7 @@ fn main() {
                                     id, w.html_hash, reload_nonce
                                 ));
                                 let _ = w.webview.load_url(&url);
-                                let _ = w.webview.zoom(w.manifest.scale.clamp(0.5, 1.5));
+                                let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
                             }
                         } else {
                             let _ = proxy.send_event(UserEvent::SyncWidgets);
