@@ -832,13 +832,19 @@ pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
             if let Some(primary) = mons.first() {
                 if let Ok(wp_path) = crate::win_desktop::get_wallpaper_for_monitor(primary) {
                     let dst_wp = ntp_dir.join("wallpaper.jpg");
-                    let needs_copy = match (
-                        std::fs::metadata(&wp_path).and_then(|m| m.modified()),
-                        std::fs::metadata(&dst_wp).and_then(|m| m.modified()),
-                    ) {
-                        (Ok(src_t), Ok(dst_t)) => src_t > dst_t,
-                        _ => true,
-                    };
+                    let sig_path = ntp_dir.join(".wallpaper.src");
+                    let cur_sig = std::fs::metadata(&wp_path)
+                        .map(|m| {
+                            format!(
+                                "{}|{}|{:?}",
+                                wp_path.display(),
+                                m.len(),
+                                m.modified().ok()
+                            )
+                        })
+                        .unwrap_or_else(|_| wp_path.display().to_string());
+                    let prev_sig = std::fs::read_to_string(&sig_path).unwrap_or_default();
+                    let needs_copy = !dst_wp.is_file() || prev_sig != cur_sig;
                     if needs_copy {
                         if let Ok(img) = image::ImageReader::open(&wp_path)
                             .and_then(|r| r.with_guessed_format())
@@ -847,6 +853,7 @@ pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
                         {
                             let resized = img.thumbnail(1920, 1080);
                             if resized.save(&dst_wp).is_ok() {
+                                let _ = std::fs::write(&sig_path, &cur_sig);
                                 has_wallpaper = true;
                             }
                         }
