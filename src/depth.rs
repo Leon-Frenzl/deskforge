@@ -155,9 +155,9 @@ impl DepthService {
                     }
                 })
                 .collect();
-            if alphas.len() > 4 {
+            if alphas.len() > 12 {
                 alphas.sort_by(|a, b| b.0.cmp(&a.0));
-                for (_, old_alpha) in alphas.into_iter().skip(4) {
+                for (_, old_alpha) in alphas.into_iter().skip(12) {
                     let old_fg = old_alpha
                         .to_string_lossy()
                         .replace(".alpha.png", ".fg.png");
@@ -246,7 +246,8 @@ impl DepthService {
                 });
             }
 
-            let wp_key = format!("{}:{:?}", wp_path.display(), mtime);
+            let wp_key = crate::profiles::hash_file_content(&wp_path)
+                .unwrap_or_else(|| format!("{}:{:?}", wp_path.display(), mtime));
             let use_ai = mode == "ai";
             let mask_key = format!(
                 "{}:{}:{}",

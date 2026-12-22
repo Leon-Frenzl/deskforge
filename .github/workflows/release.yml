@@ -1,0 +1,63 @@
+name: Release Windows x64
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package release archive & SHA256SUMS
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag.StartsWith("v")) { $tag = "v0.0.0-dev" }
+          $stage = Join-Path $env:RUNNER_TEMP "deskforge-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\release\deskforge.exe" $stage -Force
+          Get-ChildItem "target\release" -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName $stage -Force }
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "widgets") | Out-Null
+          Get-ChildItem "widgets" -Directory | ForEach-Object {
+            $wd = Join-Path (Join-Path $stage "widgets") $_.Name
+            New-Item -ItemType Directory -Force -Path $wd | Out-Null
+            Get-ChildItem $_.FullName -File | Where-Object { $_.Name -ne "data.json" } | ForEach-Object { Copy-Item $_.FullName $wd -Force }
+          }
+          foreach ($f in @("install.ps1", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg", "README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md")) {
+            if (Test-Path $f) { Copy-Item $f $stage -Force }
+          }
+          foreach ($d in @("chrome-theme", "chrome-newtab")) {
+            if (Test-Path $d) { Copy-Item $d $stage -Recurse -Force }
+          }
+          $zip = "deskforge-$tag-windows-x64.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          "$hash  $zip" | Out-File -Encoding ascii "SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            deskforge-*-windows-x64.zip
+            SHA256SUMS.txt
+          generate_release_notes: true

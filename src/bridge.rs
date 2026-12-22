@@ -43,6 +43,9 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
     isVisible: () => window.__deskforgeVisible !== false,
     getSystemStats: () => call('getSystemStats'),
     getGpuStats: () => call('getGpuStats'),
+    getPowerDevices: () => call('getPowerDevices'),
+    getActiveWindow: () => call('getActiveWindow'),
+    triggerAction: (action) => call('triggerAction', { action }),
     getMedia: () => call('getMedia'),
     mediaControl: (action) => call('mediaControl', { action }),
     mediaSeek: (seconds) => call('mediaSeek', { seconds }),
@@ -558,4 +561,103 @@ pub fn format_js_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
         if ok { "true" } else { "false" },
         encoded
     )
+}
+
+/// Queries system battery status (native Win32 `GetSystemPowerStatus`) plus connected Bluetooth
+/// device battery levels (cached 45s via PnP property `{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2`).
+pub fn execute_power_devices() -> Value {
+    use std::sync::OnceLock;
+    static BT_CACHE: OnceLock<Mutex<(Instant, Vec<Value>)>> = OnceLock::new();
+
+    #[cfg(windows)]
+    let system_power = {
+        #[repr(C)]
+        #[derive(Default)]
+        struct SystemPowerStatus {
+            ac_line_status: u8,
+            battery_flag: u8,
+            battery_life_percent: u8,
+            system_status_flag: u8,
+            battery_life_time: u32,
+            battery_full_life_time: u32,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetSystemPowerStatus(lp_status: *mut SystemPowerStatus) -> i32;
+        }
+        let mut st = SystemPowerStatus::default();
+        let ok = unsafe { GetSystemPowerStatus(&mut st) != 0 };
+        if ok && st.battery_flag != 128 && st.battery_life_percent <= 100 {
+            Some(json!({
+                "present": true,
+                "percent": st.battery_life_percent,
+                "charging": st.ac_line_status == 1,
+                "saver": st.system_status_flag == 1,
+                "remaining_mins": if st.battery_life_time == u32::MAX { Value::Null } else { json!(st.battery_life_time / 60) }
+            }))
+        } else {
+            Some(json!({
+                "present": false,
+                "ac_only": ok && st.ac_line_status == 1
+            }))
+        }
+    };
+    #[cfg(not(windows))]
+    let system_power = Some(json!({ "present": false, "ac_only": true }));
+
+    let cache = BT_CACHE.get_or_init(|| {
+        Mutex::new((
+            Instant::now() - Duration::from_secs(120),
+            Vec::new(),
+        ))
+    });
+    let bt_devices = {
+        let mut guard = cache.lock().unwrap();
+        if guard.0.elapsed() >= Duration::from_secs(45) {
+            guard.1 = query_bluetooth_batteries();
+            guard.0 = Instant::now();
+        }
+        guard.1.clone()
+    };
+
+    json!({
+        "system": system_power,
+        "bluetooth": bt_devices,
+    })
+}
+
+#[cfg(windows)]
+fn query_bluetooth_batteries() -> Vec<Value> {
+    let script = r#"
+$devs = Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | ForEach-Object {
+  $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue
+  if ($p -and $null -ne $p.Data) {
+    [PSCustomObject]@{ name = $_.FriendlyName; percent = [int]$p.Data }
+  }
+}
+if ($devs) { $devs | ConvertTo-Json -Compress } else { '[]' }
+"#;
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let Ok(out) = cmd.output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(Value::Array(arr)) => arr,
+        Ok(obj @ Value::Object(_)) => vec![obj],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(not(windows))]
+fn query_bluetooth_batteries() -> Vec<Value> {
+    Vec::new()
 }

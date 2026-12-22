@@ -410,6 +410,38 @@ pub fn get_wallpaper_for_monitor(_mon: &MonitorRect) -> Result<PathBuf, String> 
     Err("Nur unter Windows unterstützt".into())
 }
 
+/// Switches the active Windows desktop wallpaper immediately via `SPI_SETDESKWALLPAPER`.
+#[cfg(windows)]
+pub fn set_windows_wallpaper(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
+    };
+    if !path.is_file() {
+        return Err(format!("Wallpaper-Datei nicht gefunden: {}", path.display()));
+    }
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            Some(wide.as_ptr() as *mut core::ffi::c_void),
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        )
+        .map_err(|e| format!("SPI_SETDESKWALLPAPER fehlgeschlagen: {}", e))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn set_windows_wallpaper(_path: &std::path::Path) -> Result<(), String> {
+    Err("Nur unter Windows unterstützt".into())
+}
+
 #[cfg(windows)]
 static TASKBAR_HIDE_DESIRED: AtomicBool = AtomicBool::new(false);
 
@@ -1685,5 +1717,376 @@ pub fn list_installed_nerd_fonts() -> Vec<String> {
 
 #[cfg(not(windows))]
 pub fn list_installed_nerd_fonts() -> Vec<String> {
+    Vec::new()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenWindowEntry {
+    pub hwnd: isize,
+    pub title: String,
+    pub process: String,
+    pub minimized: bool,
+}
+
+#[cfg(windows)]
+fn process_name_for_pid(pid: u32) -> String {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn QueryFullProcessImageNameW(
+            h_proc: isize,
+            flags: u32,
+            exe_name: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h == 0 {
+            return String::new();
+        }
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+        let _ = CloseHandle(h);
+        if ok == 0 || len == 0 {
+            return String::new();
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        std::path::Path::new(&full)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string()
+    }
+}
+
+/// Lists all visible top-level user application windows (excluding DeskForge, tool windows,
+/// shell windows, and cloaked UWP background windows) for the Spotlight Window Switcher.
+#[cfg(windows)]
+pub fn list_open_windows() -> Vec<OpenWindowEntry> {
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmGetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            dw_attribute: u32,
+            pv_attribute: *mut core::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    const DWMWA_CLOAKED: u32 = 14;
+    let own_pid = std::process::id();
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut (u32, Vec<OpenWindowEntry>)) };
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == ctx.0 {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if (ex & WS_EX_TOOLWINDOW.0 as i32) != 0 && (ex & WS_EX_APPWINDOW.0 as i32) == 0 {
+                return BOOL(1);
+            }
+            let mut cloaked: u32 = 0;
+            if DwmGetWindowAttribute(
+                hwnd.0,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            ) == 0
+                && cloaked != 0
+            {
+                return BOOL(1);
+            }
+            let mut title_buf = [0u16; 256];
+            let tlen = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(hwnd, &mut title_buf);
+            if tlen <= 0 {
+                return BOOL(1);
+            }
+            let title = String::from_utf16_lossy(&title_buf[..tlen as usize])
+                .trim()
+                .to_string();
+            if title.is_empty() || title == "Program Manager" {
+                return BOOL(1);
+            }
+            let mut cls_buf = [0u16; 128];
+            let clen =
+                windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut cls_buf);
+            if clen > 0 {
+                let cls = String::from_utf16_lossy(&cls_buf[..clen as usize]);
+                if matches!(
+                    cls.as_str(),
+                    "Progman"
+                        | "WorkerW"
+                        | "Shell_TrayWnd"
+                        | "Shell_SecondaryTrayWnd"
+                        | "Windows.UI.Core.CoreWindow"
+                        | "ApplicationManager_DesktopShellWindow"
+                ) {
+                    return BOOL(1);
+                }
+            }
+            let process = process_name_for_pid(pid);
+            ctx.1.push(OpenWindowEntry {
+                hwnd: hwnd.0 as isize,
+                title,
+                process,
+                minimized: IsIconic(hwnd).as_bool(),
+            });
+        }
+        BOOL(1)
+    }
+
+    let mut ctx = (own_pid, Vec::new());
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_cb),
+            LPARAM(&mut ctx as *mut (u32, Vec<OpenWindowEntry>) as isize),
+        );
+    }
+    ctx.1
+}
+
+#[cfg(not(windows))]
+pub fn list_open_windows() -> Vec<OpenWindowEntry> {
+    Vec::new()
+}
+
+/// Restores (if minimized) and focuses a top-level application window by its HWND.
+#[cfg(windows)]
+pub fn focus_open_window(hwnd_raw: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::SW_RESTORE;
+    if hwnd_raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return false;
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        force_foreground_window(hwnd_raw);
+    }
+    true
+}
+
+#[cfg(not(windows))]
+pub fn focus_open_window(_hwnd_raw: isize) -> bool {
+    false
+}
+
+/// Returns the active foreground window's title & process name (ignoring DeskForge itself)
+/// for the minimalist Status Pill widget.
+#[cfg(windows)]
+pub fn active_window_info() -> Option<(String, String)> {
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+    if pid == 0 || pid == std::process::id() {
+        return None;
+    }
+    let mut buf = [0u16; 256];
+    let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(fg, &mut buf) };
+    if len <= 0 {
+        return None;
+    }
+    let title = String::from_utf16_lossy(&buf[..len as usize]).trim().to_string();
+    if title.is_empty() || title == "Program Manager" {
+        return None;
+    }
+    Some((title, process_name_for_pid(pid)))
+}
+
+#[cfg(not(windows))]
+pub fn active_window_info() -> Option<(String, String)> {
+    None
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClipboardEntry {
+    pub id: u64,
+    pub text: String,
+    pub preview: String,
+    pub chars: usize,
+}
+
+#[cfg(windows)]
+static CLIPBOARD_HISTORY: OnceLock<Mutex<Vec<ClipboardEntry>>> = OnceLock::new();
+
+#[cfg(windows)]
+fn clipboard_store() -> &'static Mutex<Vec<ClipboardEntry>> {
+    CLIPBOARD_HISTORY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+#[cfg(windows)]
+fn read_clipboard_unicode_text() -> Option<String> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(hwnd: *mut core::ffi::c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn GetClipboardData(format: u32) -> *mut core::ffi::c_void;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalLock(hmem: *mut core::ffi::c_void) -> *mut u16;
+        fn GlobalUnlock(hmem: *mut core::ffi::c_void) -> i32;
+        fn GlobalSize(hmem: *mut core::ffi::c_void) -> usize;
+    }
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(core::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let result = if !handle.is_null() {
+            let max_u16 = (GlobalSize(handle) / 2).min(16_384);
+            let ptr = GlobalLock(handle) as *const u16;
+            let text = if !ptr.is_null() && max_u16 > 0 {
+                let slice = core::slice::from_raw_parts(ptr, max_u16);
+                let len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+                Some(String::from_utf16_lossy(&slice[..len]))
+            } else {
+                None
+            };
+            let _ = GlobalUnlock(handle);
+            text
+        } else {
+            None
+        };
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// Copies UTF-8 text into the Windows clipboard cleanly (`CF_UNICODETEXT`).
+#[cfg(windows)]
+pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(hwnd: *mut core::ffi::c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+        fn GlobalLock(hmem: *mut core::ffi::c_void) -> *mut u16;
+        fn GlobalUnlock(hmem: *mut core::ffi::c_void) -> i32;
+        fn GlobalFree(hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+    const CF_UNICODETEXT: u32 = 13;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let byte_len = wide.len() * 2;
+    unsafe {
+        if OpenClipboard(core::ptr::null_mut()) == 0 {
+            return Err("Zwischenablage ist aktuell belegt".into());
+        }
+        let _ = EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if hmem.is_null() {
+            let _ = CloseClipboard();
+            return Err("Speicherallokation für Zwischenablage fehlgeschlagen".into());
+        }
+        let dst = GlobalLock(hmem);
+        if dst.is_null() {
+            let _ = GlobalFree(hmem);
+            let _ = CloseClipboard();
+            return Err("GlobalLock fehlgeschlagen".into());
+        }
+        core::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
+        let _ = GlobalUnlock(hmem);
+        if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+            let _ = GlobalFree(hmem);
+            let _ = CloseClipboard();
+            return Err("SetClipboardData fehlgeschlagen".into());
+        }
+        let _ = CloseClipboard();
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn set_clipboard_text(_text: &str) -> Result<(), String> {
+    Err("Nur unter Windows unterstützt".into())
+}
+
+/// Starts a zero-overhead in-memory clipboard history watcher (last 30 unique text snippets,
+/// never written to disk) using `GetClipboardSequenceNumber()`.
+#[cfg(windows)]
+pub fn start_clipboard_watcher() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetClipboardSequenceNumber() -> u32;
+    }
+    std::thread::spawn(|| {
+        let mut last_seq = 0u32;
+        let mut next_id = 1u64;
+        loop {
+            let seq = unsafe { GetClipboardSequenceNumber() };
+            if seq != last_seq {
+                last_seq = seq;
+                if let Some(raw) = read_clipboard_unicode_text() {
+                    let trimmed = raw.trim();
+                    if !trimmed.is_empty() && trimmed.len() <= 32_768 {
+                        let preview_one_line: String = trimmed
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .chars()
+                            .take(120)
+                            .collect();
+                        let chars = trimmed.chars().count();
+                        if let Ok(mut list) = clipboard_store().lock() {
+                            list.retain(|e| e.text != raw);
+                            list.insert(
+                                0,
+                                ClipboardEntry {
+                                    id: next_id,
+                                    text: raw,
+                                    preview: preview_one_line,
+                                    chars,
+                                },
+                            );
+                            next_id = next_id.wrapping_add(1);
+                            if list.len() > 30 {
+                                list.truncate(30);
+                            }
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(550));
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_clipboard_watcher() {}
+
+#[cfg(windows)]
+pub fn list_clipboard_history() -> Vec<ClipboardEntry> {
+    clipboard_store()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+#[cfg(not(windows))]
+pub fn list_clipboard_history() -> Vec<ClipboardEntry> {
     Vec::new()
 }

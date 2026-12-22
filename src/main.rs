@@ -8,6 +8,7 @@ mod depth;
 mod launcher_ui;
 mod layout;
 mod media;
+mod profiles;
 mod spotlight_ui;
 mod theme;
 mod watcher;
@@ -20,8 +21,8 @@ use crate::audio::{AudioService, SharedAudioService};
 use crate::depth::{DepthMaskSnapshot, DepthMaskStore, DepthService, SharedDepthService};
 use crate::bridge::{
     IpcRequest, SharedSystemCollector, SystemCollector, WIDGET_BRIDGE_JS, execute_gpu_stats,
-    execute_http_get, execute_shell_command, format_js_resolve, read_storage_map,
-    write_storage_map,
+    execute_http_get, execute_power_devices, execute_shell_command, format_js_resolve,
+    read_storage_map, write_storage_map,
 };
 use crate::config::{
     AppConfig, WidgetManifest, discover_widgets, is_valid_widget_id, load_widget_manifest,
@@ -44,7 +45,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder, WindowId};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
-use wry::{WebContext, WebView, WebViewBuilder};
+use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 #[cfg(windows)]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -139,12 +140,15 @@ fn deskforge_url(path: &str) -> String {
 #[derive(Debug)]
 enum UserEvent {
     SyncWidgets,
+    ReloadAllWidgets,
+    WidgetPageLoaded(String),
     ToggleLauncher,
     ToggleSpotlight,
     OpenSpotlight,
     CloseSpotlight,
     ToggleTaskbar,
     TogglePeek,
+    ToggleEditMode,
     DragEnded(isize),
     MonitorOcclusionChanged(HashMap<usize, bool>),
     WallpaperChanged,
@@ -241,6 +245,33 @@ fn sanitize_font_family(raw: &str) -> String {
         .to_string()
 }
 
+fn edit_mode_apply_js(active: bool, label: &str) -> String {
+    let label_json = serde_json::to_string(label).unwrap_or_else(|_| "\"Widget\"".to_string());
+    format!(
+        r#"(() => {{
+  const active = {active};
+  const label = {label_json};
+  let el = document.getElementById('__df_edit_overlay');
+  if (active) {{
+    if (!el) {{
+      el = document.createElement('div');
+      el.id = '__df_edit_overlay';
+      el.setAttribute('data-deskforge-drag', '');
+      el.style.cssText = 'position:fixed;inset:0;z-index:999999;pointer-events:auto;cursor:grab;border:1.5px dashed var(--df-accent,#7dd3fc);border-radius:10px;background:rgba(125,211,252,0.06);box-sizing:border-box;';
+      const pill = document.createElement('div');
+      pill.style.cssText = 'position:absolute;top:6px;left:8px;padding:2px 7px;border-radius:5px;background:rgba(12,14,18,0.82);color:#f4f6fa;border:1px solid rgba(255,255,255,0.18);font:700 9px/1.4 "Space Mono",Consolas,monospace;letter-spacing:0.8px;text-transform:uppercase;pointer-events:none;';
+      pill.textContent = label + ' · DRAG';
+      el.appendChild(pill);
+      document.body.appendChild(el);
+    }}
+  }} else if (el) {{
+    el.remove();
+  }}
+  window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active }} }}));
+}})();"#
+    )
+}
+
 fn font_apply_js(font_family: &str) -> String {
     let clean = sanitize_font_family(font_family);
     if clean.is_empty() {
@@ -311,6 +342,8 @@ fn create_widget_instance(
     );
 
     let widget_id = manifest.id.clone();
+    let wid_load = manifest.id.clone();
+    let proxy_load = proxy.clone();
     let proto_root = widgets_root.to_path_buf();
     let url = deskforge_url(&format!("/widgets/{}/index.html?v={}", manifest.id, html_hash));
     let mut wvb = WebViewBuilder::with_web_context(web_context)
@@ -321,6 +354,11 @@ fn create_widget_instance(
             serve_deskforge_protocol(&proto_root, req)
         })
         .with_url(&url)
+        .with_on_page_load_handler(move |event, _url| {
+            if matches!(event, PageLoadEvent::Finished) {
+                let _ = proxy_load.send_event(UserEvent::WidgetPageLoaded(wid_load.clone()));
+            }
+        })
         .with_ipc_handler(move |req| {
             let _ = proxy.send_event(UserEvent::WidgetIpc {
                 widget_id: widget_id.clone(),
@@ -517,40 +555,48 @@ fn sync_widgets(
     // Add new or update existing widgets
     for (id, (dir, manifest)) in wanted {
         if let Some(w) = active.get_mut(&id) {
-            if w.manifest.x != manifest.x || w.manifest.y != manifest.y {
+            let moved = w.manifest.x != manifest.x || w.manifest.y != manifest.y;
+            let resized = w.manifest.width != manifest.width
+                || w.manifest.height != manifest.height
+                || (w.manifest.scale - manifest.scale).abs() > 0.001;
+            if moved {
                 w.window
                     .set_outer_position(PhysicalPosition::new(manifest.x, manifest.y));
             }
-            if w.manifest.width != manifest.width
-                || w.manifest.height != manifest.height
-                || (w.manifest.scale - manifest.scale).abs() > 0.001
-            {
+            if resized {
                 let (sw, sh) = manifest.scaled_size();
                 w.window.set_inner_size(LogicalSize::new(sw as f64, sh as f64));
                 let _ = w.webview.evaluate_script(&scale_apply_js(manifest.scale));
+            }
+            if moved || resized {
+                if active_theme.id == "wallpaper" {
+                    let (sw, sh) = manifest.scaled_size();
+                    let mon = win_desktop::monitor_for_rect(manifest.x, manifest.y, sw, sh);
+                    let eff = resolve_widget_palette(
+                        active_theme,
+                        &id,
+                        manifest.x,
+                        manifest.y,
+                        sw,
+                        sh,
+                        &mon,
+                        &mut wp_cache,
+                    );
+                    let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
+                }
+                if id == "clock-glass" {
+                    let js = format!(
+                        "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {} }} }}));",
+                        manifest.x, manifest.y
+                    );
+                    let _ = w.webview.evaluate_script(&js);
+                }
             }
             if let Ok(html) = fs::read_to_string(dir.join("index.html")) {
                 let new_hash = hash_str(&html);
                 if new_hash != w.html_hash {
                     let url = deskforge_url(&format!("/widgets/{}/index.html?v={}", id, new_hash));
                     let _ = w.webview.load_url(&url);
-                    let mon = win_desktop::monitor_for_rect(
-                        manifest.x,
-                        manifest.y,
-                        manifest.width,
-                        manifest.height,
-                    );
-                    let eff = resolve_widget_palette(
-                        active_theme,
-                        &id,
-                        manifest.x,
-                        manifest.y,
-                        manifest.width,
-                        manifest.height,
-                        &mon,
-                        &mut wp_cache,
-                    );
-                    let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
                     w.html_hash = new_hash;
                 }
             }
@@ -687,6 +733,7 @@ fn main() {
         win_desktop::set_taskbar_visible(false);
     }
     win_desktop::start_taskbar_watchdog();
+    win_desktop::start_clipboard_watcher();
     {
         let proxy_open = proxy.clone();
         win_desktop::start_f24_win_chord_hook(move || {
@@ -704,20 +751,23 @@ fn main() {
 
     // Tray icon + menu
     let tray_menu = Menu::new();
-    let item_spotlight = MenuItem::new("App-Launcher (Alt+Space)", true, None);
+    let item_spotlight = MenuItem::new("App-Launcher (Win / Alt+Space)", true, None);
     let item_peek = MenuItem::new("Desktop-Peek (Alt+D)", true, None);
+    let item_edit = MenuItem::new("Edit-Modus umschalten (Ctrl+Alt+E)", true, None);
     let item_launcher = MenuItem::new("DeskForge Studio & Design (Ctrl+Alt+W)", true, None);
     let item_taskbar = MenuItem::new("Windows-Taskbar ein-/ausblenden", true, None);
     let item_reload = MenuItem::new("Alle Widgets neu laden", true, None);
     let item_quit = MenuItem::new("Beenden (Taskbar wiederherstellen)", true, None);
     let id_spotlight = item_spotlight.id().clone();
     let id_peek = item_peek.id().clone();
+    let id_edit = item_edit.id().clone();
     let id_launcher = item_launcher.id().clone();
     let id_taskbar = item_taskbar.id().clone();
     let id_reload = item_reload.id().clone();
     let id_quit = item_quit.id().clone();
     let _ = tray_menu.append(&item_spotlight);
     let _ = tray_menu.append(&item_peek);
+    let _ = tray_menu.append(&item_edit);
     let _ = tray_menu.append(&item_launcher);
     let _ = tray_menu.append(&item_taskbar);
     let _ = tray_menu.append(&item_reload);
@@ -737,12 +787,14 @@ fn main() {
                 let _ = proxy_menu.send_event(UserEvent::ToggleSpotlight);
             } else if event.id == id_peek {
                 let _ = proxy_menu.send_event(UserEvent::TogglePeek);
+            } else if event.id == id_edit {
+                let _ = proxy_menu.send_event(UserEvent::ToggleEditMode);
             } else if event.id == id_launcher {
                 let _ = proxy_menu.send_event(UserEvent::ToggleLauncher);
             } else if event.id == id_taskbar {
                 let _ = proxy_menu.send_event(UserEvent::ToggleTaskbar);
             } else if event.id == id_reload {
-                let _ = proxy_menu.send_event(UserEvent::SyncWidgets);
+                let _ = proxy_menu.send_event(UserEvent::ReloadAllWidgets);
             } else if event.id == id_quit {
                 let _ = proxy_menu.send_event(UserEvent::Quit);
             }
@@ -763,6 +815,7 @@ fn main() {
     // unregistered while Spotlight is closed so the F24 chord hook handles Win solo + Win+<key> shortcuts.
     let hotkey_manager = GlobalHotKeyManager::new().ok();
     let launcher_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyW);
+    let edit_mode_hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyE);
     let spotlight_hotkey = HotKey::new(Some(Modifiers::ALT), Code::Space);
     let spotlight_fallback_hotkey =
         HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
@@ -776,6 +829,9 @@ fn main() {
     if let Some(ref mgr) = hotkey_manager {
         if let Err(e) = mgr.register(launcher_hotkey) {
             eprintln!("[deskforge] could not register Ctrl+Alt+W hotkey: {}", e);
+        }
+        if let Err(e) = mgr.register(edit_mode_hotkey) {
+            eprintln!("[deskforge] could not register Ctrl+Alt+E hotkey: {}", e);
         }
         if let Err(e) = mgr.register(spotlight_hotkey) {
             eprintln!(
@@ -803,12 +859,15 @@ fn main() {
     {
         let proxy_hk = proxy.clone();
         let hk_id = launcher_hotkey.id();
+        let edit_hk_id = edit_mode_hotkey.id();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
             if event.state != HotKeyState::Pressed {
                 return;
             }
             if event.id == hk_id {
                 let _ = proxy_hk.send_event(UserEvent::ToggleLauncher);
+            } else if event.id == edit_hk_id {
+                let _ = proxy_hk.send_event(UserEvent::ToggleEditMode);
             } else if event.id == active_spotlight_hk_id {
                 let _ = proxy_hk.send_event(UserEvent::ToggleSpotlight);
             } else if event.id == f24_close_hk_id {
@@ -859,6 +918,7 @@ fn main() {
     let mut active_widgets: HashMap<String, ActiveWidget> = HashMap::new();
     let mut window_to_widget: HashMap<WindowId, String> = HashMap::new();
     let mut reload_nonce: u64 = 1;
+    let mut edit_mode = false;
     let mut monitor_occluded: HashMap<usize, bool> = HashMap::new();
 
     // Event-driven occlusion hook (SetWinEventHook) + zero-CPU wallpaper watcher (RegNotifyChangeKeyValue)
@@ -875,8 +935,17 @@ fn main() {
         });
     }
 
-    // Initial discovery
+    // Initial discovery (auto-apply matching local wallpaper profile if enabled)
     {
+        let should_auto = app_config.lock().unwrap().auto_wallpaper_profiles;
+        if should_auto {
+            if let Some(wp_id) = profiles::current_wallpaper_id() {
+                if let Some(prof) = profiles::load_profile(&app_root, &wp_id) {
+                    let mut cfg = app_config.lock().unwrap();
+                    let _ = profiles::apply_profile_to_disk(&app_root, &widgets_root, &mut cfg, &prof);
+                }
+            }
+        }
         let (palette, font) = {
             let cfg = app_config.lock().unwrap();
             (resolve_theme(&cfg.theme), cfg.font_family.clone())
@@ -913,6 +982,19 @@ fn main() {
                 let next_occ = win_desktop::monitor_occlusion_map();
                 let _ = proxy.send_event(UserEvent::MonitorOcclusionChanged(next_occ));
             }
+            Event::UserEvent(UserEvent::ToggleEditMode) => {
+                edit_mode = !edit_mode;
+                for w in active_widgets.values() {
+                    let _ = w
+                        .webview
+                        .evaluate_script(&edit_mode_apply_js(edit_mode, &w.manifest.name));
+                }
+                if launcher_visible {
+                    if let Some((_, ref lwv)) = launcher_instance {
+                        let _ = lwv.evaluate_script("loadDesign && loadDesign();");
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::MonitorOcclusionChanged(next_occ)) => {
                 for w in active_widgets.values() {
                     #[cfg(windows)]
@@ -944,8 +1026,62 @@ fn main() {
                 audio_service.set_paused(!media_visible);
             }
             Event::UserEvent(UserEvent::WallpaperChanged) => {
-                let theme_id = app_config.lock().unwrap().theme.clone();
+                // If auto-profiles are enabled and a local profile exists for the new wallpaper,
+                // restore its theme, font, widget layout/positions, and widget data.json automatically.
+                let mut applied_widget_data: Vec<(String, serde_json::Map<String, Value>)> =
+                    Vec::new();
+                let mut applied_profile = false;
+                let auto_profiles = app_config.lock().unwrap().auto_wallpaper_profiles;
+                if auto_profiles {
+                    if let Some(wp_id) = profiles::current_wallpaper_id() {
+                        if let Some(prof) = profiles::load_profile(&app_root, &wp_id) {
+                            let mut cfg = app_config.lock().unwrap();
+                            if let Ok(data_list) = profiles::apply_profile_to_disk(
+                                &app_root,
+                                &widgets_root,
+                                &mut cfg,
+                                &prof,
+                            ) {
+                                applied_widget_data = data_list;
+                                applied_profile = true;
+                            }
+                        }
+                    }
+                }
+
+                let (theme_id, font_family) = {
+                    let cfg = app_config.lock().unwrap();
+                    (cfg.theme.clone(), cfg.font_family.clone())
+                };
                 let palette = resolve_theme(&theme_id);
+                if applied_profile {
+                    sync_widgets(
+                        event_loop_target,
+                        &proxy,
+                        &mut web_context,
+                        &widgets_root,
+                        &palette,
+                        &font_family,
+                        &mut active_widgets,
+                        &mut window_to_widget,
+                    );
+                    let fjs = font_apply_js(&font_family);
+                    let _ = spotlight_webview.evaluate_script(&fjs);
+                    for w in active_widgets.values() {
+                        let _ = w.webview.evaluate_script(&fjs);
+                    }
+                    for (wid, data_map) in applied_widget_data {
+                        if let Some(w) = active_widgets.get(&wid) {
+                            let encoded = serde_json::to_string(&data_map)
+                                .unwrap_or_else(|_| "{}".to_string());
+                            let push_js = format!(
+                                "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                encoded
+                            );
+                            let _ = w.webview.evaluate_script(&push_js);
+                        }
+                    }
+                }
                 theme::sync_chrome_theme(&app_root, &palette);
                 #[cfg(windows)]
                 win_desktop::set_glass_blur_tone(
@@ -984,6 +1120,11 @@ fn main() {
                         let _ = w.webview.evaluate_script(
                             "window.dispatchEvent(new CustomEvent('deskforge:wallpaper-changed'));",
                         );
+                    }
+                }
+                if launcher_visible {
+                    if let Some((_, ref lwv)) = launcher_instance {
+                        let _ = lwv.evaluate_script("loadDesign && loadDesign();");
                     }
                 }
             }
@@ -1099,11 +1240,92 @@ fn main() {
                     "listApps" => {
                         let hide_taskbar = app_config.lock().unwrap().hide_taskbar;
                         let items = app_index.lock().unwrap().list().to_vec();
+                        let windows = win_desktop::list_open_windows();
+                        let clipboard = win_desktop::list_clipboard_history();
+                        let wp_profiles = profiles::list_profiles(&app_root);
                         let payload = json!({
                             "items": items,
+                            "windows": windows,
+                            "clipboard": clipboard,
+                            "profiles": wp_profiles,
                             "hide_taskbar": hide_taskbar,
                         });
                         let js = format_spotlight_resolve(req.id, true, &payload);
+                        let _ = spotlight_webview.evaluate_script(&js);
+                    }
+                    "focusWindow" => {
+                        let hwnd = req.params["hwnd"].as_i64().unwrap_or(0) as isize;
+                        let _ = proxy.send_event(UserEvent::CloseSpotlight);
+                        let ok = win_desktop::focus_open_window(hwnd);
+                        let js = format_spotlight_resolve(req.id, true, &json!({ "ok": ok }));
+                        let _ = spotlight_webview.evaluate_script(&js);
+                    }
+                    "copyClipboard" => {
+                        let text = req.params["text"].as_str().unwrap_or("");
+                        let res = win_desktop::set_clipboard_text(text);
+                        let js = match res {
+                            Ok(()) => format_spotlight_resolve(req.id, true, &json!(true)),
+                            Err(e) => format_spotlight_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = spotlight_webview.evaluate_script(&js);
+                    }
+                    "switchWallpaperProfile" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let _ = proxy.send_event(UserEvent::CloseSpotlight);
+                        let ok = if let Some(prof) = profiles::load_profile(&app_root, id) {
+                            let _ = profiles::switch_wallpaper_for_profile(&app_root, id);
+                            let applied = {
+                                let mut cfg = app_config.lock().unwrap();
+                                profiles::apply_profile_to_disk(&app_root, &widgets_root, &mut cfg, &prof)
+                            };
+                            if let Ok(data_list) = applied {
+                                let (theme_id, font_family) = {
+                                    let cfg = app_config.lock().unwrap();
+                                    (cfg.theme.clone(), cfg.font_family.clone())
+                                };
+                                let palette = resolve_theme(&theme_id);
+                                sync_widgets(
+                                    event_loop_target,
+                                    &proxy,
+                                    &mut web_context,
+                                    &widgets_root,
+                                    &palette,
+                                    &font_family,
+                                    &mut active_widgets,
+                                    &mut window_to_widget,
+                                );
+                                broadcast_theme(&active_widgets, &palette);
+                                let fjs = font_apply_js(&font_family);
+                                let _ = spotlight_webview.evaluate_script(&fjs);
+                                let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                                #[cfg(windows)]
+                                win_desktop::set_glass_blur_tone(
+                                    spotlight_window.hwnd(),
+                                    theme::is_light_palette(&palette),
+                                );
+                                theme::sync_chrome_theme(&app_root, &palette);
+                                for w in active_widgets.values() {
+                                    let _ = w.webview.evaluate_script(&fjs);
+                                }
+                                for (wid, data_map) in data_list {
+                                    if let Some(w) = active_widgets.get(&wid) {
+                                        let encoded = serde_json::to_string(&data_map)
+                                            .unwrap_or_else(|_| "{}".to_string());
+                                        let push_js = format!(
+                                            "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                            encoded
+                                        );
+                                        let _ = w.webview.evaluate_script(&push_js);
+                                    }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        let js = format_spotlight_resolve(req.id, true, &json!({ "ok": ok }));
                         let _ = spotlight_webview.evaluate_script(&js);
                     }
                     "openExternal" => {
@@ -1224,14 +1446,116 @@ fn main() {
                     &mut window_to_widget,
                 );
             }
+            Event::UserEvent(UserEvent::ReloadAllWidgets) => {
+                let (palette, font) = {
+                    let cfg = app_config.lock().unwrap();
+                    (resolve_theme(&cfg.theme), cfg.font_family.clone())
+                };
+                sync_widgets(
+                    event_loop_target,
+                    &proxy,
+                    &mut web_context,
+                    &widgets_root,
+                    &palette,
+                    &font,
+                    &mut active_widgets,
+                    &mut window_to_widget,
+                );
+                for (id, w) in active_widgets.iter_mut() {
+                    if let Ok(html) = fs::read_to_string(w.dir.join("index.html")) {
+                        w.html_hash = hash_str(&html);
+                    }
+                    reload_nonce = reload_nonce.wrapping_add(1);
+                    let url = deskforge_url(&format!(
+                        "/widgets/{}/index.html?v={}&r={}",
+                        id, w.html_hash, reload_nonce
+                    ));
+                    let _ = w.webview.load_url(&url);
+                }
+                theme::sync_chrome_theme(&app_root, &palette);
+                #[cfg(windows)]
+                win_desktop::set_glass_blur_tone(
+                    spotlight_window.hwnd(),
+                    theme::is_light_palette(&palette),
+                );
+                let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                let _ = spotlight_webview.evaluate_script(&font_apply_js(&font));
+            }
+            Event::UserEvent(UserEvent::WidgetPageLoaded(widget_id)) => {
+                if let Some(w) = active_widgets.get(&widget_id) {
+                    let (palette, font) = {
+                        let cfg = app_config.lock().unwrap();
+                        (resolve_theme(&cfg.theme), cfg.font_family.clone())
+                    };
+                    let pos = w
+                        .window
+                        .outer_position()
+                        .unwrap_or(PhysicalPosition::new(w.manifest.x, w.manifest.y));
+                    let size = w.window.inner_size();
+                    #[cfg(windows)]
+                    let mon = win_desktop::monitor_for_hwnd(w.hwnd);
+                    #[cfg(not(windows))]
+                    let mon = win_desktop::monitor_for_rect(
+                        pos.x,
+                        pos.y,
+                        size.width.max(w.manifest.width),
+                        size.height.max(w.manifest.height),
+                    );
+                    let mut wp_cache = HashMap::new();
+                    let eff = resolve_widget_palette(
+                        &palette,
+                        &widget_id,
+                        pos.x,
+                        pos.y,
+                        size.width.max(w.manifest.width),
+                        size.height.max(w.manifest.height),
+                        &mon,
+                        &mut wp_cache,
+                    );
+                    let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
+                    let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
+                    let _ = w.webview.evaluate_script(&font_apply_js(&font));
+                    if edit_mode {
+                        let _ = w
+                            .webview
+                            .evaluate_script(&edit_mode_apply_js(true, &w.manifest.name));
+                    }
+                    if widget_id == "media-visualizer" {
+                        let snap = media_service.snapshot();
+                        if let Ok(payload) = serde_json::to_string(&snap) {
+                            let js = format!(
+                                "window.dispatchEvent(new CustomEvent('deskforge:media', {{ detail: {} }}));",
+                                payload
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::DragEnded(hwnd_raw)) => {
                 let grid = app_config.lock().unwrap().grid_snap;
                 #[cfg(windows)]
                 {
+                    let neighbors: Vec<(i32, i32, i32, i32)> = active_widgets
+                        .values()
+                        .filter(|other| other.hwnd != hwnd_raw)
+                        .map(|other| {
+                            let (ow, oh) = other.manifest.scaled_size();
+                            (other.manifest.x, other.manifest.y, ow as i32, oh as i32)
+                        })
+                        .collect();
                     if let Some(w) = active_widgets.values_mut().find(|w| w.hwnd == hwnd_raw) {
                         if let Ok(pos) = w.window.outer_position() {
-                            let sx = layout::snap_coord(pos.x, grid);
-                            let sy = layout::snap_coord(pos.y, grid);
+                            let (sw, sh) = w.manifest.scaled_size();
+                            let (sx, sy) = layout::snap_to_neighbors(
+                                pos.x,
+                                pos.y,
+                                sw as i32,
+                                sh as i32,
+                                &neighbors,
+                                grid,
+                                14,
+                            );
                             if sx != pos.x || sy != pos.y {
                                 w.window.set_outer_position(PhysicalPosition::new(sx, sy));
                             }
@@ -1302,7 +1626,8 @@ fn main() {
 
                 match req.method.as_str() {
                     "startDrag" => {
-                        if !w.manifest.locked {
+                        let lock_outside = app_config.lock().unwrap().lock_outside_edit;
+                        if edit_mode || (!w.manifest.locked && !lock_outside) {
                             let _ = w.window.drag_window();
                         }
                         let js = format_js_resolve(req.id, true, &json!(true));
@@ -1513,6 +1838,73 @@ fn main() {
                                 });
                             });
                         }
+                    }
+                    "getPowerDevices" => {
+                        if !w.manifest.permissions.system_stats {
+                            let js = format_js_resolve(
+                                req.id,
+                                false,
+                                &json!("system_stats permission disabled"),
+                            );
+                            let _ = w.webview.evaluate_script(&js);
+                        } else {
+                            let proxy_bg = proxy.clone();
+                            let wid = widget_id.clone();
+                            let req_id = req.id;
+                            std::thread::spawn(move || {
+                                let payload = execute_power_devices();
+                                let _ = proxy_bg.send_event(UserEvent::WidgetReply {
+                                    widget_id: wid,
+                                    req_id,
+                                    ok: true,
+                                    payload,
+                                });
+                            });
+                        }
+                    }
+                    "getActiveWindow" => {
+                        let info = win_desktop::active_window_info();
+                        let win_count = win_desktop::list_open_windows().len();
+                        let payload = match info {
+                            Some((title, process)) => json!({
+                                "title": title,
+                                "process": process,
+                                "open_windows": win_count,
+                                "edit_mode": edit_mode,
+                            }),
+                            None => json!({
+                                "title": "Desktop",
+                                "process": "",
+                                "open_windows": win_count,
+                                "edit_mode": edit_mode,
+                            }),
+                        };
+                        let js = format_js_resolve(req.id, true, &payload);
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "triggerAction" => {
+                        let act = req.params["action"].as_str().unwrap_or("");
+                        let ok = match act {
+                            "spotlight" => {
+                                let _ = proxy.send_event(UserEvent::ToggleSpotlight);
+                                true
+                            }
+                            "peek" => {
+                                let _ = proxy.send_event(UserEvent::TogglePeek);
+                                true
+                            }
+                            "edit" => {
+                                let _ = proxy.send_event(UserEvent::ToggleEditMode);
+                                true
+                            }
+                            "studio" => {
+                                let _ = proxy.send_event(UserEvent::ToggleLauncher);
+                                true
+                            }
+                            _ => false,
+                        };
+                        let js = format_js_resolve(req.id, ok, &json!(ok));
+                        let _ = w.webview.evaluate_script(&js);
                     }
                     "getSystemStats" => {
                         if !w.manifest.permissions.system_stats {
@@ -1788,6 +2180,7 @@ fn main() {
                                     "tag": info.tag,
                                     "url": info.html_url,
                                     "asset_url": info.asset_url,
+                                    "asset_sha256": info.asset_sha256,
                                     "current": current,
                                 }),
                                 None => json!({
@@ -1805,11 +2198,20 @@ fn main() {
                     "installUpdate" => {
                         let asset_url = req.params["asset_url"].as_str().unwrap_or("").to_string();
                         let tag = req.params["tag"].as_str().unwrap_or("").to_string();
+                        let sha256 = req.params["sha256"]
+                            .as_str()
+                            .map(|s| s.to_string())
+                            .filter(|s| !s.is_empty());
                         let root = app_root.clone();
                         let proxy_bg = proxy.clone();
                         let req_id = req.id;
                         std::thread::spawn(move || {
-                            match widget_sdk::download_and_stage_update(&root, &asset_url, &tag) {
+                            match widget_sdk::download_and_stage_update(
+                                &root,
+                                &asset_url,
+                                &tag,
+                                sha256.as_deref(),
+                            ) {
                                 Ok(()) => {
                                     let _ = proxy_bg.send_event(UserEvent::LauncherReply {
                                         req_id,
@@ -1843,16 +2245,157 @@ fn main() {
                     }
                     "getDesignState" => {
                         let cfg = app_config.lock().unwrap();
+                        let current_wp_id = profiles::current_wallpaper_id();
+                        let wp_profiles = profiles::list_profiles(&app_root);
                         let payload = json!({
                             "active_theme": cfg.theme,
                             "grid_snap": cfg.grid_snap,
                             "hide_taskbar": cfg.hide_taskbar,
                             "font_family": cfg.font_family,
+                            "auto_wallpaper_profiles": cfg.auto_wallpaper_profiles,
+                            "lock_outside_edit": cfg.lock_outside_edit,
+                            "edit_mode": edit_mode,
+                            "current_wallpaper_id": current_wp_id,
+                            "wallpaper_profiles": wp_profiles,
                             "installed_fonts": win_desktop::list_installed_nerd_fonts(),
                             "themes": all_themes(),
                             "layouts": layout::all_presets(),
                         });
                         let js = format_launcher_resolve(req.id, true, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setAutoWallpaperProfiles" => {
+                        let enabled = req.params["enabled"].as_bool().unwrap_or(true);
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.auto_wallpaper_profiles = enabled;
+                            let _ = cfg.save(&app_root);
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(enabled));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setLockOutsideEdit" => {
+                        let locked = req.params["locked"].as_bool().unwrap_or(false);
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.lock_outside_edit = locked;
+                            let _ = cfg.save(&app_root);
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(locked));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "toggleEditMode" => {
+                        let _ = proxy.send_event(UserEvent::ToggleEditMode);
+                        let js = format_launcher_resolve(req.id, true, &json!(!edit_mode));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "saveWallpaperProfile" => {
+                        let label = req.params["label"].as_str();
+                        let res = match profiles::current_wallpaper_id() {
+                            Some(wp_id) => {
+                                let cfg = app_config.lock().unwrap().clone();
+                                let mut prof = profiles::capture_current_profile(
+                                    &widgets_root,
+                                    &cfg,
+                                    &wp_id,
+                                    label,
+                                );
+                                prof.thumbnail_data_url =
+                                    profiles::snapshot_wallpaper_assets(&app_root, &wp_id);
+                                profiles::save_profile(&app_root, &prof).map(|_| prof)
+                            }
+                            None => Err("Aktives Windows-Wallpaper konnte nicht ermittelt werden.".into()),
+                        };
+                        let js = match res {
+                            Ok(prof) => format_launcher_resolve(
+                                req.id,
+                                true,
+                                &json!({
+                                    "wallpaper_id": prof.wallpaper_id,
+                                    "label": prof.label,
+                                    "widget_count": prof.widgets.len(),
+                                }),
+                            ),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "applyWallpaperProfile" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let res = match profiles::load_profile(&app_root, id) {
+                            Some(prof) => {
+                                // Also switch the Windows wallpaper itself if a local copy was saved
+                                let _ = profiles::switch_wallpaper_for_profile(&app_root, id);
+                                let applied_data = {
+                                    let mut cfg = app_config.lock().unwrap();
+                                    profiles::apply_profile_to_disk(
+                                        &app_root,
+                                        &widgets_root,
+                                        &mut cfg,
+                                        &prof,
+                                    )
+                                };
+                                match applied_data {
+                                    Ok(data_list) => {
+                                        let (theme_id, font_family) = {
+                                            let cfg = app_config.lock().unwrap();
+                                            (cfg.theme.clone(), cfg.font_family.clone())
+                                        };
+                                        let palette = resolve_theme(&theme_id);
+                                        sync_widgets(
+                                            event_loop_target,
+                                            &proxy,
+                                            &mut web_context,
+                                            &widgets_root,
+                                            &palette,
+                                            &font_family,
+                                            &mut active_widgets,
+                                            &mut window_to_widget,
+                                        );
+                                        broadcast_theme(&active_widgets, &palette);
+                                        let fjs = font_apply_js(&font_family);
+                                        let _ = spotlight_webview.evaluate_script(&fjs);
+                                        let _ = spotlight_webview
+                                            .evaluate_script(&theme_apply_js(&palette));
+                                        #[cfg(windows)]
+                                        win_desktop::set_glass_blur_tone(
+                                            spotlight_window.hwnd(),
+                                            theme::is_light_palette(&palette),
+                                        );
+                                        theme::sync_chrome_theme(&app_root, &palette);
+                                        for w in active_widgets.values() {
+                                            let _ = w.webview.evaluate_script(&fjs);
+                                        }
+                                        for (wid, data_map) in data_list {
+                                            if let Some(w) = active_widgets.get(&wid) {
+                                                let encoded = serde_json::to_string(&data_map)
+                                                    .unwrap_or_else(|_| "{}".to_string());
+                                                let push_js = format!(
+                                                    "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                                    encoded
+                                                );
+                                                let _ = w.webview.evaluate_script(&push_js);
+                                            }
+                                        }
+                                        Ok(prof.label)
+                                    }
+                                    Err(e) => Err(e),
+                                }
+                            }
+                            None => Err("Wallpaper-Profil nicht gefunden.".into()),
+                        };
+                        let js = match res {
+                            Ok(label) => format_launcher_resolve(req.id, true, &json!({ "label": label })),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "deleteWallpaperProfile" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let js = match profiles::delete_profile(&app_root, id) {
+                            Ok(()) => format_launcher_resolve(req.id, true, &json!(true)),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "setFontFamily" => {
@@ -2099,18 +2642,18 @@ fn main() {
                     "reloadWidget" => {
                         let id = req.params["id"].as_str().unwrap_or("");
                         if let Some(w) = active_widgets.get_mut(id) {
+                            if let Ok(m) = load_widget_manifest(&w.dir) {
+                                w.manifest = m;
+                            }
                             if let Ok(html) = fs::read_to_string(w.dir.join("index.html")) {
                                 w.html_hash = hash_str(&html);
-                                reload_nonce = reload_nonce.wrapping_add(1);
-                                let url = deskforge_url(&format!(
-                                    "/widgets/{}/index.html?v={}&r={}",
-                                    id, w.html_hash, reload_nonce
-                                ));
-                                let _ = w.webview.load_url(&url);
-                                let font = app_config.lock().unwrap().font_family.clone();
-                                let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
-                                let _ = w.webview.evaluate_script(&font_apply_js(&font));
                             }
+                            reload_nonce = reload_nonce.wrapping_add(1);
+                            let url = deskforge_url(&format!(
+                                "/widgets/{}/index.html?v={}&r={}",
+                                id, w.html_hash, reload_nonce
+                            ));
+                            let _ = w.webview.load_url(&url);
                         } else {
                             let _ = proxy.send_event(UserEvent::SyncWidgets);
                         }

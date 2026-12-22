@@ -1,5 +1,6 @@
 /target
 /config.local.toml
+/profiles
 /models
 /dist
 /icon_cache

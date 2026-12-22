@@ -1,0 +1,15 @@
+id = "status-pill"
+name = "Minimal Status Pill"
+x = 700
+y = 16
+width = 520
+height = 38
+scale = 1.0
+enabled = false
+locked = false
+
+[permissions]
+system_stats = true
+http = false
+storage = true
+shell = []

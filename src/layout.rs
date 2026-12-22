@@ -48,6 +48,56 @@ pub fn snap_coord(value: i32, grid: u32) -> i32 {
     }
 }
 
+/// Magnetically snaps `(x, y)` of a `(w, h)` widget to neighboring widget edges or centers
+/// within `threshold` pixels, falling back to `snap_coord(..., grid)` on each axis independently.
+pub fn snap_to_neighbors(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    neighbors: &[(i32, i32, i32, i32)],
+    grid: u32,
+    threshold: i32,
+) -> (i32, i32) {
+    let mut best_x = None;
+    let mut best_dx = threshold + 1;
+    let mut best_y = None;
+    let mut best_dy = threshold + 1;
+
+    for &(nx, ny, nw, nh) in neighbors {
+        // Horizontal alignment candidates: left-to-left, right-to-right, center-to-center
+        let x_cands = [
+            nx,                  // left flush with neighbor left
+            nx + nw - w,         // right flush with neighbor right
+            nx + (nw - w) / 2,   // horizontally centered with neighbor
+        ];
+        for cand in x_cands {
+            let d = (x - cand).abs();
+            if d < best_dx {
+                best_dx = d;
+                best_x = Some(cand);
+            }
+        }
+        // Vertical alignment candidates: top-to-top, bottom-to-bottom, center-to-center
+        let y_cands = [
+            ny,
+            ny + nh - h,
+            ny + (nh - h) / 2,
+        ];
+        for cand in y_cands {
+            let d = (y - cand).abs();
+            if d < best_dy {
+                best_dy = d;
+                best_y = Some(cand);
+            }
+        }
+    }
+
+    let final_x = best_x.unwrap_or_else(|| snap_coord(x, grid));
+    let final_y = best_y.unwrap_or_else(|| snap_coord(y, grid));
+    (final_x, final_y)
+}
+
 /// Applies a named layout preset across existing widgets in `widgets_root`,
 /// computing responsive, grid-aligned positions for `(screen_w, screen_h)`.
 pub fn apply_preset(
