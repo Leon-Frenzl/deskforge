@@ -87,6 +87,9 @@ pub struct AppConfig {
     /// Hide the Windows taskbar while DeskForge is running (auto-restored on exit)
     #[serde(default)]
     pub hide_taskbar: bool,
+    /// Optional global font family (e.g. "JetBrainsMono NF") applied uniformly to all widgets
+    #[serde(default)]
+    pub font_family: String,
 }
 
 fn default_theme_id() -> String {
@@ -102,6 +105,7 @@ impl Default for AppConfig {
             theme: default_theme_id(),
             grid_snap: default_grid_snap(),
             hide_taskbar: false,
+            font_family: String::new(),
         }
     }
 }

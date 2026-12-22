@@ -1588,3 +1588,102 @@ pub struct SingleInstanceGuard;
 pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
     Some(SingleInstanceGuard)
 }
+
+/// Lists installed Nerd Fonts and popular monospace coding fonts on Windows via GDI
+/// (`EnumFontFamiliesExW`), deduplicating weight variants (Thin/Light/Medium/SemiBold/ExtraBold).
+#[cfg(windows)]
+pub fn list_installed_nerd_fonts() -> Vec<String> {
+    use std::collections::BTreeSet;
+    use windows::Win32::Graphics::Gdi::{
+        DEFAULT_CHARSET, EnumFontFamiliesExW, GetDC, LOGFONTW, ReleaseDC, TEXTMETRICW,
+    };
+
+    unsafe extern "system" fn enum_font_cb(
+        lpelfe: *const LOGFONTW,
+        _lpntme: *const TEXTMETRICW,
+        _font_type: u32,
+        lparam: LPARAM,
+    ) -> i32 {
+        let set = unsafe { &mut *(lparam.0 as *mut BTreeSet<String>) };
+        let lf = unsafe { &*lpelfe };
+        let len = lf
+            .lfFaceName
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(lf.lfFaceName.len());
+        let name = String::from_utf16_lossy(&lf.lfFaceName[..len]).trim().to_string();
+        if name.is_empty() || name.starts_with('@') {
+            return 1;
+        }
+        let lower = name.to_ascii_lowercase();
+        let is_nerd_or_mono = lower.contains("nerd")
+            || lower.ends_with(" nf")
+            || lower.ends_with(" nfp")
+            || lower.ends_with(" nfm")
+            || lower.contains(" nf ")
+            || lower.contains(" nfp ")
+            || lower.contains(" nfm ")
+            || lower.contains("jetbrains")
+            || lower.contains("cascadia")
+            || lower.contains("caskaydia")
+            || lower.contains("fira")
+            || lower.contains("hack")
+            || lower.contains("meslo")
+            || lower.contains("iosevka")
+            || lower.contains("space mono");
+        if !is_nerd_or_mono {
+            return 1;
+        }
+        // Skip weight sub-families so the picker stays clean
+        let is_subweight = [
+            " thin",
+            " extralight",
+            " light",
+            " semilight",
+            " medium",
+            " semibold",
+            " extrabold",
+            " black",
+            " heavy",
+        ]
+        .iter()
+        .any(|s| lower.ends_with(s));
+        if !is_subweight {
+            set.insert(name);
+        }
+        1
+    }
+
+    let mut found = BTreeSet::new();
+    unsafe {
+        let hdc = GetDC(HWND::default());
+        if !hdc.0.is_null() {
+            let mut lf = LOGFONTW::default();
+            lf.lfCharSet = DEFAULT_CHARSET;
+            EnumFontFamiliesExW(
+                hdc,
+                &lf,
+                Some(enum_font_cb),
+                LPARAM(&mut found as *mut BTreeSet<String> as isize),
+                0,
+            );
+            ReleaseDC(HWND::default(), hdc);
+        }
+    }
+
+    // Sort Nerd Fonts first, then other monospace fonts alphabetically
+    let mut list: Vec<String> = found.into_iter().collect();
+    list.sort_by(|a, b| {
+        let is_nf = |s: &str| {
+            let l = s.to_ascii_lowercase();
+            l.contains("nerd") || l.ends_with(" nf") || l.ends_with(" nfp") || l.ends_with(" nfm")
+        };
+        is_nf(b).cmp(&is_nf(a)).then_with(|| a.cmp(b))
+    });
+    list
+}
+
+#[cfg(not(windows))]
+pub fn list_installed_nerd_fonts() -> Vec<String> {
+    Vec::new()
+}
