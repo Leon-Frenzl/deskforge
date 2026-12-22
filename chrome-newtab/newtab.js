@@ -1,7 +1,6 @@
 const KEY_LINKS = 'df_hud_links_v2';
-const KEY_TODOS = 'df_hud_todos_v2';
 const KEY_CITY = 'df_hud_city_v2';
-const KEY_BG = 'df_hud_bg_v2';
+const KEY_BG = 'df_hud_bg_v3';
 const KEY_QUOTE = 'df_hud_quote_v2';
 
 const DEFAULT_LINKS = [
@@ -21,7 +20,7 @@ const QUOTES = [
   'Quiet tools create room for deep work.',
 ];
 
-// 1. Apply live DeskForge wallpaper theme (from theme.js or http://127.0.0.1:47321/theme.json)
+// 1. Live DeskForge wallpaper & theme sync
 let lastThemeVersion = 0;
 
 function detectLightTheme(t) {
@@ -43,11 +42,8 @@ function applyLiveTheme(themeOverride) {
   if (t.fg) r.setProperty('--df-fg', t.fg);
   if (t.fg_muted) r.setProperty('--df-fg-muted', t.fg_muted);
   if (t.accent) r.setProperty('--df-accent', t.accent);
-  if (t.accent_2) r.setProperty('--df-accent-2', t.accent_2);
   if (t.accent_glow) r.setProperty('--df-accent-glow', t.accent_glow);
   if (t.line) r.setProperty('--df-line', t.line);
-  if (t.shadow) r.setProperty('--df-shadow', t.shadow);
-  if (t.surface) r.setProperty('--df-surface', t.surface);
   if (t.bg_hex) r.setProperty('--df-bg', t.bg_hex);
   if (Array.isArray(t.accent_rgb) && t.accent_rgb.length === 3) {
     r.setProperty('--df-accent-r', String(t.accent_rgb[0]));
@@ -56,7 +52,7 @@ function applyLiveTheme(themeOverride) {
   }
   if (t.font_family && t.font_family.trim() && !/^(system|default)$/i.test(t.font_family.trim())) {
     const cleanFont = t.font_family.replace(/["'\\]/g, '');
-    r.setProperty('--mono', `"${cleanFont}", "Space Mono", "Cascadia Code", Consolas, monospace`);
+    r.setProperty('--mono', `"${cleanFont}", "JetBrainsMono Nerd Font", "Cascadia Code", Consolas, monospace`);
   }
 
   document.body.classList.toggle('light-theme', detectLightTheme(t));
@@ -89,18 +85,26 @@ async function pollLiveDeskForgeTheme() {
       applyLiveTheme(t);
     }
   } catch {
-    // DeskForge local server offline — silently keep static theme.js
+    // DeskForge local server offline — keep static theme.js
   }
 }
 
+const BG_MODES = ['wallpaper', 'crisp', 'pure'];
+const BG_LABELS = {
+  wallpaper: 'BG: ATMOSPHERE',
+  crisp: 'BG: CRISP',
+  pure: 'BG: PURE',
+};
+
 function applyBgMode(mode) {
-  const isWp = mode !== 'pure';
-  document.body.classList.toggle('bg-wallpaper', isWp);
-  localStorage.setItem(KEY_BG, isWp ? 'wallpaper' : 'pure');
-  document.getElementById('bgModeBtn').textContent = isWp ? 'BG: WALLPAPER' : 'BG: PURE';
+  const valid = BG_MODES.includes(mode) ? mode : 'wallpaper';
+  document.body.classList.toggle('bg-wallpaper', valid === 'wallpaper');
+  document.body.classList.toggle('bg-crisp', valid === 'crisp');
+  localStorage.setItem(KEY_BG, valid);
+  document.getElementById('bgModeBtn').textContent = BG_LABELS[valid];
 }
 
-// 2. Clock + 20-segment precision seconds bar + ISO week
+// 2. Clock + 20-segment precision seconds vernier + ISO week
 function isoWeekNumber(d) {
   const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   const dayNum = date.getUTCDay() || 7;
@@ -134,8 +138,7 @@ function updateClock() {
   document.getElementById('isoWeek').textContent = `KW ${String(isoWeekNumber(now)).padStart(2, '0')}`;
 
   const lit = Math.ceil(((now.getSeconds() + 1) / 60) * 20);
-  const segs = document.querySelectorAll('#secBar .sec-seg');
-  segs.forEach((s, i) => s.classList.toggle('on', i < lit));
+  document.querySelectorAll('#secBar .sec-seg').forEach((s, i) => s.classList.toggle('on', i < lit));
 }
 
 // 3. Minimal 7-day calendar strip
@@ -144,7 +147,7 @@ function renderWeekStrip() {
   const monthFmt = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' });
   document.getElementById('calMonth').textContent = monthFmt.format(now);
 
-  const dayOfWeek = (now.getDay() + 6) % 7; // Monday = 0
+  const dayOfWeek = (now.getDay() + 6) % 7;
   const monday = new Date(now);
   monday.setDate(now.getDate() - dayOfWeek);
 
@@ -167,7 +170,7 @@ function renderWeekStrip() {
   }
 }
 
-// 4. Keyless Open-Meteo Weather & Sun Arc (weather-hud aesthetic)
+// 4. Keyless Open-Meteo Weather & Sun Arc
 function weatherLabel(code) {
   if (code === 0) return 'KLAR';
   if (code <= 3) return 'BEWÖLKT';
@@ -187,19 +190,17 @@ function updateSunArc(sunriseIso, sunsetIso) {
   document.getElementById('wSunset').textContent = `↓ ${fmt(ss)}`;
 
   const t = Math.max(0, Math.min(1, (now - sr) / Math.max(1, ss - sr)));
-  // Quadratic Bezier P0(16,44), P1(90,-8), P2(164,44)
   const mt = 1 - t;
   const x = mt * mt * 16 + 2 * mt * t * 90 + t * t * 164;
-  const y = mt * mt * 44 + 2 * mt * t * -8 + t * t * 44;
+  const y = mt * mt * 44 + 2 * mt * t * -6 + t * t * 44;
 
   const dot = document.getElementById('sunDot');
   dot.setAttribute('cx', x.toFixed(1));
   dot.setAttribute('cy', y.toFixed(1));
 
   const path = document.getElementById('sunProgress');
-  const len = path.getTotalLength();
-  path.style.strokeDasharray = `${len}`;
-  path.style.strokeDashoffset = `${len * (1 - t)}`;
+  path.style.strokeDasharray = '1';
+  path.style.strokeDashoffset = `${(1 - t).toFixed(4)}`;
 }
 
 async function fetchWeather() {
@@ -284,7 +285,7 @@ function extractHost(url) {
   try { return new URL(url).host.replace(/^www\./, ''); } catch { return url; }
 }
 
-// 6. Indexed Quick Links (01..08 + Alt+1..8)
+// 6. Indexed Quick Links (01..09 + Alt+1..9)
 function loadLinks() {
   try {
     const p = JSON.parse(localStorage.getItem(KEY_LINKS) || 'null');
@@ -301,6 +302,13 @@ function renderLinks() {
   const box = document.getElementById('linksList');
   const links = loadLinks();
   box.innerHTML = '';
+  if (!links.length) {
+    const empty = document.createElement('div');
+    empty.className = 'links-empty';
+    empty.textContent = 'Noch keine Quick Links — klicke oben auf + LINK.';
+    box.appendChild(empty);
+    return;
+  }
   links.forEach((item, idx) => {
     const a = document.createElement('a');
     a.className = 'link-row';
@@ -324,7 +332,8 @@ function renderLinks() {
     del.type = 'button';
     del.className = 'link-del';
     del.textContent = '×';
-    del.title = 'Entfernen';
+    del.title = 'Link entfernen';
+    del.setAttribute('aria-label', `${item.name} entfernen`);
     del.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -339,60 +348,7 @@ function renderLinks() {
   });
 }
 
-// 7. Focus Scratchpad (focus-hud style)
-function loadTodos() {
-  try {
-    const p = JSON.parse(localStorage.getItem(KEY_TODOS) || 'null');
-    if (Array.isArray(p)) return p;
-  } catch {}
-  return [];
-}
-
-function saveTodos(list) {
-  localStorage.setItem(KEY_TODOS, JSON.stringify(list));
-}
-
-function renderTodos() {
-  const list = loadTodos();
-  const open = list.filter((t) => !t.done).length;
-  document.getElementById('todoCount').textContent = `${open} OPEN`;
-  const box = document.getElementById('todoList');
-  box.innerHTML = '';
-  list.forEach((item, idx) => {
-    const row = document.createElement('div');
-    row.className = 'todo-item' + (item.done ? ' done' : '');
-
-    const chk = document.createElement('button');
-    chk.type = 'button';
-    chk.className = 'todo-check';
-    chk.addEventListener('click', () => {
-      const next = loadTodos();
-      next[idx].done = !next[idx].done;
-      saveTodos(next);
-      renderTodos();
-    });
-
-    const txt = document.createElement('span');
-    txt.className = 'todo-text';
-    txt.textContent = item.text;
-
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'todo-del';
-    del.textContent = '×';
-    del.addEventListener('click', () => {
-      const next = loadTodos();
-      next.splice(idx, 1);
-      saveTodos(next);
-      renderTodos();
-    });
-
-    row.append(chk, txt, del);
-    box.appendChild(row);
-  });
-}
-
-// 8. Zen Quote footer
+// 7. Quiet Editorial Quote Footer
 function renderQuote() {
   const idx = Number(localStorage.getItem(KEY_QUOTE) || 0) % QUOTES.length;
   document.getElementById('zenQuote').textContent = `“${QUOTES[idx]}”`;
@@ -401,7 +357,8 @@ function renderQuote() {
 // Event bindings
 document.getElementById('bgModeBtn').addEventListener('click', () => {
   const cur = localStorage.getItem(KEY_BG) || 'wallpaper';
-  applyBgMode(cur === 'pure' ? 'wallpaper' : 'pure');
+  const next = BG_MODES[(BG_MODES.indexOf(cur) + 1) % BG_MODES.length];
+  applyBgMode(next);
 });
 
 document.getElementById('cmdInput').addEventListener('input', (e) => {
@@ -457,30 +414,18 @@ document.getElementById('cityForm').addEventListener('submit', (e) => {
   fetchWeather();
 });
 
-document.getElementById('todoForm').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const input = document.getElementById('todoInput');
-  const text = input.value.trim();
-  if (!text) return;
-  const next = loadTodos();
-  next.unshift({ text, done: false });
-  saveTodos(next.slice(0, 12));
-  input.value = '';
-  renderTodos();
-});
-
 document.getElementById('zenQuote').addEventListener('click', () => {
   const next = (Number(localStorage.getItem(KEY_QUOTE) || 0) + 1) % QUOTES.length;
   localStorage.setItem(KEY_QUOTE, String(next));
   renderQuote();
 });
 
-// Keyboard shortcuts: '/' focuses search, Alt+1..8 opens quick links
+// Keyboard shortcuts: '/' focuses search, Alt+1..9 opens quick links
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT') {
     e.preventDefault();
     document.getElementById('cmdInput').focus();
-  } else if (e.altKey && e.key >= '1' && e.key <= '8') {
+  } else if (e.altKey && e.key >= '1' && e.key <= '9') {
     const links = loadLinks();
     const target = links[Number(e.key) - 1];
     if (target) {
@@ -500,6 +445,5 @@ updateClock();
 setInterval(updateClock, 1000);
 renderWeekStrip();
 renderLinks();
-renderTodos();
 renderQuote();
 fetchWeather();
