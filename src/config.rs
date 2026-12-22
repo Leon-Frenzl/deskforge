@@ -39,6 +39,8 @@ pub struct WidgetManifest {
     pub width: u32,
     #[serde(default = "default_height")]
     pub height: u32,
+    #[serde(default = "default_scale")]
+    pub scale: f64,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -61,6 +63,18 @@ fn default_width() -> u32 {
 }
 fn default_height() -> u32 {
     180
+}
+fn default_scale() -> f64 {
+    1.0
+}
+
+impl WidgetManifest {
+    pub fn scaled_size(&self) -> (u32, u32) {
+        let s = self.scale.clamp(0.5, 1.5);
+        let w = ((self.width as f64 * s).round() as u32).clamp(60, 3840);
+        let h = ((self.height as f64 * s).round() as u32).clamp(30, 2160);
+        (w, h)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,6 +144,11 @@ pub fn load_widget_manifest(widget_dir: &Path) -> Result<WidgetManifest, String>
     }
     manifest.width = manifest.width.clamp(80, 3840);
     manifest.height = manifest.height.clamp(40, 2160);
+    manifest.scale = if manifest.scale.is_finite() {
+        manifest.scale.clamp(0.5, 1.5)
+    } else {
+        1.0
+    };
     Ok(manifest)
 }
 

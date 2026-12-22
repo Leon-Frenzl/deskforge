@@ -91,15 +91,14 @@
   <script>
     let depthMode = 'ai';
     let sensitivity = 50;
-    let scalePct = 100;
     let opacityPct = 84;
     let spreadPx = 0;
     let tone = 'theme';
     let maskTimer = null;
+    let maskReqId = 0;
 
     const BASE_W = 1520;
     const BASE_H = 424;
-    const BASE_FONT = 270;
 
     function updateClock() {
       const now = new Date();
@@ -119,45 +118,42 @@
       document.getElementById('clockLayer').style.opacity = String(opacityPct / 100);
     }
 
-    function applySpread(px) {
+    function applySpread(px, resizeWindow = false) {
       spreadPx = Math.max(0, Math.min(200, px));
       const colon = document.querySelector('.colon');
       if (colon) {
         colon.style.margin = `0 calc(0.09em + ${Math.round(spreadPx / 2)}px)`;
       }
-    }
-
-    function applyScale(pct, resizeWindow = true) {
-      scalePct = Math.max(50, Math.min(150, pct));
-      const factor = scalePct / 100;
-      document.getElementById('clockLayer').style.fontSize = `${Math.round(BASE_FONT * factor)}px`;
       if (resizeWindow && window.deskforge && window.deskforge.resize) {
-        const w = Math.round(BASE_W * factor + spreadPx);
-        const h = Math.round(BASE_H * factor);
-        window.deskforge.resize(w, h).then(() => {
-          setTimeout(refreshMask, 50);
+        window.deskforge.resize(BASE_W + spreadPx, BASE_H).then(() => {
+          setTimeout(() => refreshMask(0), 60);
         }).catch(() => {});
       }
     }
 
-    async function refreshMask() {
+    async function refreshMask(attempt = 0) {
+      const reqId = ++maskReqId;
       if (depthMode === 'off') {
         document.getElementById('fgMask').classList.remove('visible');
         return;
       }
       try {
         const res = await window.deskforge.getDepthMask(sensitivity, depthMode);
+        if (reqId !== maskReqId) return;
         const img = document.getElementById('fgMask');
         img.src = res.mask_data_url;
         img.classList.add('visible');
       } catch (e) {
+        if (reqId !== maskReqId) return;
         document.getElementById('fgMask').classList.remove('visible');
+        if (attempt < 1) {
+          setTimeout(() => refreshMask(attempt + 1), 600);
+        }
       }
     }
 
     function applyAllSettings(s, allowResize = true) {
       let needsMask = false;
-      let needsResize = false;
 
       if (s.depth_mode === 'ai' || s.depth_mode === 'fast' || s.depth_mode === 'off') {
         if (s.depth_mode !== depthMode) { depthMode = s.depth_mode; needsMask = true; }
@@ -172,16 +168,12 @@
         applyOpacity(s.depth_opacity);
       }
       if (typeof s.depth_spread === 'number' && s.depth_spread !== spreadPx) {
-        applySpread(s.depth_spread); needsResize = true;
-      }
-      if (typeof s.depth_scale === 'number' && s.depth_scale !== scalePct) {
-        scalePct = s.depth_scale; needsResize = true;
+        applySpread(s.depth_spread, allowResize);
+        return;
       }
 
-      if (needsResize) {
-        applyScale(scalePct, allowResize);
-      } else if (needsMask) {
-        refreshMask();
+      if (needsMask) {
+        refreshMask(0);
       }
     }
 
@@ -190,10 +182,10 @@
       if (e.detail) applyAllSettings(e.detail, true);
     });
 
-    // Re-align foreground cutout pixel-exact after dragging the clock
+    // Re-align foreground cutout pixel-exact after dragging or scaling the clock
     window.addEventListener('deskforge:moved', () => {
       clearTimeout(maskTimer);
-      maskTimer = setTimeout(refreshMask, 40);
+      maskTimer = setTimeout(() => refreshMask(0), 60);
     });
 
     updateClock();
@@ -203,14 +195,13 @@
       try {
         const all = await window.deskforge.storage.getAll();
         if (all && typeof all === 'object') {
-          if (all.depth_mode) depthMode = all.depth_mode;
+          if (all.depth_mode === 'ai' || all.depth_mode === 'fast' || all.depth_mode === 'off') {
+            depthMode = all.depth_mode;
+          }
           if (typeof all.depth_sens_v2 === 'number') sensitivity = all.depth_sens_v2;
-          if (typeof all.depth_tone === 'string') applyTone(all.depth_tone);
-          else applyTone('theme');
-          if (typeof all.depth_opacity === 'number') applyOpacity(all.depth_opacity);
-          else applyOpacity(84);
-          if (typeof all.depth_spread === 'number') applySpread(all.depth_spread);
-          if (typeof all.depth_scale === 'number') applyScale(all.depth_scale, false);
+          applyTone(typeof all.depth_tone === 'string' ? all.depth_tone : 'theme');
+          applyOpacity(typeof all.depth_opacity === 'number' ? all.depth_opacity : 84);
+          if (typeof all.depth_spread === 'number') applySpread(all.depth_spread, false);
         } else {
           applyTone('theme');
           applyOpacity(84);
@@ -219,7 +210,7 @@
         applyTone('theme');
         applyOpacity(84);
       }
-      refreshMask();
+      refreshMask(0);
     })();
   </script>
 </body>
