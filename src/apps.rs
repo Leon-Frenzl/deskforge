@@ -17,6 +17,12 @@ pub struct AppEntry {
     pub confirm: bool,
     pub uses: u32,
     pub low_priority: bool,
+    /// Canonical family key for collapsing variants (e.g. PowerShell + ISE + x86)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Lower rank = preferred primary entry of the group (0 = main 64-bit app)
+    #[serde(default)]
+    pub variant_rank: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_data_url: Option<String>,
     #[serde(skip_serializing)]
@@ -86,23 +92,139 @@ fn should_skip_shortcut(name_lower: &str) -> bool {
         "visit ",
         "help",
         "hilfe",
+        "faq",
+        "frequently asked",
+        "install additional tools",
+        "report a problem",
+        "check for updates",
     ];
     BLOCKED.iter().any(|needle| name_lower.contains(needle))
 }
 
-fn is_low_priority_app(name_lower: &str, folder_lower: &str) -> bool {
+/// Computes `(group_key, variant_rank)` so related Start Menu variants (such as
+/// PowerShell / PowerShell ISE / PowerShell (x86) / Developer PowerShell, or VS Command Prompts,
+/// Git Bash/CMD/GUI, Node.js + command prompt, or 64-bit/x86 pairs) collapse cleanly into one
+/// expandable family in Spotlight. Lower `variant_rank` wins as the primary item.
+fn classify_app_family(name_lower: &str, folder_lower: &str) -> (String, u8) {
+    let is_x86 = name_lower.contains("(x86)")
+        || name_lower.contains("32-bit")
+        || name_lower.contains("32bit")
+        || name_lower.starts_with("x86 ");
+    let arch_penalty: u8 = if is_x86 { 20 } else { 0 };
+
+    // 1. PowerShell family (PowerShell 7 > Windows PowerShell > Dev PowerShell > ISE > x86)
+    if name_lower.contains("powershell") {
+        let base_rank: u8 = if name_lower.contains("ise") {
+            30
+        } else if name_lower.contains("developer") || name_lower.contains(" for vs") {
+            15
+        } else if name_lower.starts_with("powershell 7") || name_lower == "powershell" {
+            0
+        } else {
+            2
+        };
+        return ("powershell".to_string(), base_rank.saturating_add(arch_penalty));
+    }
+
+    // 2. Visual Studio / VC Command Prompts
+    if name_lower.contains("command prompt for vs")
+        || (folder_lower == "vc" && name_lower.contains("command prompt"))
+    {
+        let base_rank: u8 = if name_lower.starts_with("developer command prompt") {
+            0
+        } else if name_lower.starts_with("x64 native") {
+            5
+        } else if name_lower.contains("cross tools") {
+            15
+        } else {
+            10
+        };
+        return ("vs-command-prompt".to_string(), base_rank.saturating_add(arch_penalty));
+    }
+
+    // 3. Git suite (Git Bash > Git CMD > Git GUI)
+    if name_lower == "git bash" || name_lower == "git cmd" || name_lower == "git gui" {
+        let rank = if name_lower == "git bash" {
+            0
+        } else if name_lower == "git cmd" {
+            5
+        } else {
+            10
+        };
+        return ("git-suite".to_string(), rank);
+    }
+
+    // 4. Node.js + Node.js command prompt
+    if name_lower == "node.js" || name_lower.starts_with("node.js ") {
+        let rank: u8 = if name_lower == "node.js" { 0 } else { 10 };
+        return ("nodejs".to_string(), rank.saturating_add(arch_penalty));
+    }
+
+    // 5. Python (Python 3.x > IDLE > Module Docs)
+    if (name_lower.starts_with("python 3.") || name_lower.starts_with("idle (python"))
+        && folder_lower.starts_with("python")
+    {
+        let rank: u8 = if name_lower.starts_with("python ") && !name_lower.contains("manuals") && !name_lower.contains("module docs") {
+            0
+        } else if name_lower.starts_with("idle") {
+            8
+        } else {
+            25
+        };
+        return (folder_lower.to_string(), rank.saturating_add(arch_penalty));
+    }
+
+    // 6. Generic normalized stem (collapses e.g. "App (64-bit)" + "App (x86)" + "App (Safe Mode)")
+    let mut stem = name_lower.to_string();
+    for suffix in [
+        " (x86)",
+        " (x64)",
+        " (64-bit)",
+        " (32-bit)",
+        " (64bit)",
+        " (32bit)",
+        " (arm64)",
+        " (safe mode)",
+        " (debug)",
+        " (legacy)",
+        " command prompt",
+    ] {
+        stem = stem.replace(suffix, "");
+    }
+    let stem = stem.trim().to_string();
+    let mode_penalty: u8 = if name_lower.contains("safe mode")
+        || name_lower.contains("legacy")
+        || name_lower.contains("debug")
+        || name_lower.ends_with("command prompt")
+    {
+        12
+    } else {
+        0
+    };
+    (
+        if stem.is_empty() { name_lower.to_string() } else { stem },
+        mode_penalty.saturating_add(arch_penalty),
+    )
+}
+
+fn is_low_priority_app(name_lower: &str, folder_lower: &str, variant_rank: u8) -> bool {
+    if variant_rank >= 12 {
+        return true;
+    }
     const LOW_FOLDERS: &[&str] = &[
         "administrative tools",
         "windows administrative tools",
-        "windows system",
         "windows accessories",
-        "windows powershell",
         "accessibility",
-        "system tools",
         "maintenance",
         "windows kits",
     ];
     if LOW_FOLDERS.iter().any(|f| folder_lower.contains(f)) {
+        return true;
+    }
+    if (folder_lower.contains("windows system") || folder_lower.contains("system tools"))
+        && name_lower != "command prompt"
+    {
         return true;
     }
     const LOW_NAMES: &[&str] = &[
@@ -200,7 +322,8 @@ fn scan_start_menu_dir(
 
         let id = hash_id(&path.to_string_lossy().to_ascii_lowercase());
         let uses = *usage.get(&id).unwrap_or(&0);
-        let low_priority = is_low_priority_app(&key, &folder_lower);
+        let (group_key, variant_rank) = classify_app_family(&key, &folder_lower);
+        let low_priority = is_low_priority_app(&key, &folder_lower, variant_rank);
         let icon_data_url = load_cached_icon(icon_cache_dir, &id);
 
         out.push(AppEntry {
@@ -212,6 +335,8 @@ fn scan_start_menu_dir(
             confirm: false,
             uses,
             low_priority,
+            group: Some(group_key),
+            variant_rank,
             icon_data_url,
             target: LaunchTarget::ShellOpen(path),
         });
@@ -229,6 +354,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::PowerLock,
         },
@@ -241,6 +368,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: true,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::PowerSleep,
         },
@@ -253,6 +382,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: true,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::PowerReboot,
         },
@@ -265,6 +396,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: true,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::PowerShutdown,
         },
@@ -277,6 +410,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: true,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::PowerLogout,
         },
@@ -285,10 +420,12 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             name: "Quake-Terminal (Alt+Enter)".into(),
             subtitle: "DeskForge · Drop-down Windows Terminal Overlay".into(),
             kind: "system".into(),
-            keywords: "quake terminal shell console wt powershell alt+enter".into(),
+            keywords: "quake terminal shell console wt alt+enter".into(),
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::InternalQuakeTerminal,
         },
@@ -301,6 +438,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::InternalTogglePeek,
         },
@@ -313,6 +452,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::InternalToggleTaskbar,
         },
@@ -325,6 +466,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::InternalOpenDeskForge,
         },
@@ -337,6 +480,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::SystemTaskMgr,
         },
@@ -349,6 +494,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::SystemSettings,
         },
@@ -361,6 +508,8 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::SystemExplorer,
         },
@@ -373,18 +522,22 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::SystemYazi,
         },
         AppEntry {
             id: "sys:terminal".into(),
             name: "Terminal".into(),
-            subtitle: "System · Windows Terminal / PowerShell".into(),
+            subtitle: "System · Windows Terminal".into(),
             kind: "system".into(),
-            keywords: "terminal wt powershell pwsh cmd konsole shell".into(),
+            keywords: "terminal wt konsole shell".into(),
             confirm: false,
             uses: 0,
             low_priority: false,
+            group: None,
+            variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::SystemTerminal,
         },
@@ -806,6 +959,8 @@ mod tests {
         assert!(should_skip_shortcut("uninstall firefox"));
         assert!(should_skip_shortcut("deinstallieren"));
         assert!(should_skip_shortcut("python 3.12 manuals"));
+        assert!(should_skip_shortcut("git faqs (frequently asked questions)"));
+        assert!(should_skip_shortcut("install additional tools for node.js"));
         assert!(!should_skip_shortcut("visual studio code"));
         assert!(!should_skip_shortcut("google chrome"));
     }
@@ -814,9 +969,37 @@ mod tests {
     fn deprioritizes_admin_tools() {
         assert!(is_low_priority_app(
             "active directory administrative center",
-            "administrative tools"
+            "administrative tools",
+            0
         ));
-        assert!(!is_low_priority_app("visual studio code", "visual studio code"));
+        assert!(!is_low_priority_app("visual studio code", "visual studio code", 0));
+        assert!(!is_low_priority_app("windows powershell", "windows powershell", 2));
+        assert!(is_low_priority_app("windows powershell ise 5.1", "windows powershell", 30));
+    }
+
+    #[test]
+    fn groups_powershell_and_vs_variants_with_clean_primary_ranking() {
+        let (g_main, r_main) = classify_app_family("windows powershell", "windows powershell");
+        let (g_ps7, r_ps7) = classify_app_family("powershell 7 (x64)", "powershell");
+        let (g_x86, r_x86) = classify_app_family("windows powershell (x86)", "windows powershell");
+        let (g_ise, r_ise) = classify_app_family("windows powershell ise 5.1", "windows powershell");
+        let (g_dev, r_dev) = classify_app_family("developer powershell for vs", "visual studio tools");
+
+        assert_eq!(g_main, "powershell");
+        assert_eq!(g_ps7, "powershell");
+        assert_eq!(g_x86, "powershell");
+        assert_eq!(g_ise, "powershell");
+        assert_eq!(g_dev, "powershell");
+        assert!(r_ps7 < r_main);
+        assert!(r_main < r_dev);
+        assert!(r_dev < r_x86);
+        assert!(r_x86 < r_ise);
+
+        let (g_vs1, r_vs1) = classify_app_family("developer command prompt for vs", "visual studio tools");
+        let (g_vs2, r_vs2) = classify_app_family("x86_x64 cross tools command prompt for vs", "vc");
+        assert_eq!(g_vs1, "vs-command-prompt");
+        assert_eq!(g_vs2, "vs-command-prompt");
+        assert!(r_vs1 < r_vs2);
     }
 
     #[test]

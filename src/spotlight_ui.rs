@@ -265,6 +265,38 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     font-weight: 700;
   }
 
+  .row.variant-child {
+    padding-left: 34px;
+    opacity: 0.92;
+  }
+  .row.variant-child::after {
+    content: "";
+    position: absolute;
+    left: 20px;
+    top: 4px;
+    bottom: 4px;
+    width: 1.5px;
+    border-radius: 2px;
+    background: var(--df-line);
+  }
+  .grp-pill {
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: var(--df-accent);
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid var(--df-line);
+    border-radius: 99px;
+    padding: 2.5px 7px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .grp-pill:hover, .grp-pill.open {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: var(--df-accent);
+  }
   .tag {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 9px;
@@ -744,6 +776,86 @@ function setFilter(f) {
   document.getElementById('query').focus();
 }
 
+let expandedGroups = new Set();
+
+function collapseAppFamilies(items, qLower) {
+  const buckets = new Map();
+  for (const it of items) {
+    if (it.kind === 'app' && it.group) {
+      let arr = buckets.get(it.group);
+      if (!arr) { arr = []; buckets.set(it.group, arr); }
+      arr.push(it);
+    }
+  }
+
+  const qTokens = qLower ? qLower.split(/\s+/).filter(Boolean) : [];
+  const emittedGroups = new Set();
+  const out = [];
+
+  for (const it of items) {
+    if (!(it.kind === 'app' && it.group)) {
+      out.push(it);
+      continue;
+    }
+    const g = it.group;
+    if (emittedGroups.has(g)) continue;
+    emittedGroups.add(g);
+
+    const members = buckets.get(g) || [it];
+    if (members.length <= 1) {
+      out.push(it);
+      continue;
+    }
+
+    // Rank members: prefer specific multi-token query hit (e.g. "ise" or "x86"), else highest uses + lowest variant_rank
+    const sorted = [...members].sort((a, b) => {
+      if (qTokens.length > 0) {
+        const aName = a.name.toLowerCase();
+        const bName = b.name.toLowerCase();
+        const aAll = qTokens.every(t => aName.includes(t));
+        const bAll = qTokens.every(t => bName.includes(t));
+        if (aAll !== bAll) return aAll ? -1 : 1;
+      }
+      const aPri = (a.uses || 0) * 100 - (a.variant_rank || 0);
+      const bPri = (b.uses || 0) * 100 - (b.variant_rank || 0);
+      if (aPri !== bPri) return bPri - aPri;
+      return a.name.localeCompare(b.name);
+    });
+
+    const head = sorted[0];
+    const variants = sorted.slice(1);
+    const isExp = expandedGroups.has(g);
+    out.push({
+      ...head,
+      _groupKey: g,
+      _variantCount: variants.length,
+      _expanded: isExp,
+    });
+    if (isExp) {
+      for (const v of variants) {
+        out.push({
+          ...v,
+          _isVariant: true,
+          _parentGroup: g,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function toggleGroup(ev, groupKey) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  if (!groupKey) return;
+  if (expandedGroups.has(groupKey)) expandedGroups.delete(groupKey);
+  else expandedGroups.add(groupKey);
+  updateResults();
+  document.getElementById('query').focus();
+}
+
 function updateResults() {
   const raw = document.getElementById('query').value;
   const q = raw.trim().toLowerCase();
@@ -815,7 +927,10 @@ function updateResults() {
     }
 
     if (activeFilter !== 'power') {
-      const apps = pool.filter(i => i.kind === 'app' && !recentIds.has(i.id));
+      const apps = collapseAppFamilies(
+        pool.filter(i => i.kind === 'app' && !recentIds.has(i.id)),
+        ''
+      );
       pushSection('Apps', apps.slice(0, 20));
     }
   } else {
@@ -835,8 +950,9 @@ function updateResults() {
       const sc = scoreEntry(item, q);
       if (sc > 0) scored.push({ item, sc: sc + (item.kind === 'window' ? 400 : 0) });
     }
-    scored.sort((a, b) => b.sc - a.sc || a.item.name.localeCompare(b.item.name));
-    for (const { item } of scored.slice(0, 28)) {
+    scored.sort((a, b) => b.sc - a.sc || (a.item.variant_rank || 0) - (b.item.variant_rank || 0) || a.item.name.localeCompare(b.item.name));
+    const collapsed = collapseAppFamilies(scored.map(s => s.item), q);
+    for (const item of collapsed.slice(0, 28)) {
       renderRows.push({ type: 'item', item, idx: renderList.length });
       renderList.push(item);
     }
@@ -860,9 +976,13 @@ function render() {
     const { item, idx: i } = r;
     const sel = i === selectedIdx ? ' selected' : '';
     const conf = confirmId === item.id ? ' confirming' : '';
+    const varCls = item._isVariant ? ' variant-child' : '';
+    const baseSub = item._variantCount && !item._expanded
+      ? `${item.subtitle} · ${item._variantCount} weitere Variante${item._variantCount > 1 ? 'n' : ''} (→)`
+      : item.subtitle;
     const sub = confirmId === item.id
       ? 'NOCHMAL ↵ ZUM BESTÄTIGEN · ESC ABBRUCH'
-      : item.subtitle;
+      : baseSub;
     const tag = confirmId === item.id
       ? 'CONFIRM'
       : (item.kind === 'calc' || item.kind === 'clip' ? '↵ COPY'
@@ -875,12 +995,16 @@ function render() {
       ? escapeHtml(item.name)
       : highlightName(item.name, q);
     const hasImg = item.icon_data_url ? ' has-img' : '';
-    return `<div class="row kind-${item.kind}${sel}${conf}" data-idx="${i}" onmouseenter="hoverIdx(${i})" onclick="triggerIdx(${i})">
+    const grpPill = item._variantCount
+      ? `<button type="button" class="grp-pill${item._expanded ? ' open' : ''}" onclick='toggleGroup(event, ${JSON.stringify(item._groupKey)})' title="Varianten ein-/ausklappen (→ / ←)">+${item._variantCount} ${item._expanded ? '▾' : '▸'}</button>`
+      : '';
+    return `<div class="row kind-${item.kind}${sel}${conf}${varCls}" data-idx="${i}" onmouseenter="hoverIdx(${i})" onclick="triggerIdx(${i})">
       <div class="ico${hasImg}">${iconMarkup(item)}</div>
       <div class="meta">
         <div class="title">${titleHtml}</div>
         <div class="sub">${escapeHtml(sub)}</div>
       </div>
+      ${grpPill}
       <span class="tag">${tag}</span>
     </div>`;
   }).join('');
@@ -1047,6 +1171,28 @@ document.addEventListener('keydown', (e) => {
       confirmId = null;
       render();
     }
+  } else if (e.key === 'ArrowRight') {
+    const inp = document.getElementById('query');
+    const cur = renderList[selectedIdx];
+    if (cur && cur._groupKey && !cur._expanded && (!inp || inp.selectionStart === inp.value.length)) {
+      e.preventDefault();
+      expandedGroups.add(cur._groupKey);
+      updateResults();
+    }
+  } else if (e.key === 'ArrowLeft') {
+    const inp = document.getElementById('query');
+    const cur = renderList[selectedIdx];
+    const gk = cur && (cur._expanded ? cur._groupKey : cur._parentGroup);
+    if (gk && expandedGroups.has(gk) && (!inp || inp.selectionStart === inp.value.length)) {
+      e.preventDefault();
+      expandedGroups.delete(gk);
+      updateResults();
+      const headIdx = renderList.findIndex(x => x._groupKey === gk);
+      if (headIdx >= 0) {
+        selectedIdx = headIdx;
+        render();
+      }
+    }
   } else if (e.key === 'Enter') {
     e.preventDefault();
     triggerEntry(renderList[selectedIdx]);
@@ -1075,6 +1221,7 @@ function mapAudioDevices(list) {
 
 window.openSpotlight = async () => {
   confirmId = null;
+  expandedGroups.clear();
   resetFooterConfirm();
   const input = document.getElementById('query');
   input.value = '';
