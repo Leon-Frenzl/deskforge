@@ -202,12 +202,13 @@ fn create_widget_instance(
         .map_err(|e| format!("Failed to read {}: {}", html_path.display(), e))?;
     let html_hash = hash_str(&html);
 
+    let (sw, sh) = manifest.scaled_size();
     let mut wb = WindowBuilder::new()
         .with_title(format!("DeskForge - {}", manifest.name))
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
-        .with_inner_size(LogicalSize::new(manifest.width as f64, manifest.height as f64))
+        .with_inner_size(LogicalSize::new(sw as f64, sh as f64))
         .with_position(PhysicalPosition::new(manifest.x, manifest.y));
 
     #[cfg(windows)]
@@ -240,6 +241,7 @@ fn create_widget_instance(
         wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
     }
     let webview = wvb.build(&window).map_err(|e| e.to_string())?;
+    let _ = webview.zoom(manifest.scale.clamp(0.5, 1.5));
 
     #[cfg(windows)]
     let hwnd = {
@@ -421,9 +423,13 @@ fn sync_widgets(
                 w.window
                     .set_outer_position(PhysicalPosition::new(manifest.x, manifest.y));
             }
-            if w.manifest.width != manifest.width || w.manifest.height != manifest.height {
-                w.window
-                    .set_inner_size(LogicalSize::new(manifest.width as f64, manifest.height as f64));
+            if w.manifest.width != manifest.width
+                || w.manifest.height != manifest.height
+                || (w.manifest.scale - manifest.scale).abs() > 0.001
+            {
+                let (sw, sh) = manifest.scaled_size();
+                w.window.set_inner_size(LogicalSize::new(sw as f64, sh as f64));
+                let _ = w.webview.zoom(manifest.scale.clamp(0.5, 1.5));
             }
             if let Ok(html) = fs::read_to_string(dir.join("index.html")) {
                 let new_hash = hash_str(&html);
@@ -741,6 +747,7 @@ fn main() {
     // Active widgets state
     let mut active_widgets: HashMap<String, ActiveWidget> = HashMap::new();
     let mut window_to_widget: HashMap<WindowId, String> = HashMap::new();
+    let mut reload_nonce: u64 = 1;
 
     // Initial discovery
     {
@@ -1092,8 +1099,10 @@ fn main() {
                             .clamp(40, 2160) as u32;
                         w.manifest.width = width;
                         w.manifest.height = height;
+                        let (sw, sh) = w.manifest.scaled_size();
                         w.window
-                            .set_inner_size(LogicalSize::new(width as f64, height as f64));
+                            .set_inner_size(LogicalSize::new(sw as f64, sh as f64));
+                        let _ = w.webview.zoom(w.manifest.scale.clamp(0.5, 1.5));
                         let _ = save_widget_manifest(&w.dir, &w.manifest);
                         let js = format_js_resolve(req.id, true, &json!(true));
                         let _ = w.webview.evaluate_script(&js);
@@ -1596,18 +1605,54 @@ fn main() {
                         let js = format_launcher_resolve(req.id, true, &json!(true));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
+                    "setWidgetScale" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let raw_scale = req.params["scale"].as_f64().unwrap_or(1.0);
+                        let scale = if raw_scale.is_finite() {
+                            (raw_scale.clamp(0.5, 1.5) * 100.0).round() / 100.0
+                        } else {
+                            1.0
+                        };
+                        let res = if is_valid_widget_id(id) {
+                            let dir = widgets_root.join(id);
+                            load_widget_manifest(&dir).and_then(|mut m| {
+                                m.scale = scale;
+                                save_widget_manifest(&dir, &m)?;
+                                if let Some(w) = active_widgets.get_mut(id) {
+                                    w.manifest.scale = scale;
+                                    let (sw, sh) = w.manifest.scaled_size();
+                                    w.window
+                                        .set_inner_size(LogicalSize::new(sw as f64, sh as f64));
+                                    let _ = w.webview.zoom(scale);
+                                    let push = format!(
+                                        "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {}, scale: {} }} }}));",
+                                        w.manifest.x, w.manifest.y, scale
+                                    );
+                                    let _ = w.webview.evaluate_script(&push);
+                                }
+                                Ok(scale)
+                            })
+                        } else {
+                            Err("Invalid widget ID".into())
+                        };
+                        let js = match res {
+                            Ok(s) => format_launcher_resolve(req.id, true, &json!({ "scale": s })),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
                     "reloadWidget" => {
                         let id = req.params["id"].as_str().unwrap_or("");
-                        let palette = resolve_theme(&app_config.lock().unwrap().theme);
                         if let Some(w) = active_widgets.get_mut(id) {
                             if let Ok(html) = fs::read_to_string(w.dir.join("index.html")) {
                                 w.html_hash = hash_str(&html);
+                                reload_nonce = reload_nonce.wrapping_add(1);
                                 let url = deskforge_url(&format!(
-                                    "/widgets/{}/index.html?v={}",
-                                    id, w.html_hash
+                                    "/widgets/{}/index.html?v={}&r={}",
+                                    id, w.html_hash, reload_nonce
                                 ));
                                 let _ = w.webview.load_url(&url);
-                                let _ = w.webview.evaluate_script(&theme_apply_js(&palette));
+                                let _ = w.webview.zoom(w.manifest.scale.clamp(0.5, 1.5));
                             }
                         } else {
                             let _ = proxy.send_event(UserEvent::SyncWidgets);

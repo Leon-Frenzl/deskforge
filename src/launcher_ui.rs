@@ -413,14 +413,24 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
         </div>
         <div id="widgetList" class="widget-list"></div>
 
-        <!-- Clock Settings Drawer -->
-        <div id="clockSettings" class="widget-settings">
+        <!-- Universal Widget Settings Drawer -->
+        <div id="widgetSettings" class="widget-settings">
           <div class="ws-head">
-            <span>Depth Clock – Einstellungen (live)</span>
-            <button class="btn sm" onclick="closeClockSettings()">Fertig</button>
+            <span id="wsTitle">Widget – Anpassen (live)</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn sm" onclick="resetWidgetScale()">100 %</button>
+              <button class="btn sm" onclick="closeWidgetSettings()">Fertig</button>
+            </div>
           </div>
 
           <div class="ws-grid">
+            <div class="ws-field" style="grid-column: 1 / -1;">
+              <div class="ws-label"><span>Skalierung (Größe)</span><b id="valWidgetScale">100%</b></div>
+              <input id="wsWidgetScale" type="range" min="50" max="150" step="5" value="100" oninput="onWidgetScaleInput(this.value)" />
+            </div>
+          </div>
+
+          <div id="clockExtra" class="ws-grid" style="display:none;padding-top:8px;border-top:1px solid var(--border);">
             <div class="ws-field">
               <div class="ws-label"><span>Depth-Maskierung</span></div>
               <div class="seg" id="wsDepthMode">
@@ -445,16 +455,11 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
             </div>
 
             <div class="ws-field">
-              <div class="ws-label"><span>Größe</span><b id="valScale">100%</b></div>
-              <input id="wsScale" type="range" min="50" max="150" value="100" oninput="onClockRange('depth_scale', this.value, 'valScale', '%')" />
-            </div>
-
-            <div class="ws-field">
               <div class="ws-label"><span>Deckkraft</span><b id="valOpacity">84%</b></div>
               <input id="wsOpacity" type="range" min="25" max="100" value="84" oninput="onClockRange('depth_opacity', this.value, 'valOpacity', '%')" />
             </div>
 
-            <div class="ws-field">
+            <div class="ws-field" style="grid-column: 1 / -1;">
               <div class="ws-label"><span>Abstand (HH : MM)</span><b id="valSpread">0 px</b></div>
               <input id="wsSpread" type="range" min="0" max="200" value="0" oninput="onClockRange('depth_spread', this.value, 'valSpread', ' px')" />
             </div>
@@ -579,18 +584,19 @@ async function refreshWidgets() {
           `<button class="${m.index === monIdx ? 'active' : ''}" title="${escapeHtml(m.name)} (${m.width}×${m.height})" onclick='moveToMonitor(${JSON.stringify(w.id)}, ${m.index})'>M${m.index + 1}</button>`
         ).join('')}</div>`
       : '';
+    const scalePct = Math.round((typeof w.scale === 'number' ? w.scale : 1.0) * 100);
     return `
     <div class="widget-item">
       <div class="widget-left">
         <div class="dot ${w.enabled ? 'on' : 'off'}"></div>
         <div>
           <div class="w-name">${escapeHtml(w.name)}</div>
-          <div class="w-meta">${escapeHtml(w.id)} · M${monIdx + 1} · ${w.width}×${w.height} @ ${w.x}, ${w.y}</div>
+          <div class="w-meta">${escapeHtml(w.id)} · M${monIdx + 1} · ${w.width}×${w.height} · ${scalePct}%</div>
         </div>
       </div>
       <div class="w-actions">
         ${monBtns}
-        ${w.id === 'clock-glass' ? `<button class="btn sm" onclick="openClockSettings()">Anpassen</button>` : ''}
+        <button class="btn sm" onclick='openWidgetSettings(${JSON.stringify(w.id)}, ${JSON.stringify(w.name)}, ${scalePct})'>Anpassen</button>
         <button class="btn sm" onclick='toggleWidget(${JSON.stringify(w.id)}, ${!w.enabled})'>${w.enabled ? 'Ausblenden' : 'Aktivieren'}</button>
         <button class="btn sm" onclick='reloadWidget(${JSON.stringify(w.id)})'>Reload</button>
         <button class="btn sm danger" onclick='deleteWidget(${JSON.stringify(w.id)})'>Löschen</button>
@@ -606,31 +612,63 @@ async function moveToMonitor(id, monitor) {
 }
 
 let wsTimer = null;
-async function openClockSettings() {
-  const s = await call('getWidgetSettings', { id: 'clock-glass' });
-  const mode = s.depth_mode || 'ai';
-  const tone = s.depth_tone || 'light';
-  const sens = typeof s.depth_sens_v2 === 'number' ? s.depth_sens_v2 : 50;
-  const scale = typeof s.depth_scale === 'number' ? s.depth_scale : 100;
-  const opacity = typeof s.depth_opacity === 'number' ? s.depth_opacity : 84;
-  const spread = typeof s.depth_spread === 'number' ? s.depth_spread : 0;
+let scaleTimer = null;
+let activeSettingsWidgetId = null;
 
-  document.querySelectorAll('#wsDepthMode button').forEach(b => b.classList.toggle('active', b.dataset.val === mode));
-  document.querySelectorAll('#wsTone button').forEach(b => b.classList.toggle('active', b.dataset.val === tone));
-  document.getElementById('wsSens').value = String(sens);
-  document.getElementById('valSens').textContent = String(sens);
-  document.getElementById('wsScale').value = String(scale);
-  document.getElementById('valScale').textContent = `${scale}%`;
-  document.getElementById('wsOpacity').value = String(opacity);
-  document.getElementById('valOpacity').textContent = `${opacity}%`;
-  document.getElementById('wsSpread').value = String(spread);
-  document.getElementById('valSpread').textContent = `${spread} px`;
+async function openWidgetSettings(id, name, scalePct) {
+  activeSettingsWidgetId = id;
+  document.getElementById('wsTitle').textContent = `${name} – Anpassen (live)`;
+  const pct = Math.max(50, Math.min(150, Number(scalePct) || 100));
+  document.getElementById('wsWidgetScale').value = String(pct);
+  document.getElementById('valWidgetScale').textContent = `${pct}%`;
 
-  document.getElementById('clockSettings').classList.add('show');
+  const extra = document.getElementById('clockExtra');
+  if (id === 'clock-glass') {
+    const s = await call('getWidgetSettings', { id: 'clock-glass' });
+    const mode = s.depth_mode || 'ai';
+    const tone = s.depth_tone || 'theme';
+    const sens = typeof s.depth_sens_v2 === 'number' ? s.depth_sens_v2 : 50;
+    const opacity = typeof s.depth_opacity === 'number' ? s.depth_opacity : 84;
+    const spread = typeof s.depth_spread === 'number' ? s.depth_spread : 0;
+
+    document.querySelectorAll('#wsDepthMode button').forEach(b => b.classList.toggle('active', b.dataset.val === mode));
+    document.querySelectorAll('#wsTone button').forEach(b => b.classList.toggle('active', b.dataset.val === tone));
+    document.getElementById('wsSens').value = String(sens);
+    document.getElementById('valSens').textContent = String(sens);
+    document.getElementById('wsOpacity').value = String(opacity);
+    document.getElementById('valOpacity').textContent = `${opacity}%`;
+    document.getElementById('wsSpread').value = String(spread);
+    document.getElementById('valSpread').textContent = `${spread} px`;
+    extra.style.display = 'grid';
+  } else {
+    extra.style.display = 'none';
+  }
+
+  document.getElementById('widgetSettings').classList.add('show');
 }
-function closeClockSettings() {
-  document.getElementById('clockSettings').classList.remove('show');
+
+function closeWidgetSettings() {
+  document.getElementById('widgetSettings').classList.remove('show');
+  activeSettingsWidgetId = null;
+  refreshWidgets();
 }
+
+function onWidgetScaleInput(rawVal) {
+  const pct = Math.max(50, Math.min(150, Number(rawVal) || 100));
+  document.getElementById('valWidgetScale').textContent = `${pct}%`;
+  if (!activeSettingsWidgetId) return;
+  const id = activeSettingsWidgetId;
+  clearTimeout(scaleTimer);
+  scaleTimer = setTimeout(() => {
+    call('setWidgetScale', { id, scale: pct / 100 }).catch(() => {});
+  }, 50);
+}
+
+function resetWidgetScale() {
+  document.getElementById('wsWidgetScale').value = '100';
+  onWidgetScaleInput(100);
+}
+
 async function setClockOpt(key, val) {
   await call('updateWidgetSettings', { id: 'clock-glass', settings: { [key]: val } });
   if (key === 'depth_mode') {

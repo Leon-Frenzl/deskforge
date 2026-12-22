@@ -70,6 +70,25 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
       window.deskforge.startDrag().catch(() => {});
     }
   });
+
+  // Always pull the latest adaptive per-widget theme after navigation/reload
+  window.addEventListener('DOMContentLoaded', () => {
+    window.deskforge.getTheme().then((t) => {
+      if (!t || typeof t !== 'object') return;
+      const r = document.documentElement.style;
+      if (t.fg) r.setProperty('--df-fg', t.fg);
+      if (t.fg_muted) r.setProperty('--df-fg-muted', t.fg_muted);
+      if (t.accent) r.setProperty('--df-accent', t.accent);
+      if (t.accent_2) r.setProperty('--df-accent-2', t.accent_2);
+      if (t.accent_glow) r.setProperty('--df-accent-glow', t.accent_glow);
+      if (t.line) r.setProperty('--df-line', t.line);
+      if (t.shadow) r.setProperty('--df-shadow', t.shadow);
+      if (t.surface) r.setProperty('--df-surface', t.surface);
+      if (t.surface_2) r.setProperty('--df-surface-2', t.surface_2);
+      if (t.border) r.setProperty('--df-border', t.border);
+      window.dispatchEvent(new CustomEvent('deskforge:theme', { detail: t }));
+    }).catch(() => {});
+  });
 })();
 "#;
 
