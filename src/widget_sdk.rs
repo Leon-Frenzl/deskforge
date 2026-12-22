@@ -605,8 +605,18 @@ pub fn pick_dfwidget_file() -> Option<PathBuf> {
     None
 }
 
+#[derive(Debug, Clone)]
+pub struct ReleaseInfo {
+    pub tag: String,
+    pub html_url: String,
+    pub asset_url: Option<String>,
+}
+
+const ALLOWED_DOWNLOAD_PREFIX: &str =
+    "https://github.com/Leon-Frenzl/deskforge/releases/download/";
+
 /// Checks GitHub Releases once (non-blocking caller) for a newer semantic version.
-pub fn check_latest_github_release(current_version: &str) -> Option<(String, String)> {
+pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(4))
         .user_agent("DeskForge-UpdateCheck")
@@ -621,15 +631,149 @@ pub fn check_latest_github_release(current_version: &str) -> Option<(String, Str
     }
     let val: serde_json::Value = resp.json().ok()?;
     let tag = val["tag_name"].as_str()?.trim().to_string();
-    let url = val["html_url"]
+    let html_url = val["html_url"]
         .as_str()
         .unwrap_or("https://github.com/Leon-Frenzl/deskforge/releases/latest")
         .to_string();
-    if is_newer_semver(&tag, current_version) {
-        Some((tag, url))
-    } else {
-        None
+    if !is_newer_semver(&tag, current_version) {
+        return None;
     }
+    let asset_url = val["assets"].as_array().and_then(|arr| {
+        arr.iter().find_map(|a| {
+            let name = a["name"].as_str()?;
+            let dl = a["browser_download_url"].as_str()?;
+            if name.ends_with("-windows-x64.zip") && dl.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
+                Some(dl.to_string())
+            } else {
+                None
+            }
+        })
+    });
+    Some(ReleaseInfo {
+        tag,
+        html_url,
+        asset_url,
+    })
+}
+
+/// Downloads a verified GitHub Release ZIP and spawns a detached PowerShell helper that
+/// replaces binaries/widgets (preserving user `data.json` & `widget.toml`) after DeskForge exits,
+/// then relaunches DeskForge automatically.
+#[cfg(windows)]
+pub fn download_and_stage_update(app_root: &Path, asset_url: &str, tag: &str) -> Result<(), String> {
+    if !asset_url.starts_with(ALLOWED_DOWNLOAD_PREFIX) || !asset_url.ends_with(".zip") {
+        return Err("Ungültige Update-URL (nur offizielle DeskForge-Releases erlaubt)".into());
+    }
+    let safe_tag: String = tag
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .take(32)
+        .collect();
+    if safe_tag.is_empty() {
+        return Err("Ungültiges Release-Tag".into());
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!("deskforge-update-{}", safe_tag));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+    let zip_path = tmp_dir.join("release.zip");
+    let ext_dir = tmp_dir.join("extracted");
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .user_agent("DeskForge-Updater")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(asset_url)
+        .send()
+        .map_err(|e| format!("Download fehlgeschlagen: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download HTTP {}", resp.status()));
+    }
+    let bytes = resp.bytes().map_err(|e| e.to_string())?;
+    fs::write(&zip_path, &bytes).map_err(|e| e.to_string())?;
+
+    let mut unzip = Command::new("powershell");
+    unzip.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        &format!(
+            "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+            zip_path.display().to_string().replace('\'', "''"),
+            ext_dir.display().to_string().replace('\'', "''"),
+        ),
+    ]);
+    unzip.creation_flags(CREATE_NO_WINDOW);
+    let st = unzip.status().map_err(|e| e.to_string())?;
+    if !st.success() || !ext_dir.join("deskforge.exe").is_file() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err("Release-Archiv enthält keine gültige deskforge.exe".into());
+    }
+
+    // Write detached updater script that waits for DeskForge to exit, applies update, and relaunches
+    let script_path = tmp_dir.join("apply-update.ps1");
+    let pid = std::process::id();
+    let script = format!(
+        r#"$ErrorActionPreference = 'SilentlyContinue'
+$src = '{src}'
+$dst = '{dst}'
+$tmp = '{tmp}'
+try {{ Wait-Process -Id {pid} -Timeout 10 }} catch {{}}
+Start-Sleep -Milliseconds 800
+Get-Process deskforge | Stop-Process -Force
+Start-Sleep -Milliseconds 600
+Copy-Item -Force (Join-Path $src 'deskforge.exe') (Join-Path $dst 'deskforge.exe')
+Get-ChildItem $src -Filter '*.dll' | ForEach-Object {{ Copy-Item -Force $_.FullName $dst }}
+foreach ($doc in @('README.md', 'WIDGET_SDK.md', 'AI_WIDGET_GUIDE.md', 'uninstall.ps1', 'enable-win-to-f24.reg', 'restore-win-key.reg')) {{
+  $p = Join-Path $src $doc
+  if (Test-Path $p) {{ Copy-Item -Force $p (Join-Path $dst $doc) }}
+}}
+foreach ($ext in @('chrome-theme', 'chrome-newtab')) {{
+  $p = Join-Path $src $ext
+  if (Test-Path $p) {{ Copy-Item -Recurse -Force $p $dst }}
+}}
+$srcWidgets = Join-Path $src 'widgets'
+if (Test-Path $srcWidgets) {{
+  Get-ChildItem $srcWidgets -Directory | ForEach-Object {{
+    $t = Join-Path (Join-Path $dst 'widgets') $_.Name
+    New-Item -ItemType Directory -Force -Path $t | Out-Null
+    Get-ChildItem $_.FullName -File | Where-Object {{ $_.Name -ne 'data.json' -and $_.Name -ne 'widget.toml' }} | ForEach-Object {{
+      Copy-Item -Force $_.FullName (Join-Path $t $_.Name)
+    }}
+    if (-not (Test-Path (Join-Path $t 'widget.toml')) -and (Test-Path (Join-Path $_.FullName 'widget.toml'))) {{
+      Copy-Item -Force (Join-Path $_.FullName 'widget.toml') (Join-Path $t 'widget.toml')
+    }}
+  }}
+}}
+Start-Process explorer.exe -ArgumentList ('"' + (Join-Path $dst 'deskforge.exe') + '"')
+Start-Sleep -Seconds 2
+Remove-Item -Recurse -Force $tmp
+"#,
+        src = ext_dir.display().to_string().replace('\'', "''"),
+        dst = app_root.display().to_string().replace('\'', "''"),
+        tmp = tmp_dir.display().to_string().replace('\'', "''"),
+        pid = pid,
+    );
+    fs::write(&script_path, script).map_err(|e| e.to_string())?;
+
+    let mut helper = Command::new("powershell");
+    helper.args([
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        &script_path.display().to_string(),
+    ]);
+    helper.creation_flags(CREATE_NO_WINDOW);
+    helper.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn download_and_stage_update(_app_root: &Path, _asset_url: &str, _tag: &str) -> Result<(), String> {
+    Err("Auto-Update wird aktuell nur unter Windows unterstützt".into())
 }
 
 fn parse_semver(s: &str) -> (u32, u32, u32) {
