@@ -420,18 +420,14 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </div>
         </div>
 
-        <div class="group-title">Edit-Modus &amp; Schutz vor versehentlichem Verschieben</div>
+        <div class="group-title">Edit-Modus &amp; Desktop-Click-Through</div>
         <div class="grid-row" style="margin-bottom: 14px; gap: 10px;">
           <div>
             <div style="font-weight:600; font-size:12.5px;">Globaler Edit-Modus (<code>Ctrl+Alt+E</code>)</div>
-            <div class="hint">Zeigt gestrichelte Rahmen &amp; magnetisches Einrasten an Nachbar-Widgets.</div>
+            <div class="hint">Außerhalb von <code>Ctrl+Alt+E</code> sind alle Widgets nicht anklickbar (Click-Through). Im Edit-Modus lassen sie sich verschieben, skalieren und anpassen.</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
             <button class="btn sm" id="btnEditMode" onclick="toggleEditMode()">Edit-Modus: Aus</button>
-            <div class="seg" id="lockOutsideSeg">
-              <button data-locked="false" onclick="setLockOutsideEdit(false)">Frei</button>
-              <button data-locked="true" onclick="setLockOutsideEdit(true)">Nur im Edit</button>
-            </div>
           </div>
         </div>
 

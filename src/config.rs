@@ -172,7 +172,7 @@ impl Default for AppConfig {
             hide_taskbar: false,
             font_family: String::new(),
             auto_wallpaper_profiles: true,
-            lock_outside_edit: false,
+            lock_outside_edit: true,
             osd_enabled: true,
             window_opacity_enabled: true,
             window_opacity_rules: Vec::new(),

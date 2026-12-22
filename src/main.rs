@@ -1135,6 +1135,8 @@ fn create_widget_instance(
         win_desktop::pin_window_to_desktop(h);
         h
     };
+    // Widgets are strictly click-through outside Ctrl+Alt+E Edit Mode
+    let _ = window.set_ignore_cursor_events(true);
 
     println!(
         "[deskforge] Spawned widget '{}' ({}x{}) at ({}, {})",
@@ -1971,6 +1973,7 @@ fn main() {
             Event::UserEvent(UserEvent::ToggleEditMode) => {
                 edit_mode = !edit_mode;
                 for w in active_widgets.values() {
+                    let _ = w.window.set_ignore_cursor_events(!edit_mode);
                     let _ = w
                         .webview
                         .evaluate_script(&edit_mode_apply_js(edit_mode, &w.manifest.name));
@@ -2535,6 +2538,7 @@ fn main() {
                     let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
                     let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
                     let _ = w.webview.evaluate_script(&font_apply_js(&font));
+                    let _ = w.window.set_ignore_cursor_events(!edit_mode);
                     if edit_mode {
                         let _ = w
                             .webview
@@ -2646,8 +2650,7 @@ fn main() {
 
                 match req.method.as_str() {
                     "startDrag" => {
-                        let lock_outside = app_config.lock().unwrap().lock_outside_edit;
-                        if edit_mode || (!w.manifest.locked && !lock_outside) {
+                        if edit_mode && !w.manifest.locked {
                             let _ = w.window.drag_window();
                         }
                         let js = format_js_resolve(req.id, true, &json!(true));
