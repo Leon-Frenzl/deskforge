@@ -982,6 +982,24 @@ rules = [
   {{ mime = "application/{{pdf,doc,rtf}}", fg = "{ok_col}" }},
   {{ url = "*", fg = "{fg}" }},
 ]
+
+[icon]
+prepend_dirs = [
+  {{ name = ".config", text = "", fg = "{accent}" }},
+  {{ name = ".git", text = "", fg = "{accent_2}" }},
+  {{ name = "Desktop", text = "", fg = "{accent}" }},
+  {{ name = "Documents", text = "󰈙", fg = "{accent}" }},
+  {{ name = "Downloads", text = "󰉍", fg = "{accent}" }},
+  {{ name = "Music", text = "󰎈", fg = "{accent}" }},
+  {{ name = "Pictures", text = "󰉏", fg = "{accent}" }},
+  {{ name = "Public", text = "󰉋", fg = "{accent}" }},
+  {{ name = "Videos", text = "󰕧", fg = "{accent}" }},
+]
+prepend_conds = [
+  {{ if = "hidden & dir", text = "󰉋", fg = "{muted}" }},
+  {{ if = "dir & link", text = "", fg = "{accent_2}" }},
+  {{ if = "dir", text = "", fg = "{accent}" }},
+]
 "#,
         header = YAZI_MANAGED_HEADER,
         id = theme.id,
@@ -1352,6 +1370,7 @@ mod tests {
         assert!(parsed_dark.get("tabs").is_some());
         assert!(parsed_dark.get("mode").is_some());
         assert!(parsed_dark.get("filetype").is_some());
+        assert!(parsed_dark.get("icon").is_some());
         assert!(raw_dark.contains("#88c0d0"));
         assert!(yazi_cfg.join("yazi.toml").is_file());
 
