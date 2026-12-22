@@ -3,6 +3,7 @@
 mod apps;
 mod audio;
 mod bridge;
+mod browser_sync;
 mod config;
 mod depth;
 mod launcher_ui;
@@ -911,6 +912,7 @@ fn main() {
         let cfg = app_config.lock().unwrap();
         (resolve_theme(&cfg.theme), cfg.font_family.clone())
     };
+    browser_sync::start_local_newtab_server(app_root.clone());
     theme::sync_chrome_theme(&app_root, &initial_palette);
     let (spotlight_window, spotlight_webview) = create_spotlight_window(
         &event_loop,
@@ -2298,10 +2300,40 @@ fn main() {
                             "current_wallpaper_id": current_wp_id,
                             "wallpaper_profiles": wp_profiles,
                             "installed_fonts": win_desktop::list_installed_nerd_fonts(),
+                            "browser_sync": browser_sync::status_report(),
                             "themes": all_themes(),
                             "layouts": layout::all_presets(),
                         });
                         let js = format_launcher_resolve(req.id, true, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "syncBrowsersNow" => {
+                        let (theme_id, font) = {
+                            let cfg = app_config.lock().unwrap();
+                            (cfg.theme.clone(), cfg.font_family.clone())
+                        };
+                        let palette = resolve_theme(&theme_id);
+                        theme::sync_chrome_theme(&app_root, &palette);
+                        let report = browser_sync::sync_all_browsers(&app_root, &palette, &font);
+                        let js = format_launcher_resolve(req.id, true, &json!(report));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "openLiveNewTab" => {
+                        let url = format!("http://127.0.0.1:{}/newtab", browser_sync::NEWTAB_PORT);
+                        let res = apps::open_external_target(&url);
+                        let js = match res {
+                            Ok(()) => format_launcher_resolve(req.id, true, &json!({ "url": url })),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "openBrowserThemeFolder" => {
+                        let folder = app_root.join("chrome-newtab");
+                        let res = apps::open_external_target(&folder.to_string_lossy());
+                        let js = match res {
+                            Ok(()) => format_launcher_resolve(req.id, true, &json!(true)),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "setAutoWallpaperProfiles" => {
@@ -2453,6 +2485,9 @@ fn main() {
                             let _ = w.webview.evaluate_script(&fjs);
                         }
                         theme::sync_terminal_font(&clean);
+                        let theme_id = app_config.lock().unwrap().theme.clone();
+                        let palette = resolve_theme(&theme_id);
+                        let _ = browser_sync::sync_all_browsers(&app_root, &palette, &clean);
                         let js = format_launcher_resolve(req.id, true, &json!({ "font": clean }));
                         let _ = launcher_webview.evaluate_script(&js);
                     }

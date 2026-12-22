@@ -435,6 +435,22 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </div>
         </div>
 
+        <div class="group-title">Browser-Theme-Sync (Alle Browser)</div>
+        <div class="grid-row" style="margin-bottom: 14px; flex-direction: column; align-items: stretch; gap: 10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600; font-size:12.5px;">Standardisierter Multi-Browser-Sync</div>
+              <div class="hint">Passt Chrome/Edge/Brave (Theme-Policy), Firefox/Zen (<code>userChrome.css</code>) &amp; die Live-Startseite (<code>http://127.0.0.1:47321/newtab</code>) ans Wallpaper an.</div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn sm" onclick="syncBrowsersNow()">Jetzt syncen</button>
+              <button class="btn sm" onclick="openLiveNewTab()">Live-Startseite</button>
+              <button class="btn sm" onclick="openBrowserThemeFolder()">Extension-Ordner</button>
+            </div>
+          </div>
+          <div id="browserSyncList" class="hint" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+        </div>
+
         <div class="group-title">Windows-Taskbar & App-Launcher</div>
         <div class="grid-row">
           <div>
@@ -690,6 +706,37 @@ async function loadDesign() {
     sel.innerHTML = opts.join('');
     sel.value = active;
   }
+
+  renderBrowserSync(state.browser_sync);
+}
+
+function renderBrowserSync(report) {
+  const box = document.getElementById('browserSyncList');
+  if (!box) return;
+  if (!report || !Array.isArray(report.browsers) || !report.browsers.length) {
+    box.innerHTML = '<span>Keine unterstützten Browser erkannt — nutze <code>http://127.0.0.1:47321/newtab</code> in jedem Browser.</span>';
+    return;
+  }
+  box.innerHTML = report.browsers.map(b =>
+    `<span style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:rgba(255,255,255,0.03);font-size:11px;">` +
+    `<b style="color:var(--text)">${escapeHtml(b.name)}</b> · ${escapeHtml(b.detail)}</span>`
+  ).join('');
+}
+
+async function syncBrowsersNow() {
+  const report = await call('syncBrowsersNow');
+  renderBrowserSync(report);
+  flashDesign(`Browser-Theme gesynct (${(report.browsers || []).length} Browser erkannt · Live-Startseite aktiv).`);
+}
+
+async function openLiveNewTab() {
+  await call('openLiveNewTab');
+  flashDesign('Live-Startseite (http://127.0.0.1:47321/newtab) im Browser geöffnet.');
+}
+
+async function openBrowserThemeFolder() {
+  await call('openBrowserThemeFolder');
+  flashDesign('Extension-Ordner geöffnet (chrome-newtab / chrome-theme).');
 }
 
 function flashDesign(msg) {
