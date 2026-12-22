@@ -890,6 +890,45 @@ fn shell_run_as_admin(file: &str, args: Option<&str>, cwd: Option<&str>) -> Resu
 
     if ext_is_lnk {
         if let Some((mut target, mut lnk_args, lnk_cwd)) = resolve_lnk_shortcut(Path::new(file)) {
+            let exe_name = Path::new(&target)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            // Windows 11 bypasses DefTerm delegation across UAC elevation, which otherwise opens
+            // elevated PowerShell/CMD in the legacy blue `conhost.exe`. Wrap console shells in `wt.exe`
+            // so elevated terminals keep DeskForge Obsidian colors, 88% transparency, Nerd Font & Starship!
+            if matches!(exe_name.as_str(), "powershell.exe" | "pwsh.exe" | "cmd.exe")
+                && !lnk_args.to_ascii_lowercase().contains("-windowstyle hidden")
+            {
+                let mut wt_args = String::new();
+                if !lnk_cwd.is_empty() {
+                    wt_args.push_str(&format!("-d \"{}\" ", lnk_cwd.trim_end_matches('\\')));
+                }
+                wt_args.push_str(&format!("\"{}\"", target));
+                if !lnk_args.is_empty() {
+                    wt_args.push(' ');
+                    wt_args.push_str(&lnk_args);
+                }
+                let w_wt = encode_wide_null("wt.exe");
+                let w_wt_args = encode_wide_null(&wt_args);
+                let wt_res = unsafe {
+                    ShellExecuteW(
+                        None,
+                        w!("runas"),
+                        PCWSTR(w_wt.as_ptr()),
+                        PCWSTR(w_wt_args.as_ptr()),
+                        PCWSTR::null(),
+                        SW_SHOWNORMAL,
+                    )
+                };
+                let wt_code = wt_res.0 as isize;
+                if wt_code > 32 || wt_code == 5 {
+                    return Ok(());
+                }
+            }
+
             if target.to_ascii_lowercase().ends_with(".msc") {
                 lnk_args = if lnk_args.is_empty() {
                     format!("\"{}\"", target)

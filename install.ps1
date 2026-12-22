@@ -182,6 +182,24 @@ function Configure-WindowsTerminalRice {
             Set-ItemProperty -Path $startupKey -Name "DelegationConsole" -Value "{2EACA947-7F5F-4CFA-BA87-8676EEF3BEF3}"
             Set-ItemProperty -Path $startupKey -Name "DelegationTerminal" -Value "{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}"
 
+            # Replace legacy blue PowerShell conhost palette (#012456) with DeskForge Obsidian dark + 88% alpha
+            $conKeys = @(
+                "HKCU:\Console",
+                "HKCU:\Console\%SystemRoot%_System32_WindowsPowerShell_v1.0_powershell.exe",
+                "HKCU:\Console\%SystemRoot%_SysWOW64_WindowsPowerShell_v1.0_powershell.exe"
+            )
+            foreach ($ck in $conKeys) {
+                if (-not (Test-Path $ck)) { New-Item -Path $ck -Force | Out-Null }
+                Set-ItemProperty -Path $ck -Name "ScreenColors" -Type DWord -Value 0x07
+                Set-ItemProperty -Path $ck -Name "PopupColors" -Type DWord -Value 0xF5
+                Set-ItemProperty -Path $ck -Name "ColorTable00" -Type DWord -Value 0x00110E0D
+                Set-ItemProperty -Path $ck -Name "ColorTable05" -Type DWord -Value 0x00DD78C6
+                Set-ItemProperty -Path $ck -Name "ColorTable06" -Type DWord -Value 0x007BC0E5
+                Set-ItemProperty -Path $ck -Name "ColorTable07" -Type DWord -Value 0x00F4F3F4
+                Set-ItemProperty -Path $ck -Name "WindowAlpha" -Type DWord -Value 224
+                Set-ItemProperty -Path $ck -Name "FaceName" -Type String -Value "JetBrainsMono NF"
+            }
+
             if (-not $json.schemes) { $json | Add-Member -NotePropertyName "schemes" -NotePropertyValue @() }
             $hasDf = $false
             foreach ($s in $json.schemes) {

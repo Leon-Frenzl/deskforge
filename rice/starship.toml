@@ -5,6 +5,7 @@ add_newline = false
 command_timeout = 1000
 
 format = """
+${env_var.DESKFORGE_ADMIN}\
 $directory\
 $git_branch\
 $git_status\
@@ -14,6 +15,11 @@ $python\
 $cmd_duration\
 $line_break\
 $character"""
+
+[env_var.DESKFORGE_ADMIN]
+variable = "DESKFORGE_ADMIN"
+symbol = "󰒃 "
+format = "[ $symbolADMIN ](bold fg:#0d0f14 bg:#e06c75) "
 
 [directory]
 style = "bold #88c0d0"

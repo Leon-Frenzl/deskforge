@@ -1,9 +1,24 @@
-# DeskForge unified shell commands & Starship prompt for PowerShell (5.1 & 7+)
+﻿# DeskForge unified shell commands & Starship prompt for PowerShell (5.1 & 7+)
+if ($global:__DeskForgeShellLoaded) { return }
+$global:__DeskForgeShellLoaded = $true
+
 $dfBin = Join-Path $env:LOCALAPPDATA "DeskForge\bin"
 if ((Test-Path $dfBin) -and (($env:Path -split ';') -notcontains $dfBin)) {
     $env:Path = "$dfBin;$env:Path"
 }
-if (Get-Command starship -ErrorAction SilentlyContinue) {
+
+# Detect elevated Administrator session for clear visual prompt + tab badge
+try {
+    $__dfPrincipal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($__dfPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $env:DESKFORGE_ADMIN = "1"
+        $Host.UI.RawUI.WindowTitle = "ADMIN · PowerShell"
+    } else {
+        Remove-Item Env:DESKFORGE_ADMIN -ErrorAction SilentlyContinue
+    }
+} catch {}
+
+if ($Host.Name -eq 'ConsoleHost' -and $env:TERM -ne 'dumb' -and (Get-Command starship -ErrorAction SilentlyContinue)) {
     Invoke-Expression (&starship init powershell)
 }
 

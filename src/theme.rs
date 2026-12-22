@@ -1053,6 +1053,24 @@ fn update_starship_toml_accent(raw: &str, accent_hex: &str) -> String {
     if raw.ends_with('\n') {
         joined.push('\n');
     }
+    // Auto-upgrade DeskForge starship configs formed before v0.13.3 with the ADMIN badge
+    if joined.contains("# DeskForge minimal Starship prompt")
+        && !joined.contains("DESKFORGE_ADMIN")
+    {
+        joined = joined.replacen(
+            "format = \"\"\"\n$directory\\",
+            "format = \"\"\"\n${env_var.DESKFORGE_ADMIN}\\\n$directory\\",
+            1,
+        );
+        joined = joined.replacen(
+            "format = \"\"\"\r\n$directory\\",
+            "format = \"\"\"\r\n${env_var.DESKFORGE_ADMIN}\\\r\n$directory\\",
+            1,
+        );
+        joined.push_str(
+            "\n[env_var.DESKFORGE_ADMIN]\nvariable = \"DESKFORGE_ADMIN\"\nsymbol = \"󰒃 \"\nformat = \"[ $symbolADMIN ](bold fg:#0d0f14 bg:#e06c75) \"\n",
+        );
+    }
     joined
 }
 
