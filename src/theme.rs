@@ -1088,12 +1088,13 @@ fn sync_starship_theme(theme: &ThemePalette) {
     }
 }
 
-fn update_wt_settings_json(
+pub(crate) fn update_wt_settings_json(
     raw: &str,
     theme: &ThemePalette,
     font_family: Option<&str>,
 ) -> Option<String> {
-    let mut root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let cleaned = crate::app_sync::strip_jsonc(raw);
+    let mut root: serde_json::Value = serde_json::from_str(&cleaned).ok()?;
     let root_obj = root.as_object_mut()?;
     let schemes = root_obj
         .entry("schemes")
@@ -1121,8 +1122,39 @@ fn update_wt_settings_json(
         schemes.push(serde_json::Value::Object(built));
     }
 
+    // Auto-migrate legacy Nerd Font v2 name & flat uniform transparency on DeskForge-managed WT profiles
+    if let Some(defaults_obj) = root_obj
+        .get_mut("profiles")
+        .and_then(|p| p.as_object_mut())
+        .and_then(|p| p.get_mut("defaults"))
+        .and_then(|d| d.as_object_mut())
+    {
+        if let Some(font_obj) = defaults_obj.get_mut("font").and_then(|f| f.as_object_mut()) {
+            if let Some(cur_face) = font_obj.get("face").and_then(|v| v.as_str()) {
+                if let Some(fixed) = crate::migrate::normalize_legacy_font_name(cur_face) {
+                    font_obj.insert("face".into(), serde_json::Value::String(fixed));
+                }
+            }
+        }
+        let is_df_profile = defaults_obj
+            .get("colorScheme")
+            .and_then(|v| v.as_str())
+            .map(|s| s == "DeskForge Obsidian")
+            .unwrap_or(false);
+        if is_df_profile {
+            defaults_obj.insert("useAcrylic".into(), serde_json::Value::Bool(false));
+            if !defaults_obj.contains_key("opacity") {
+                defaults_obj.insert("opacity".into(), serde_json::json!(88));
+            }
+            defaults_obj.remove("unfocusedAppearance");
+            root_obj.insert("useAcrylicInTabRow".into(), serde_json::Value::Bool(false));
+        }
+    }
+
     if let Some(font) = font_family {
-        let _ = update_wt_font_in_root(&mut root, font);
+        let normalized = crate::migrate::normalize_legacy_font_name(font)
+            .unwrap_or_else(|| font.to_string());
+        let _ = update_wt_font_in_root(&mut root, &normalized);
     }
 
     serde_json::to_string_pretty(&root).ok()
@@ -1347,6 +1379,32 @@ mod tests {
         assert!(updated.contains("#14161A"));
         assert!(updated.contains("\"face\": \"JetBrainsMono NF\""));
         assert!(updated.contains("\"opacity\": 84"));
+    }
+
+    #[test]
+    fn wt_sync_migrates_legacy_acrylic_and_v2_nerd_font_name() {
+        let legacy = r##"{
+            // JSONC comment in user settings
+            "schemes": [],
+            "useAcrylicInTabRow": true,
+            "profiles": {
+                "defaults": {
+                    "colorScheme": "DeskForge Obsidian",
+                    "useAcrylic": true,
+                    "opacity": 88,
+                    "unfocusedAppearance": { "opacity": 70, "useAcrylic": true },
+                    "font": { "face": "JetBrainsMono Nerd Font" },
+                }
+            }
+        }"##;
+        let nord = resolve_theme("nord");
+        let updated = update_wt_settings_json(legacy, &nord, None).expect("migrated WT json");
+        let parsed: serde_json::Value = serde_json::from_str(&updated).unwrap();
+        assert_eq!(parsed["useAcrylicInTabRow"], false);
+        assert_eq!(parsed["profiles"]["defaults"]["useAcrylic"], false);
+        assert_eq!(parsed["profiles"]["defaults"]["opacity"], 88);
+        assert!(parsed["profiles"]["defaults"].get("unfocusedAppearance").is_none());
+        assert_eq!(parsed["profiles"]["defaults"]["font"]["face"], "JetBrainsMono NF");
     }
 
     #[test]

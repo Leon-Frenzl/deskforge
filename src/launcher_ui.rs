@@ -351,8 +351,9 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </svg>
         </div>
         <span class="brand-name">DeskForge</span>
+        <span class="kbd" id="versionBadge">v…</span>
         <span class="kbd">Ctrl+Alt+W</span>
-        <button id="updateBadge" class="btn sm" style="display:none;color:var(--green);border-color:rgba(52,211,153,0.38);padding:3px 9px;" onclick="openUpdateUrl()"></button>
+        <button id="updateBadge" class="btn sm" style="padding:3px 9px;" onclick="openUpdateUrl()" title="Auf neue DeskForge-Version prüfen">↻ Update</button>
       </div>
 
       <div class="nav-pills">
@@ -1118,18 +1119,51 @@ async function importWidgetPkg() {
   }
 }
 
-async function openUpdateUrl() {
-  if (!latestUpdate) return;
+function applyUpdateBadgeState(u) {
+  const vb = document.getElementById('versionBadge');
+  if (vb && u && u.current) vb.textContent = 'v' + u.current;
   const b = document.getElementById('updateBadge');
+  if (!b) return;
+  if (u && u.available && u.tag) {
+    latestUpdate = u;
+    b.disabled = false;
+    b.style.color = 'var(--green)';
+    b.style.borderColor = 'rgba(52,211,153,0.38)';
+    b.textContent = u.asset_url ? `⬆ Update ${u.tag} installieren` : `Update ${u.tag}`;
+    b.title = u.asset_url ? '1-Klick Auto-Update (lädt, migriert & startet DeskForge nahtlos neu)' : 'GitHub Release öffnen';
+  } else {
+    latestUpdate = null;
+    b.disabled = false;
+    b.style.color = '';
+    b.style.borderColor = '';
+    b.textContent = '↻ Update';
+    b.title = 'Auf neue DeskForge-Version prüfen';
+  }
+}
+
+window.onUpdateFound = (u) => {
+  applyUpdateBadgeState(u);
+};
+
+async function openUpdateUrl() {
+  const b = document.getElementById('updateBadge');
+  if (!latestUpdate) {
+    if (b) {
+      b.disabled = true;
+      b.textContent = 'Prüft…';
+    }
+    await checkUpdateOnce(true);
+    return;
+  }
   if (latestUpdate.asset_url) {
     b.disabled = true;
-    b.textContent = 'Lädt Update…';
+    b.textContent = 'Lädt & migriert…';
     try {
       await call('installUpdate', { asset_url: latestUpdate.asset_url, tag: latestUpdate.tag, sha256: latestUpdate.asset_sha256 || '' });
       b.textContent = 'Startet neu…';
     } catch (e) {
       b.disabled = false;
-      b.textContent = `Update ${latestUpdate.tag}`;
+      b.textContent = `⬆ Update ${latestUpdate.tag} installieren`;
       flashDesign(`Update-Fehler: ${e.message || e}`);
     }
   } else if (latestUpdate.url) {
@@ -1137,17 +1171,21 @@ async function openUpdateUrl() {
   }
 }
 
-async function checkUpdateOnce() {
+async function checkUpdateOnce(manual = false) {
   try {
     const u = await call('checkUpdate');
-    if (u && u.available && u.tag) {
-      latestUpdate = u;
-      const b = document.getElementById('updateBadge');
-      b.textContent = u.asset_url ? `Update ${u.tag} installieren` : `Update ${u.tag}`;
-      b.title = u.asset_url ? '1-Klick Auto-Update (lädt, ersetzt & startet DeskForge neu)' : 'GitHub Release öffnen';
-      b.style.display = 'inline-flex';
+    applyUpdateBadgeState(u);
+    if (manual && u && !u.available) {
+      flashDesign(`DeskForge v${u.current || ''} ist auf dem neuesten Stand.`);
     }
-  } catch (e) {}
+  } catch (e) {
+    const b = document.getElementById('updateBadge');
+    if (b) {
+      b.disabled = false;
+      b.textContent = '↻ Update';
+    }
+    if (manual) flashDesign('Update-Prüfung fehlgeschlagen (Netzwerk prüfen).');
+  }
 }
 
 function escapeHtml(s) {

@@ -698,10 +698,105 @@ pub fn sha256_hex(data: &[u8]) -> String {
 const ALLOWED_DOWNLOAD_PREFIX: &str =
     "https://github.com/Leon-Frenzl/deskforge/releases/download/";
 
+/// Parses a `SHA256SUMS.txt` file (`<64-hex>  <filename>`) and extracts the digest for `asset_name`.
+pub fn parse_sha256sums_for_file(sums_text: &str, asset_name: &str) -> Option<String> {
+    for line in sums_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.len() < 66 {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(file) = parts.next() else {
+            continue;
+        };
+        let clean_file = file.trim_start_matches('*');
+        if clean_file.eq_ignore_ascii_case(asset_name)
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Extracts a ZIP archive in pure Rust with strict zip-slip path validation and zip-bomb caps.
+pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<(), String> {
+    const MAX_FILES: usize = 512;
+    const MAX_TOTAL_BYTES: u64 = 250 * 1024 * 1024;
+
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let reader = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(reader)
+        .map_err(|e| format!("Ungültiges ZIP-Archiv: {}", e))?;
+    if archive.len() > MAX_FILES {
+        return Err("Update-Archiv überschreitet Dateilimit".into());
+    }
+
+    let mut total_written = 0u64;
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel_path) = file.enclosed_name().map(|p| p.to_path_buf()) else {
+            return Err("Unsicherer Pfad im Update-Archiv blockiert".into());
+        };
+        let out_path = dest_dir.join(&rel_path);
+        if file.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+            continue;
+        }
+        total_written = total_written.saturating_add(file.size());
+        if total_written > MAX_TOTAL_BYTES {
+            return Err("Update-Archiv überschreitet Größenlimit".into());
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut out_file = fs::File::create(&out_path).map_err(|e| e.to_string())?;
+        std::io::copy(&mut file, &mut out_file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Pre-merges extracted release widget manifests with existing user manifests so user layout
+/// (`x`, `y`, `scale`, `enabled`, `locked`, `monitor`, `permissions.shell`) is preserved while
+/// new widgets and newly added capabilities are seamlessly integrated.
+fn premerge_extracted_widgets(app_root: &Path, ext_dir: &Path) {
+    let ext_widgets = ext_dir.join("widgets");
+    let user_widgets = app_root.join("widgets");
+    let Ok(entries) = fs::read_dir(&ext_widgets) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let ext_wdir = entry.path();
+        if !ext_wdir.is_dir() {
+            continue;
+        }
+        // Never allow an update package to overwrite user storage data.json
+        let _ = fs::remove_file(ext_wdir.join("data.json"));
+
+        let Some(wid) = ext_wdir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let user_wdir = user_widgets.join(wid);
+        if user_wdir.join("widget.toml").is_file() && ext_wdir.join("widget.toml").is_file() {
+            if let (Ok(user_m), Ok(rel_m)) = (
+                load_widget_manifest(&user_wdir),
+                load_widget_manifest(&ext_wdir),
+            ) {
+                let merged = crate::migrate::merge_widget_manifest_on_upgrade(&user_m, &rel_m);
+                let _ = save_widget_manifest(&ext_wdir, &merged);
+            }
+        }
+    }
+}
+
 /// Checks GitHub Releases once (non-blocking caller) for a newer semantic version.
 pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo> {
     let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(4))
+        .timeout(std::time::Duration::from_secs(5))
         .user_agent("DeskForge-UpdateCheck")
         .build()
         .ok()?;
@@ -721,13 +816,26 @@ pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo>
     if !is_newer_semver(&tag, current_version) {
         return None;
     }
-    let (asset_url, asset_sha256) = val["assets"]
+    let mut asset_name = String::new();
+    let mut sums_url: Option<String> = None;
+    let (asset_url, mut asset_sha256) = val["assets"]
         .as_array()
         .and_then(|arr| {
+            for a in arr {
+                if let (Some(n), Some(dl)) = (a["name"].as_str(), a["browser_download_url"].as_str())
+                {
+                    if n.eq_ignore_ascii_case("SHA256SUMS.txt")
+                        && dl.starts_with(ALLOWED_DOWNLOAD_PREFIX)
+                    {
+                        sums_url = Some(dl.to_string());
+                    }
+                }
+            }
             arr.iter().find_map(|a| {
                 let name = a["name"].as_str()?;
                 let dl = a["browser_download_url"].as_str()?;
                 if name.ends_with("-windows-x64.zip") && dl.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
+                    asset_name = name.to_string();
                     let sha = a["digest"]
                         .as_str()
                         .and_then(|d| d.strip_prefix("sha256:"))
@@ -740,6 +848,20 @@ pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo>
             })
         })
         .unwrap_or((None, None));
+
+    // Fallback to SHA256SUMS.txt asset if GitHub API digest field is absent
+    if asset_sha256.is_none() && !asset_name.is_empty() {
+        if let Some(surl) = sums_url {
+            if let Ok(sresp) = client.get(&surl).send() {
+                if sresp.status().is_success() {
+                    if let Ok(text) = sresp.text() {
+                        asset_sha256 = parse_sha256sums_for_file(&text, &asset_name);
+                    }
+                }
+            }
+        }
+    }
+
     Some(ReleaseInfo {
         tag,
         html_url,
@@ -748,9 +870,9 @@ pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo>
     })
 }
 
-/// Downloads a verified GitHub Release ZIP and spawns a detached PowerShell helper that
-/// replaces binaries/widgets (preserving user `data.json` & `widget.toml`) after DeskForge exits,
-/// then relaunches DeskForge automatically.
+/// Downloads a verified GitHub Release ZIP, extracts & merges manifests in pure Rust, and spawns
+/// an atomic rollback-safe helper that replaces binaries/assets, upgrades companion configs via
+/// `install.ps1 -Upgrade -NoLaunch`, and relaunches DeskForge seamlessly.
 #[cfg(windows)]
 pub fn download_and_stage_update(
     app_root: &Path,
@@ -773,7 +895,6 @@ pub fn download_and_stage_update(
     let tmp_dir = std::env::temp_dir().join(format!("deskforge-update-{}", safe_tag));
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
-    let zip_path = tmp_dir.join("release.zip");
     let ext_dir = tmp_dir.join("extracted");
 
     let client = reqwest::blocking::Client::builder()
@@ -786,6 +907,7 @@ pub fn download_and_stage_update(
         .send()
         .map_err(|e| format!("Download fehlgeschlagen: {}", e))?;
     if !resp.status().is_success() {
+        let _ = fs::remove_dir_all(&tmp_dir);
         return Err(format!("Download HTTP {}", resp.status()));
     }
     let bytes = resp.bytes().map_err(|e| e.to_string())?;
@@ -799,27 +921,21 @@ pub fn download_and_stage_update(
             ));
         }
     }
-    fs::write(&zip_path, &bytes).map_err(|e| e.to_string())?;
 
-    let mut unzip = Command::new("powershell");
-    unzip.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        &format!(
-            "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-            zip_path.display().to_string().replace('\'', "''"),
-            ext_dir.display().to_string().replace('\'', "''"),
-        ),
-    ]);
-    unzip.creation_flags(CREATE_NO_WINDOW);
-    let st = unzip.status().map_err(|e| e.to_string())?;
-    if !st.success() || !ext_dir.join("deskforge.exe").is_file() {
+    if let Err(e) = extract_zip_safely(&bytes, &ext_dir) {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(e);
+    }
+    if !ext_dir.join("deskforge.exe").is_file() {
         let _ = fs::remove_dir_all(&tmp_dir);
         return Err("Release-Archiv enthält keine gültige deskforge.exe".into());
     }
 
-    // Write detached updater script that waits for DeskForge to exit, applies update, and relaunches
+    // Merge existing user widget.toml positions/scales/states before DeskForge exits
+    premerge_extracted_widgets(app_root, &ext_dir);
+
+    // Write detached atomic updater script that waits for DeskForge to exit, applies update,
+    // runs non-interactive `install.ps1 -Upgrade -NoLaunch`, and relaunches DeskForge.
     let script_path = tmp_dir.join("apply-update.ps1");
     let pid = std::process::id();
     let script = format!(
@@ -827,13 +943,28 @@ pub fn download_and_stage_update(
 $src = '{src}'
 $dst = '{dst}'
 $tmp = '{tmp}'
-try {{ Wait-Process -Id {pid} -Timeout 10 }} catch {{}}
-Start-Sleep -Milliseconds 800
-Get-Process deskforge | Stop-Process -Force
-Start-Sleep -Milliseconds 600
-Copy-Item -Force (Join-Path $src 'deskforge.exe') (Join-Path $dst 'deskforge.exe')
-Get-ChildItem $src -Filter '*.dll' | ForEach-Object {{ Copy-Item -Force $_.FullName $dst }}
-foreach ($doc in @('README.md', 'WIDGET_SDK.md', 'AI_WIDGET_GUIDE.md', 'uninstall.ps1', 'enable-win-to-f24.reg', 'restore-win-key.reg')) {{
+try {{ Wait-Process -Id {pid} -Timeout 12 }} catch {{}}
+Start-Sleep -Milliseconds 700
+Get-Process deskforge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+$exeDst = Join-Path $dst 'deskforge.exe'
+$exePrev = Join-Path $dst 'deskforge.exe.prev'
+$exeSrc = Join-Path $src 'deskforge.exe'
+if (Test-Path $exeDst) {{ Move-Item -Force $exeDst $exePrev }}
+Copy-Item -Force $exeSrc $exeDst
+if (-not (Test-Path $exeDst)) {{
+  if (Test-Path $exePrev) {{ Move-Item -Force $exePrev $exeDst }}
+  Start-Process explorer.exe -ArgumentList ('"' + $exeDst + '"')
+  exit 1
+}}
+Remove-Item -Force $exePrev -ErrorAction SilentlyContinue
+
+Get-ChildItem $src -Filter '*.dll' -ErrorAction SilentlyContinue | Where-Object {{ $_.Length -gt 0 }} | ForEach-Object {{
+  Copy-Item -Force $_.FullName (Join-Path $dst $_.Name)
+}}
+foreach ($doc in @('install.ps1', 'uninstall.ps1', 'README.md', 'WIDGET_SDK.md', 'AI_WIDGET_GUIDE.md', 'enable-win-to-f24.reg', 'restore-win-key.reg')) {{
   $p = Join-Path $src $doc
   if (Test-Path $p) {{ Copy-Item -Force $p (Join-Path $dst $doc) }}
 }}
@@ -846,17 +977,20 @@ if (Test-Path $srcWidgets) {{
   Get-ChildItem $srcWidgets -Directory | ForEach-Object {{
     $t = Join-Path (Join-Path $dst 'widgets') $_.Name
     New-Item -ItemType Directory -Force -Path $t | Out-Null
-    Get-ChildItem $_.FullName -File | Where-Object {{ $_.Name -ne 'data.json' -and $_.Name -ne 'widget.toml' }} | ForEach-Object {{
+    Get-ChildItem $_.FullName -File | Where-Object {{ $_.Name -ne 'data.json' }} | ForEach-Object {{
       Copy-Item -Force $_.FullName (Join-Path $t $_.Name)
-    }}
-    if (-not (Test-Path (Join-Path $t 'widget.toml')) -and (Test-Path (Join-Path $_.FullName 'widget.toml'))) {{
-      Copy-Item -Force (Join-Path $_.FullName 'widget.toml') (Join-Path $t 'widget.toml')
     }}
   }}
 }}
-Start-Process explorer.exe -ArgumentList ('"' + (Join-Path $dst 'deskforge.exe') + '"')
+
+$inst = Join-Path $dst 'install.ps1'
+if (Test-Path $inst) {{
+  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inst -Upgrade -NoLaunch | Out-Null
+}}
+
+Start-Process explorer.exe -ArgumentList ('"' + $exeDst + '"')
 Start-Sleep -Seconds 2
-Remove-Item -Recurse -Force $tmp
+Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 "#,
         src = ext_dir.display().to_string().replace('\'', "''"),
         dst = app_root.display().to_string().replace('\'', "''"),
@@ -868,6 +1002,7 @@ Remove-Item -Recurse -Force $tmp
     let mut helper = Command::new("powershell");
     helper.args([
         "-NoProfile",
+        "-NonInteractive",
         "-ExecutionPolicy",
         "Bypass",
         "-File",
@@ -960,6 +1095,123 @@ mod tests {
         assert_eq!(m2.id, "my-note-2");
         assert!(m2.permissions.http);
         assert!(m2.permissions.shell.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_sha256sums_for_matching_asset() {
+        let sums = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  deskforge-v0.14.0-windows-x64.zip\n";
+        assert_eq!(
+            parse_sha256sums_for_file(sums, "deskforge-v0.14.0-windows-x64.zip").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        assert!(parse_sha256sums_for_file(sums, "other.zip").is_none());
+    }
+
+    #[test]
+    fn pure_rust_zip_extractor_unpacks_and_premerges_user_manifests() {
+        use std::io::Write;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "df-updater-zip-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let app_root = tmp.join("installed");
+        let ext_dir = tmp.join("extracted");
+        fs::create_dir_all(app_root.join("widgets/weather-hud")).unwrap();
+
+        // Simulate existing user widget with custom position, scale, hidden state, and data.json
+        let user_manifest = WidgetManifest {
+            id: "weather-hud".into(),
+            name: "Old Name".into(),
+            x: 980,
+            y: 420,
+            width: 300,
+            height: 170,
+            scale: 1.35,
+            enabled: false,
+            locked: true,
+            monitor: Some(1),
+            permissions: WidgetPermissions::default(),
+        };
+        save_widget_manifest(&app_root.join("widgets/weather-hud"), &user_manifest).unwrap();
+        fs::write(
+            app_root.join("widgets/weather-hud/data.json"),
+            r#"{"city":"Munich"}"#,
+        )
+        .unwrap();
+
+        // Build release ZIP in memory with updated weather-hud + brand-new cava-hud
+        let mut zip_buf = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut zip_buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("deskforge.exe", opts).unwrap();
+            zw.write_all(b"MZ-fake").unwrap();
+
+            let rel_weather = WidgetManifest {
+                id: "weather-hud".into(),
+                name: "Atmosphere & Sun Arc".into(),
+                x: 40,
+                y: 40,
+                width: 300,
+                height: 170,
+                scale: 1.0,
+                enabled: true,
+                locked: false,
+                monitor: Some(0),
+                permissions: WidgetPermissions {
+                    system_stats: true,
+                    http: true,
+                    storage: true,
+                    shell: Vec::new(),
+                },
+            };
+            zw.start_file("widgets/weather-hud/widget.toml", opts).unwrap();
+            zw.write_all(toml::to_string_pretty(&rel_weather).unwrap().as_bytes())
+                .unwrap();
+            zw.start_file("widgets/weather-hud/index.html", opts).unwrap();
+            zw.write_all(b"<html>v2</html>").unwrap();
+
+            let rel_cava = WidgetManifest {
+                id: "cava-hud".into(),
+                name: "Cava Spectrum".into(),
+                x: 64,
+                y: 220,
+                width: 320,
+                height: 84,
+                scale: 1.0,
+                enabled: true,
+                locked: false,
+                monitor: Some(0),
+                permissions: WidgetPermissions::default(),
+            };
+            zw.start_file("widgets/cava-hud/widget.toml", opts).unwrap();
+            zw.write_all(toml::to_string_pretty(&rel_cava).unwrap().as_bytes())
+                .unwrap();
+            zw.start_file("widgets/cava-hud/index.html", opts).unwrap();
+            zw.write_all(b"<html>cava</html>").unwrap();
+            zw.finish().unwrap();
+        }
+
+        extract_zip_safely(&zip_buf, &ext_dir).expect("extract valid zip");
+        premerge_extracted_widgets(&app_root, &ext_dir);
+
+        let merged_weather = load_widget_manifest(&ext_dir.join("widgets/weather-hud")).unwrap();
+        assert_eq!(merged_weather.name, "Atmosphere & Sun Arc");
+        assert_eq!((merged_weather.x, merged_weather.y), (980, 420));
+        assert_eq!(merged_weather.scale, 1.35);
+        assert!(!merged_weather.enabled);
+        assert!(merged_weather.locked);
+        assert!(merged_weather.permissions.http);
+
+        let new_cava = load_widget_manifest(&ext_dir.join("widgets/cava-hud")).unwrap();
+        assert_eq!(new_cava.id, "cava-hud");
+        assert!(new_cava.enabled);
 
         let _ = fs::remove_dir_all(&tmp);
     }

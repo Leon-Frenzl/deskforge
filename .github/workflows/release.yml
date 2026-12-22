@@ -35,7 +35,15 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP "deskforge-stage"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target\release\deskforge.exe" $stage -Force
-          Get-ChildItem "target\release" -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName $stage -Force }
+          Get-ChildItem "target\release" -Filter "*.dll" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | ForEach-Object { Copy-Item $_.FullName $stage -Force }
+          $stageDml = Join-Path $stage "DirectML.dll"
+          if (-not (Test-Path $stageDml) -or ((Get-Item $stageDml).Length -eq 0)) {
+            $ortCache = Join-Path $env:LOCALAPPDATA "ort.pyke.io"
+            if (Test-Path $ortCache) {
+              $cachedDml = Get-ChildItem $ortCache -Recurse -Filter "DirectML.dll" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+              if ($cachedDml) { Copy-Item $cachedDml.FullName $stageDml -Force }
+            }
+          }
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "widgets") | Out-Null
           Get-ChildItem "widgets" -Directory | ForEach-Object {
             $wd = Join-Path (Join-Path $stage "widgets") $_.Name

@@ -2,59 +2,105 @@ param(
     [switch]$RemapWinKey,
     [switch]$SkipWinKeyPrompt,
     [switch]$FullRice,
-    [switch]$SkipRicePrompt
+    [switch]$SkipRicePrompt,
+    [switch]$Upgrade,
+    [switch]$ToolsOnly,
+    [switch]$NoLaunch
 )
 
 $ErrorActionPreference = "Stop"
 $src = $PSScriptRoot
 $dst = Join-Path $env:LOCALAPPDATA "DeskForge"
-
-Write-Host "Installing DeskForge to $dst ..." -ForegroundColor Cyan
-Stop-Process -Name "deskforge" -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 300
+$srcNorm = [System.IO.Path]::GetFullPath($src).TrimEnd('\')
+$dstNorm = [System.IO.Path]::GetFullPath($dst).TrimEnd('\')
+$isSelfDir = $srcNorm -ieq $dstNorm
+$isExistingInstall = Test-Path (Join-Path $dst "deskforge.exe")
 
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 
-# Copy binary & runtime DLLs
-Copy-Item (Join-Path $src "deskforge.exe") (Join-Path $dst "deskforge.exe") -Force
-Get-ChildItem $src -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
-    Copy-Item $_.FullName $dst -Force
-}
-
-# Copy widgets (preserving existing user data.json files if upgrading)
-$dstWidgets = Join-Path $dst "widgets"
-New-Item -ItemType Directory -Force -Path $dstWidgets | Out-Null
-Get-ChildItem (Join-Path $src "widgets") -Directory | ForEach-Object {
-    $targetDir = Join-Path $dstWidgets $_.Name
-    New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
-    Get-ChildItem $_.FullName -File | Where-Object { $_.Name -ne "data.json" } | ForEach-Object {
-        Copy-Item $_.FullName (Join-Path $targetDir $_.Name) -Force
+if (-not $ToolsOnly.IsPresent) {
+    if ($isExistingInstall) {
+        Write-Host "Updating DeskForge in $dst (preserving user layout, profiles & widget data)..." -ForegroundColor Cyan
+    } else {
+        Write-Host "Installing DeskForge to $dst ..." -ForegroundColor Cyan
     }
-}
 
-foreach ($doc in @("README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg")) {
-    $p = Join-Path $src $doc
-    if (Test-Path $p) { Copy-Item $p (Join-Path $dst $doc) -Force }
-}
+    if (-not $isSelfDir) {
+        Stop-Process -Name "deskforge" -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 350
 
-foreach ($ext in @("chrome-theme", "chrome-newtab", "rice")) {
-    $extSrc = Join-Path $src $ext
-    if (Test-Path $extSrc) {
-        Copy-Item $extSrc $dst -Recurse -Force
+        # Support installing both from extracted Release ZIP and directly from source repo
+        $exeSrc = Join-Path $src "deskforge.exe"
+        if (-not (Test-Path $exeSrc)) {
+            $repoExe = Join-Path $src "target\release\deskforge.exe"
+            if (Test-Path $repoExe) { $exeSrc = $repoExe }
+        }
+        if (Test-Path $exeSrc) {
+            Copy-Item $exeSrc (Join-Path $dst "deskforge.exe") -Force
+        }
+
+        # Copy non-empty runtime DLLs (never clobber DirectML.dll with a 0-byte placeholder)
+        $dllDirs = @($src, (Join-Path $src "target\release"))
+        foreach ($dDir in $dllDirs) {
+            if (Test-Path $dDir) {
+                Get-ChildItem $dDir -Filter "*.dll" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | ForEach-Object {
+                    Copy-Item $_.FullName (Join-Path $dst $_.Name) -Force
+                }
+            }
+        }
+        $dstDml = Join-Path $dst "DirectML.dll"
+        if (-not (Test-Path $dstDml) -or ((Get-Item $dstDml).Length -eq 0)) {
+            $ortCache = Join-Path $env:LOCALAPPDATA "ort.pyke.io"
+            if (Test-Path $ortCache) {
+                $cachedDml = Get-ChildItem $ortCache -Recurse -Filter "DirectML.dll" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+                if ($cachedDml) {
+                    Copy-Item $cachedDml.FullName $dstDml -Force
+                }
+            }
+        }
+
+        # Copy widgets: update code/assets while preserving user data.json AND existing widget.toml layout/scale/state
+        $srcWidgets = Join-Path $src "widgets"
+        if (Test-Path $srcWidgets) {
+            $dstWidgets = Join-Path $dst "widgets"
+            New-Item -ItemType Directory -Force -Path $dstWidgets | Out-Null
+            Get-ChildItem $srcWidgets -Directory | ForEach-Object {
+                $targetDir = Join-Path $dstWidgets $_.Name
+                $hasExistingManifest = Test-Path (Join-Path $targetDir "widget.toml")
+                New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+                Get-ChildItem $_.FullName -File | Where-Object {
+                    $_.Name -ne "data.json" -and (-not ($hasExistingManifest -and $_.Name -ieq "widget.toml"))
+                } | ForEach-Object {
+                    Copy-Item $_.FullName (Join-Path $targetDir $_.Name) -Force
+                }
+            }
+        }
+
+        foreach ($doc in @("install.ps1", "uninstall.ps1", "README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md", "enable-win-to-f24.reg", "restore-win-key.reg")) {
+            $p = Join-Path $src $doc
+            if (Test-Path $p) { Copy-Item $p (Join-Path $dst $doc) -Force }
+        }
+
+        foreach ($ext in @("chrome-theme", "chrome-newtab", "rice")) {
+            $extSrc = Join-Path $src $ext
+            if (Test-Path $extSrc) {
+                Copy-Item $extSrc $dst -Recurse -Force
+            }
+        }
     }
+
+    # Register Windows Startup (HKCU Run)
+    Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "DeskForge" -Value "`"$dst\deskforge.exe`""
+
+    # Create / refresh Start Menu shortcut
+    $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\DeskForge.lnk"
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($startMenu)
+    $sc.TargetPath = Join-Path $dst "deskforge.exe"
+    $sc.WorkingDirectory = $dst
+    $sc.Description = "DeskForge Windows Desktop Widgets"
+    $sc.Save()
 }
-
-# Register Windows Startup (HKCU Run)
-Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "DeskForge" -Value "`"$dst\deskforge.exe`""
-
-# Create Start Menu shortcut
-$startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\DeskForge.lnk"
-$wsh = New-Object -ComObject WScript.Shell
-$sc = $wsh.CreateShortcut($startMenu)
-$sc.TargetPath = Join-Path $dst "deskforge.exe"
-$sc.WorkingDirectory = $dst
-$sc.Description = "DeskForge Windows Desktop Widgets"
-$sc.Save()
 
 # ---------------------------------------------------------------------------
 # Optional All-in-One Ricing Stack:
@@ -241,9 +287,10 @@ function Configure-WindowsTerminalRice {
     }
 }
 
-$doRice = $FullRice.IsPresent
-if (-not $doRice -and -not $SkipRicePrompt.IsPresent) {
-    $ansRice = Read-Host "Kompletten Ricing-Stack mitinstallieren (Windows Terminal Acrylic, JetBrainsMono Nerd Font, Starship, Fastfetch & Yazi)? [J/n]"
+$hasExistingRice = (Test-Path (Join-Path $dst "bin")) -or (Test-Path (Join-Path $dst "clink")) -or (Test-Path (Join-Path $env:USERPROFILE ".config\starship.toml"))
+$doRice = $FullRice.IsPresent -or $ToolsOnly.IsPresent -or $hasExistingRice
+if (-not $doRice -and -not $SkipRicePrompt.IsPresent -and -not $Upgrade.IsPresent) {
+    $ansRice = Read-Host "Kompletten Ricing-Stack mitinstallieren (Windows Terminal 88% Flat, JetBrainsMono NF, Starship, Fastfetch & Yazi)? [J/n]"
     $doRice = [string]::IsNullOrWhiteSpace($ansRice) -or $ansRice -match '^(j|y)'
 }
 if ($doRice) {
@@ -351,10 +398,12 @@ if ($doRice) {
         }
     } catch {}
 
-    # Wire DeskForge unified PowerShell commands + Starship into PowerShell 5.1 & 7 profiles
+    # Wire DeskForge unified PowerShell commands + Starship into PowerShell 5.1 & 7 profiles (CurrentHost + AllHosts)
     $profileTargets = @(
         (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"),
-        (Join-Path $env:USERPROFILE "Documents\PowerShell\Microsoft.PowerShell_profile.ps1")
+        (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\profile.ps1"),
+        (Join-Path $env:USERPROFILE "Documents\PowerShell\Microsoft.PowerShell_profile.ps1"),
+        (Join-Path $env:USERPROFILE "Documents\PowerShell\profile.ps1")
     )
     $shellCommon = Join-Path $dst "rice\shell_common.ps1"
     $psHook = "if (Test-Path '$shellCommon') { . '$shellCommon' }"
@@ -377,7 +426,7 @@ $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout"
 $existingMap = (Get-ItemProperty -Path $regPath -Name "Scancode Map" -ErrorAction SilentlyContinue)."Scancode Map"
 $regFile = Join-Path $dst "enable-win-to-f24.reg"
 $needsReboot = $false
-if (-not $existingMap -and (Test-Path $regFile)) {
+if (-not $ToolsOnly.IsPresent -and -not $Upgrade.IsPresent -and -not $existingMap -and (Test-Path $regFile)) {
     $apply = $RemapWinKey.IsPresent
     if (-not $apply -and -not $SkipWinKeyPrompt.IsPresent) {
         $ans = Read-Host "Linke Windows-Taste auf DeskForge Spotlight umlegen (Win+Shift+S, Win+L, Win+E bleiben erhalten)? [J/n]"
@@ -390,9 +439,11 @@ if (-not $existingMap -and (Test-Path $regFile)) {
     }
 }
 
-# Launch silently via Windows Explorer
-Start-Process "explorer.exe" -ArgumentList "`"$dst\deskforge.exe`""
-Write-Host "DeskForge installed, added to Windows Startup, and launched! Win / Alt+Space: Spotlight | Alt+Enter: Quake-Terminal | Alt+D: Peek | Ctrl+Alt+W: Studio | Browser Live-NewTab: http://127.0.0.1:47321/newtab" -ForegroundColor Green
+# Launch silently via Windows Explorer unless suppressed by caller (-NoLaunch / -ToolsOnly)
+if (-not $NoLaunch.IsPresent -and -not $ToolsOnly.IsPresent) {
+    Start-Process "explorer.exe" -ArgumentList "`"$dst\deskforge.exe`""
+    Write-Host "DeskForge installed/updated, added to Windows Startup, and launched! Win / Alt+Space: Spotlight | Alt+Enter: Quake-Terminal | Ctrl+Alt+E: Edit-Mode | Ctrl+Alt+W: Studio | Browser Live-NewTab: http://127.0.0.1:47321/newtab" -ForegroundColor Green
+}
 if ($needsReboot) {
     Write-Host "Hinweis: Einmal Windows neu starten, damit das linke Win-Taste -> Spotlight Mapping aktiv wird (Rueckgaengig jederzeit per restore-win-key.reg)." -ForegroundColor Yellow
 }

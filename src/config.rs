@@ -158,6 +158,9 @@ pub struct AppConfig {
     /// Per-adapter toggle flags for System-Wide Theme-Sync
     #[serde(default)]
     pub sync: SyncConfig,
+    /// Last DeskForge version that completed automatic startup migration
+    #[serde(default)]
+    pub last_migrated_version: String,
 }
 
 fn default_theme_id() -> String {
@@ -180,6 +183,7 @@ impl Default for AppConfig {
             window_opacity_enabled: true,
             window_opacity_rules: Vec::new(),
             sync: SyncConfig::default(),
+            last_migrated_version: String::new(),
         }
     }
 }

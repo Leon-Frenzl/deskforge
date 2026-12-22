@@ -10,6 +10,7 @@ mod depth;
 mod launcher_ui;
 mod layout;
 mod media;
+mod migrate;
 mod osd;
 mod profiles;
 mod rice_bundle;
@@ -204,6 +205,12 @@ enum UserEvent {
         result: Result<rice_bundle::ImportResult, String>,
         new_cfg: AppConfig,
     },
+    TriggerUpdateAction,
+    UpdateCheckCompleted {
+        info: Option<widget_sdk::ReleaseInfo>,
+        manual: bool,
+    },
+    UpdateStageFinished(Result<String, String>),
 }
 
 struct ActiveWidget {
@@ -253,6 +260,14 @@ fn build_tray_icon() -> Icon {
 }
 
 fn resolve_app_root() -> PathBuf {
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        if exe_dir.join("widgets").is_dir() {
+            return exe_dir;
+        }
+    }
     if let Ok(cwd) = std::env::current_dir() {
         if cwd.join("widgets").exists() || cwd.join("Cargo.toml").exists() {
             return cwd;
@@ -1553,8 +1568,10 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    // Shared app config, system stats, media (SMTC), audio FFT (WASAPI loopback), depth mask, and app index
-    let app_config = Arc::new(Mutex::new(AppConfig::load(&app_root)));
+    // Shared app config (auto-migrated at startup), system stats, media (SMTC), audio FFT (WASAPI loopback), depth mask, and app index
+    let mut initial_cfg = AppConfig::load(&app_root);
+    migrate::run_startup_migrations(&app_root, &mut initial_cfg);
+    let app_config = Arc::new(Mutex::new(initial_cfg));
     let sys_collector: SharedSystemCollector = Arc::new(Mutex::new(SystemCollector::new()));
     let media_service: SharedMediaService = {
         let proxy_media = proxy.clone();
@@ -1637,6 +1654,11 @@ fn main() {
     let item_launcher = MenuItem::new("DeskForge Studio & Design (Ctrl+Alt+W)", true, None);
     let item_taskbar = MenuItem::new("Windows-Taskbar ein-/ausblenden", true, None);
     let item_reload = MenuItem::new("Alle Widgets neu laden", true, None);
+    let item_update = MenuItem::new(
+        format!("DeskForge v{} · Nach Updates suchen", env!("CARGO_PKG_VERSION")),
+        true,
+        None,
+    );
     let item_quit = MenuItem::new("Beenden (Taskbar wiederherstellen)", true, None);
     let id_spotlight = item_spotlight.id().clone();
     let id_peek = item_peek.id().clone();
@@ -1645,6 +1667,7 @@ fn main() {
     let id_launcher = item_launcher.id().clone();
     let id_taskbar = item_taskbar.id().clone();
     let id_reload = item_reload.id().clone();
+    let id_update = item_update.id().clone();
     let id_quit = item_quit.id().clone();
     let _ = tray_menu.append(&item_spotlight);
     let _ = tray_menu.append(&item_peek);
@@ -1653,6 +1676,7 @@ fn main() {
     let _ = tray_menu.append(&item_launcher);
     let _ = tray_menu.append(&item_taskbar);
     let _ = tray_menu.append(&item_reload);
+    let _ = tray_menu.append(&item_update);
     let _ = tray_menu.append(&item_quit);
 
     let _tray_icon = TrayIconBuilder::new()
@@ -1679,6 +1703,8 @@ fn main() {
                 let _ = proxy_menu.send_event(UserEvent::ToggleTaskbar);
             } else if event.id == id_reload {
                 let _ = proxy_menu.send_event(UserEvent::ReloadAllWidgets);
+            } else if event.id == id_update {
+                let _ = proxy_menu.send_event(UserEvent::TriggerUpdateAction);
             } else if event.id == id_quit {
                 let _ = proxy_menu.send_event(UserEvent::Quit);
             }
@@ -1856,6 +1882,8 @@ fn main() {
 
     println!("[deskforge] Running! Press Ctrl+Alt+W or double-click the tray icon to open DeskForge.");
     let mut initial_widgets_spawned = false;
+    let mut pending_release: Option<widget_sdk::ReleaseInfo> = None;
+    let mut update_in_progress = false;
 
     event_loop.run(move |event, event_loop_target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -1877,10 +1905,20 @@ fn main() {
                     &mut active_widgets,
                     &mut window_to_widget,
                 );
-                // Reclaim one-time startup pages (wallpaper sampling, font scan) after widgets settle
-                std::thread::spawn(|| {
+                // Reclaim one-time startup pages (wallpaper sampling, font scan) after widgets settle,
+                // then perform one passive non-blocking GitHub Release check.
+                let proxy_upd = proxy.clone();
+                std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     win_desktop::trim_working_set();
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let info = widget_sdk::check_latest_github_release(env!("CARGO_PKG_VERSION"));
+                    if info.is_some() {
+                        let _ = proxy_upd.send_event(UserEvent::UpdateCheckCompleted {
+                            info,
+                            manual: false,
+                        });
+                    }
                 });
             }
             Event::UserEvent(UserEvent::Quit) => {
@@ -1933,6 +1971,129 @@ fn main() {
                 if osd_gen.load(Ordering::SeqCst) == g {
                     #[cfg(windows)]
                     win_desktop::hide_window_now(osd_window.hwnd());
+                }
+            }
+            Event::UserEvent(UserEvent::TriggerUpdateAction) => {
+                if update_in_progress {
+                    let _ = proxy.send_event(UserEvent::ShowOsd(osd::OsdPayload::update_status(
+                        "DESKFORGE UPDATE",
+                        "LÄDT BEREITS…",
+                        Some(50),
+                    )));
+                    return;
+                }
+                if let Some(ref rel) = pending_release {
+                    if let Some(ref asset_url) = rel.asset_url {
+                        update_in_progress = true;
+                        let url = asset_url.clone();
+                        let tag = rel.tag.clone();
+                        let sha = rel.asset_sha256.clone();
+                        let root = app_root.clone();
+                        let proxy_bg = proxy.clone();
+                        let _ = proxy.send_event(UserEvent::ShowOsd(
+                            osd::OsdPayload::update_status(
+                                "DESKFORGE UPDATE",
+                                &format!("{} LÄDT…", tag),
+                                Some(45),
+                            ),
+                        ));
+                        std::thread::spawn(move || {
+                            let res = widget_sdk::download_and_stage_update(
+                                &root,
+                                &url,
+                                &tag,
+                                sha.as_deref(),
+                            )
+                            .map(|_| tag);
+                            let _ = proxy_bg.send_event(UserEvent::UpdateStageFinished(res));
+                        });
+                        return;
+                    }
+                }
+                let _ = proxy.send_event(UserEvent::ShowOsd(osd::OsdPayload::update_status(
+                    "DESKFORGE UPDATE",
+                    "PRÜFE GITHUB…",
+                    None,
+                )));
+                let proxy_bg = proxy.clone();
+                std::thread::spawn(move || {
+                    let info = widget_sdk::check_latest_github_release(env!("CARGO_PKG_VERSION"));
+                    let _ = proxy_bg.send_event(UserEvent::UpdateCheckCompleted {
+                        info,
+                        manual: true,
+                    });
+                });
+            }
+            Event::UserEvent(UserEvent::UpdateCheckCompleted { info, manual }) => {
+                match info {
+                    Some(rel) => {
+                        item_update.set_text(format!("⬆ Update {} jetzt installieren", rel.tag));
+                        if let Some((_, ref lwv)) = launcher_instance {
+                            let u_json = json!({
+                                "available": true,
+                                "tag": rel.tag,
+                                "url": rel.html_url,
+                                "asset_url": rel.asset_url,
+                                "asset_sha256": rel.asset_sha256,
+                                "current": env!("CARGO_PKG_VERSION"),
+                            });
+                            let js = format!(
+                                "window.onUpdateFound && window.onUpdateFound({});",
+                                u_json
+                            );
+                            let _ = lwv.evaluate_script(&js);
+                        }
+                        pending_release = Some(rel.clone());
+                        if manual && rel.asset_url.is_some() {
+                            let _ = proxy.send_event(UserEvent::TriggerUpdateAction);
+                        } else if manual {
+                            let _ = apps::open_external_target(&rel.html_url);
+                        } else {
+                            let _ = proxy.send_event(UserEvent::ShowOsd(
+                                osd::OsdPayload::update_status(
+                                    "DESKFORGE UPDATE",
+                                    &format!("{} BEREIT", rel.tag),
+                                    None,
+                                ),
+                            ));
+                        }
+                    }
+                    None => {
+                        if manual {
+                            let _ = proxy.send_event(UserEvent::ShowOsd(
+                                osd::OsdPayload::update_status(
+                                    "DESKFORGE",
+                                    &format!("v{} AKTUELL", env!("CARGO_PKG_VERSION")),
+                                    None,
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::UpdateStageFinished(res)) => {
+                match res {
+                    Ok(tag) => {
+                        let _ = proxy.send_event(UserEvent::ShowOsd(
+                            osd::OsdPayload::update_status(
+                                "DESKFORGE UPDATE",
+                                &format!("{} STARTET…", tag),
+                                Some(100),
+                            ),
+                        ));
+                        let proxy_quit = proxy.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(400));
+                            let _ = proxy_quit.send_event(UserEvent::Quit);
+                        });
+                    }
+                    Err(err) => {
+                        update_in_progress = false;
+                        eprintln!("[deskforge] update failed: {}", err);
+                        let _ = proxy.send_event(UserEvent::ShowOsd(
+                            osd::OsdPayload::update_status("UPDATE FEHLER", "SIEHE STUDIO", None),
+                        ));
+                    }
                 }
             }
             Event::UserEvent(UserEvent::ApplyImportedRice {
@@ -2466,6 +2627,12 @@ fn main() {
                             Ok(LaunchOutcome::ToggleQuakeTerminal) => {
                                 let _ = proxy.send_event(UserEvent::CloseSpotlight);
                                 let _ = win_desktop::toggle_quake_terminal();
+                                let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
+                                let _ = spotlight_webview.evaluate_script(&js);
+                            }
+                            Ok(LaunchOutcome::CheckUpdate) => {
+                                let _ = proxy.send_event(UserEvent::CloseSpotlight);
+                                let _ = proxy.send_event(UserEvent::TriggerUpdateAction);
                                 let js = format_spotlight_resolve(req.id, true, &json!({ "ok": true }));
                                 let _ = spotlight_webview.evaluate_script(&js);
                             }
@@ -3468,7 +3635,8 @@ fn main() {
                         let req_id = req.id;
                         std::thread::spawn(move || {
                             let current = env!("CARGO_PKG_VERSION");
-                            let payload = match widget_sdk::check_latest_github_release(current) {
+                            let found = widget_sdk::check_latest_github_release(current);
+                            let payload = match found.as_ref() {
                                 Some(info) => json!({
                                     "available": true,
                                     "tag": info.tag,
@@ -3482,6 +3650,12 @@ fn main() {
                                     "current": current,
                                 }),
                             };
+                            if found.is_some() {
+                                let _ = proxy_bg.send_event(UserEvent::UpdateCheckCompleted {
+                                    info: found,
+                                    manual: false,
+                                });
+                            }
                             let _ = proxy_bg.send_event(UserEvent::LauncherReply {
                                 req_id,
                                 ok: true,

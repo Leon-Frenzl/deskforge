@@ -11,7 +11,7 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     --df-accent: #c59659;
     --df-accent-glow: rgba(197, 150, 89, 0.42);
     --df-line: rgba(255, 255, 255, 0.14);
-    --mono: "JetBrainsMono Nerd Font", "Cascadia Code", Consolas, monospace;
+    --mono: "JetBrainsMono NF", "JetBrainsMono Nerd Font", "Cascadia Code", Consolas, monospace;
     --sans: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   }
 
@@ -175,6 +175,7 @@ const ICONS = {
   next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>',
   prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>',
   caps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l7 8h-4v6H9v-6H5l7-8z"/><line x1="8" y1="21" x2="16" y2="21"/></svg>',
+  update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
 };
 
 function syncLightMode(theme) {
@@ -276,6 +277,16 @@ impl OsdPayload {
             label: label.into(),
             value_text: value_text.into(),
             percent: None,
+            muted: false,
+        }
+    }
+
+    pub fn update_status(label: &str, value_text: &str, percent: Option<u8>) -> Self {
+        Self {
+            icon: "update".into(),
+            label: label.into(),
+            value_text: value_text.into(),
+            percent,
             muted: false,
         }
     }

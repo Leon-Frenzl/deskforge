@@ -46,6 +46,7 @@ pub enum LaunchTarget {
     InternalOpenDeskForge,
     InternalTogglePeek,
     InternalQuakeTerminal,
+    InternalCheckUpdate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +56,7 @@ pub enum LaunchOutcome {
     OpenDeskForge,
     TogglePeek,
     ToggleQuakeTerminal,
+    CheckUpdate,
 }
 
 pub struct AppIndex {
@@ -470,6 +472,23 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             variant_rank: 0,
             icon_data_url: None,
             target: LaunchTarget::InternalOpenDeskForge,
+        },
+        AppEntry {
+            id: "sys:update".into(),
+            name: "DeskForge Update prüfen / installieren".into(),
+            subtitle: format!(
+                "DeskForge v{} · 1-Klick Auto-Update & Migration",
+                env!("CARGO_PKG_VERSION")
+            ),
+            kind: "system".into(),
+            keywords: "update upgrade version aktualisieren deskforge release neu".into(),
+            confirm: false,
+            uses: 0,
+            low_priority: false,
+            group: None,
+            variant_rank: 0,
+            icon_data_url: None,
+            target: LaunchTarget::InternalCheckUpdate,
         },
         AppEntry {
             id: "sys:taskmgr".into(),
@@ -1144,6 +1163,7 @@ fn execute_target(target: &LaunchTarget, as_admin: bool) -> Result<LaunchOutcome
         LaunchTarget::InternalOpenDeskForge => Ok(LaunchOutcome::OpenDeskForge),
         LaunchTarget::InternalTogglePeek => Ok(LaunchOutcome::TogglePeek),
         LaunchTarget::InternalQuakeTerminal => Ok(LaunchOutcome::ToggleQuakeTerminal),
+        LaunchTarget::InternalCheckUpdate => Ok(LaunchOutcome::CheckUpdate),
     }
 }
 
@@ -1154,6 +1174,7 @@ fn execute_target(target: &LaunchTarget, _as_admin: bool) -> Result<LaunchOutcom
         LaunchTarget::InternalOpenDeskForge => Ok(LaunchOutcome::OpenDeskForge),
         LaunchTarget::InternalTogglePeek => Ok(LaunchOutcome::TogglePeek),
         LaunchTarget::InternalQuakeTerminal => Ok(LaunchOutcome::ToggleQuakeTerminal),
+        LaunchTarget::InternalCheckUpdate => Ok(LaunchOutcome::CheckUpdate),
         _ => Err("Nur unter Windows unterstützt".into()),
     }
 }

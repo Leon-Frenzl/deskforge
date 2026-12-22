@@ -21,12 +21,13 @@ A next-generation Windows Desktop Widget System written in Rust (`tao` + `wry` W
 - **Zen Haiku & Quote** (`haiku-hud`) — Minimalist serif haikus & quotes (daily rotation or click for next).
 - **Focus & Scratchpad** (`focus-hud`) — Pomodoro ring + persistent desktop checklist.
 
-## Installation (Windows x64 Release)
-1. Download `deskforge-v0.1.0-windows-x64.zip` from the [Releases](../../releases) page and extract it.
+## Installation & Seamless Auto-Updates (Windows x64)
+1. Download the latest `deskforge-v*-windows-x64.zip` from the [Releases](../../releases) page and extract it.
 2. Right-click `install.ps1` → **Run with PowerShell** (or run `.\install.ps1` in PowerShell).
-   - Installs to `%LOCALAPPDATA%\DeskForge`, registers Windows Startup (`HKCU\...\Run`), creates a Start Menu shortcut, and launches DeskForge silently in the system tray.
-3. Press **`Ctrl+Alt+W`** to open the Launcher.
-   - On first run with AI Depth enabled, DeskForge downloads `birefnet-lite.onnx` (~213 MB) once into `%LOCALAPPDATA%\DeskForge\models\`.
+   - Installs to `%LOCALAPPDATA%\DeskForge`, registers Windows Startup (`HKCU\...\Run`), wires the full Ricing stack (Windows Terminal 88 % flat, `JetBrainsMono NF`, Starship + Admin badge, Clink, Fastfetch, Yazi), and launches DeskForge silently in the system tray.
+3. **Seamless 1-Click Auto-Update:**
+   - DeskForge checks GitHub Releases automatically in the background and lets you update in **1 click** via the **System Tray**, **Spotlight (`Win` / `Alt+Space` → `Update`)**, or **Studio (`Ctrl+Alt+W`)**.
+   - Updates verify SHA-256 integrity, preserve all widget positions, scales, `data.json`, and wallpaper profiles, add newly introduced widgets/tools automatically, and self-migrate shell/terminal/font configs on startup (`install.ps1 -Upgrade`).
 
 ## Build from Source
 ```powershell
