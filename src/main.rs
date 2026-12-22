@@ -11,6 +11,7 @@ mod media;
 mod spotlight_ui;
 mod theme;
 mod watcher;
+mod widget_sdk;
 mod win_desktop;
 
 use crate::apps::{AppIndex, LaunchOutcome, SharedAppIndex};
@@ -63,6 +64,14 @@ fn serve_deskforge_protocol(
     req: wry::http::Request<Vec<u8>>,
 ) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     let path = req.uri().path();
+    if path == "/sdk/base.css" {
+        return wry::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "text/css; charset=utf-8")
+            .header("Cache-Control", "no-store")
+            .body(std::borrow::Cow::Borrowed(widget_sdk::BASE_CSS.as_bytes()))
+            .unwrap();
+    }
     if let Some(widget_id) = path.strip_prefix("/depth-mask/") {
         if is_valid_widget_id(widget_id) {
             if let Ok(store) = depth_mask_store().lock() {
@@ -153,6 +162,11 @@ enum UserEvent {
     },
     LauncherIpc {
         body: String,
+    },
+    LauncherReply {
+        req_id: u64,
+        ok: bool,
+        payload: Value,
     },
     SpotlightIpc {
         body: String,
@@ -1268,6 +1282,16 @@ fn main() {
                     let _ = w.webview.evaluate_script(&js);
                 }
             }
+            Event::UserEvent(UserEvent::LauncherReply {
+                req_id,
+                ok,
+                payload,
+            }) => {
+                if let Some((_, ref launcher_webview)) = launcher_instance {
+                    let js = format_launcher_resolve(req_id, ok, &payload);
+                    let _ = launcher_webview.evaluate_script(&js);
+                }
+            }
             Event::UserEvent(UserEvent::WidgetIpc { widget_id, body }) => {
                 let Ok(req) = serde_json::from_str::<IpcRequest>(&body) else {
                     return;
@@ -1634,6 +1658,151 @@ fn main() {
                                 .spawn();
                         }
                         let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "openWidgetFolder" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let ok = if is_valid_widget_id(id) {
+                            let dir = widgets_root.join(id);
+                            if dir.is_dir() {
+                                #[cfg(windows)]
+                                {
+                                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        let js = format_launcher_resolve(req.id, ok, &json!(ok));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "createWidget" => {
+                        let name = req.params["name"].as_str().unwrap_or("Mein Widget");
+                        let template = req.params["template"].as_str().unwrap_or("note");
+                        let size = req.params["size"].as_str().unwrap_or("md");
+                        let open_folder = req.params["open_folder"].as_bool().unwrap_or(true);
+                        let (sw, sh) = win_desktop::primary_screen_size();
+                        let res = widget_sdk::create_widget_from_template(
+                            &widgets_root,
+                            name,
+                            template,
+                            size,
+                            sw.max(320) as u32,
+                            sh.max(240) as u32,
+                        );
+                        let js = match res {
+                            Ok(manifest) => {
+                                if open_folder {
+                                    #[cfg(windows)]
+                                    {
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(widgets_root.join(&manifest.id))
+                                            .spawn();
+                                    }
+                                }
+                                let _ = proxy.send_event(UserEvent::SyncWidgets);
+                                format_launcher_resolve(
+                                    req.id,
+                                    true,
+                                    &serde_json::to_value(manifest).unwrap_or(Value::Null),
+                                )
+                            }
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "exportWidget" => {
+                        let id = req.params["id"].as_str().unwrap_or("").to_string();
+                        let root = widgets_root.clone();
+                        let exports_dir = app_root.join("exports");
+                        let proxy_bg = proxy.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            let (ok, payload) = match widget_sdk::export_widget_package(
+                                &root,
+                                &id,
+                                &exports_dir,
+                            ) {
+                                Ok(path) => {
+                                    #[cfg(windows)]
+                                    {
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(format!("/select,{}", path.display()))
+                                            .spawn();
+                                    }
+                                    (true, json!({ "path": path.display().to_string() }))
+                                }
+                                Err(e) => (false, json!(e)),
+                            };
+                            let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
+                    "importWidget" => {
+                        let root = widgets_root.clone();
+                        let proxy_bg = proxy.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            let (ok, payload) = match widget_sdk::pick_dfwidget_file() {
+                                Some(file) => match widget_sdk::import_widget_package(&root, &file) {
+                                    Ok(manifest) => {
+                                        let _ = proxy_bg.send_event(UserEvent::SyncWidgets);
+                                        (
+                                            true,
+                                            serde_json::to_value(manifest).unwrap_or(Value::Null),
+                                        )
+                                    }
+                                    Err(e) => (false, json!(e)),
+                                },
+                                None => (true, json!({ "cancelled": true })),
+                            };
+                            let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
+                    "checkUpdate" => {
+                        let proxy_bg = proxy.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            let current = env!("CARGO_PKG_VERSION");
+                            let payload = match widget_sdk::check_latest_github_release(current) {
+                                Some((tag, url)) => json!({
+                                    "available": true,
+                                    "tag": tag,
+                                    "url": url,
+                                    "current": current,
+                                }),
+                                None => json!({
+                                    "available": false,
+                                    "current": current,
+                                }),
+                            };
+                            let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                req_id,
+                                ok: true,
+                                payload,
+                            });
+                        });
+                    }
+                    "openUrl" => {
+                        let url = req.params["url"].as_str().unwrap_or("");
+                        let ok = url.starts_with("https://github.com/Leon-Frenzl/deskforge");
+                        if ok {
+                            #[cfg(windows)]
+                            {
+                                let _ = std::process::Command::new("explorer").arg(url).spawn();
+                            }
+                        }
+                        let js = format_launcher_resolve(req.id, ok, &json!(ok));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "getDesignState" => {

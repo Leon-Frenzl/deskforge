@@ -30,7 +30,7 @@ Get-ChildItem (Join-Path $src "widgets") -Directory | ForEach-Object {
     }
 }
 
-foreach ($doc in @("README.md", "AI_WIDGET_GUIDE.md", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg")) {
+foreach ($doc in @("README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg")) {
     $p = Join-Path $src $doc
     if (Test-Path $p) { Copy-Item $p (Join-Path $dst $doc) -Force }
 }
