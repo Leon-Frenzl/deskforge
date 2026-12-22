@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
-use tao::event::{Event, WindowEvent};
+use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder, WindowId};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
@@ -1068,7 +1068,7 @@ fn create_widget_instance(
     manifest: WidgetManifest,
     active_theme: &ThemePalette,
     active_font: &str,
-) -> Result<ActiveWidget, String> {
+) -> Result<(ActiveWidget, String), String> {
     let html_path = dir.join("index.html");
     let html = fs::read_to_string(&html_path)
         .map_err(|e| format!("Failed to read {}: {}", html_path.display(), e))?;
@@ -1105,11 +1105,12 @@ fn create_widget_instance(
     let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
-        .with_initialization_script(&init_script)
+        // `main_only = false` makes wry 0.50 use WebView2 AddScriptToExecuteOnDocumentCreated
+        // so `window.deskforge` is guaranteed defined synchronously BEFORE any inline `<script>`.
+        .with_initialization_script_for_main_only(&init_script, false)
         .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
             serve_deskforge_protocol(&proto_root, req)
         })
-        .with_url(&url)
         .with_on_page_load_handler(move |event, _url| {
             if matches!(event, PageLoadEvent::Finished) {
                 let _ = proxy_load.send_event(UserEvent::WidgetPageLoaded(wid_load.clone()));
@@ -1143,15 +1144,18 @@ fn create_widget_instance(
         manifest.id, manifest.width, manifest.height, manifest.x, manifest.y
     );
 
-    Ok(ActiveWidget {
-        window,
-        webview,
-        manifest,
-        dir,
-        html_hash,
-        #[cfg(windows)]
-        hwnd,
-    })
+    Ok((
+        ActiveWidget {
+            window,
+            webview,
+            manifest,
+            dir,
+            html_hash,
+            #[cfg(windows)]
+            hwnd,
+        },
+        url,
+    ))
 }
 
 fn create_launcher_window(
@@ -1252,7 +1256,7 @@ fn create_spotlight_window(
     let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
-        .with_initialization_script(&init_theme)
+        .with_initialization_script_for_main_only(&init_theme, false)
         .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
             serve_deskforge_protocol(&proto_root, req)
         })
@@ -1311,7 +1315,7 @@ fn create_osd_window(
     let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
-        .with_initialization_script(&init_theme)
+        .with_initialization_script_for_main_only(&init_theme, false)
         .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
             serve_deskforge_protocol(&proto_root, req)
         })
@@ -1363,6 +1367,7 @@ fn sync_widgets(
     }
 
     let mut wp_cache: HashMap<usize, Option<image::RgbaImage>> = HashMap::new();
+    let mut pending_loads: Vec<(String, String)> = Vec::new();
     // Add new or update existing widgets
     for (id, (dir, manifest)) in wanted {
         if let Some(w) = active.get_mut(&id) {
@@ -1440,12 +1445,21 @@ fn sync_widgets(
                 &eff,
                 active_font,
             ) {
-                Ok(instance) => {
+                Ok((instance, url)) => {
                     window_to_widget.insert(instance.window.id(), id.clone());
-                    active.insert(id, instance);
+                    active.insert(id.clone(), instance);
+                    pending_loads.push((id, url));
                 }
                 Err(err) => eprintln!("[deskforge] failed to spawn widget '{}': {}", id, err),
             }
+        }
+    }
+
+    // Navigate newly spawned widgets AFTER all instances are registered in `active`
+    // so early startup IPC messages are never dropped while sibling WebViews initialize.
+    for (id, url) in pending_loads {
+        if let Some(w) = active.get(&id) {
+            let _ = w.webview.load_url(&url);
         }
     }
 }
@@ -1810,7 +1824,8 @@ fn main() {
         });
     }
 
-    // Initial discovery (auto-apply matching local wallpaper profile if enabled)
+    // Apply any matching local wallpaper profile before entering the event loop,
+    // then spawn widgets on `StartCause::Init` so the event loop is active for every startup IPC.
     {
         let should_auto = app_config.lock().unwrap().auto_wallpaper_profiles;
         if should_auto {
@@ -1821,28 +1836,32 @@ fn main() {
                 }
             }
         }
-        let (palette, font) = {
-            let cfg = app_config.lock().unwrap();
-            (resolve_theme(&cfg.theme), cfg.font_family.clone())
-        };
-        sync_widgets(
-            &event_loop,
-            &proxy,
-            &mut web_context,
-            &widgets_root,
-            &palette,
-            &font,
-            &mut active_widgets,
-            &mut window_to_widget,
-        );
     }
 
     println!("[deskforge] Running! Press Ctrl+Alt+W or double-click the tray icon to open DeskForge.");
+    let mut initial_widgets_spawned = false;
 
     event_loop.run(move |event, event_loop_target, control_flow| {
         *control_flow = ControlFlow::Wait;
 
         match event {
+            Event::NewEvents(StartCause::Init) if !initial_widgets_spawned => {
+                initial_widgets_spawned = true;
+                let (palette, font) = {
+                    let cfg = app_config.lock().unwrap();
+                    (resolve_theme(&cfg.theme), cfg.font_family.clone())
+                };
+                sync_widgets(
+                    event_loop_target,
+                    &proxy,
+                    &mut web_context,
+                    &widgets_root,
+                    &palette,
+                    &font,
+                    &mut active_widgets,
+                    &mut window_to_widget,
+                );
+            }
             Event::UserEvent(UserEvent::Quit) => {
                 win_desktop::restore_desktop_peek();
                 win_desktop::set_taskbar_visible(true);
@@ -2539,6 +2558,12 @@ fn main() {
                     let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
                     let _ = w.webview.evaluate_script(&font_apply_js(&font));
                     let _ = w.window.set_ignore_cursor_events(!edit_mode);
+                    let visible = !*monitor_occluded.get(&mon.index).unwrap_or(&false);
+                    let vis_js = format!(
+                        "window.__deskforgeVisible = {v}; window.dispatchEvent(new CustomEvent('deskforge:visibility', {{ detail: {{ visible: {v} }} }}));",
+                        v = if visible { "true" } else { "false" }
+                    );
+                    let _ = w.webview.evaluate_script(&vis_js);
                     if edit_mode {
                         let _ = w
                             .webview

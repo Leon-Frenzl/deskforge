@@ -1401,10 +1401,34 @@ pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
                 if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags))
                     .is_ok()
                     && (flags.0 & LWA_ALPHA.0) != 0
-                    && alpha < 10
+                    && alpha < 250
                 {
+                    // Translucent/peek-hidden windows still reveal widgets underneath
                     return BOOL(1);
                 }
+            }
+
+            // Skip DWM-cloaked windows (hidden UWP/Settings/Input Experience/other virtual desktops)
+            #[link(name = "dwmapi")]
+            unsafe extern "system" {
+                fn DwmGetWindowAttribute(
+                    hwnd: *mut core::ffi::c_void,
+                    dw_attribute: u32,
+                    pv_attribute: *mut core::ffi::c_void,
+                    cb_attribute: u32,
+                ) -> i32;
+            }
+            const DWMWA_CLOAKED: u32 = 14;
+            let mut cloaked: u32 = 0;
+            if DwmGetWindowAttribute(
+                hwnd.0,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            ) == 0
+                && cloaked != 0
+            {
+                return BOOL(1);
             }
 
             let mut cls_buf = [0u16; 64];
