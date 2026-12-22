@@ -193,7 +193,7 @@
       const cw = Math.max(80, Math.round(canvas.clientWidth || 372));
       const ch = Math.max(18, Math.round(canvas.clientHeight || 38));
       const zoom = parseFloat(document.documentElement.style.zoom) || 1;
-      const dpr = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * Math.max(1, zoom)));
+      const dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.max(1, zoom));
       const bw = Math.round(cw * dpr);
       const bh = Math.round(ch * dpr);
       vizW = cw;

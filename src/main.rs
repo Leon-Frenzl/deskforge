@@ -55,10 +55,23 @@ use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
 #[cfg(windows)]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 #[cfg(windows)]
-use wry::WebViewBuilderExtWindows;
+use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 #[cfg(windows)]
-const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-features=SitePerProcess --disable-background-networking --disable-component-update --disable-extensions --disable-sync --js-flags=--max-old-space-size=48";
+const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-features=SitePerProcess,Translate,BackForwardCache,MediaRouter --disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-spell-checking --disable-notifications --no-pings --disk-cache-size=1 --media-cache-size=1 --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=32";
+
+#[cfg(windows)]
+fn set_webview_low_memory(wv: &WebView, low: bool) {
+    let level = if low {
+        MemoryUsageLevel::Low
+    } else {
+        MemoryUsageLevel::Normal
+    };
+    let _ = wv.set_memory_usage_level(level);
+}
+
+#[cfg(not(windows))]
+fn set_webview_low_memory(_wv: &WebView, _low: bool) {}
 
 fn depth_mask_store() -> &'static DepthMaskStore {
     static STORE: OnceLock<DepthMaskStore> = OnceLock::new();
@@ -1129,6 +1142,7 @@ fn create_widget_instance(
     let webview = wvb.build(&window).map_err(|e| e.to_string())?;
     // Keep WebView2's origin-level zoom locked at 1.0 so per-widget scaling never bleeds across widgets
     let _ = webview.zoom(1.0);
+    set_webview_low_memory(&webview, true);
 
     #[cfg(windows)]
     let hwnd = {
@@ -1271,6 +1285,7 @@ fn create_spotlight_window(
         wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
     }
     let webview = wvb.build(&window).map_err(|e| e.to_string())?;
+    set_webview_low_memory(&webview, true);
 
     Ok((window, webview))
 }
@@ -1325,6 +1340,7 @@ fn create_osd_window(
         wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
     }
     let webview = wvb.build(&window).map_err(|e| e.to_string())?;
+    set_webview_low_memory(&webview, true);
     Ok((window, webview))
 }
 
@@ -1861,6 +1877,11 @@ fn main() {
                     &mut active_widgets,
                     &mut window_to_widget,
                 );
+                // Reclaim one-time startup pages (wallpaper sampling, font scan) after widgets settle
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    win_desktop::trim_working_set();
+                });
             }
             Event::UserEvent(UserEvent::Quit) => {
                 win_desktop::restore_desktop_peek();
@@ -2021,9 +2042,18 @@ fn main() {
                     }
                 }
                 monitor_occluded = next_occ;
-                let has_audio_widget = active_widgets.contains_key("media-visualizer")
-                    || active_widgets.contains_key("cava-hud");
-                audio_service.set_paused(!has_audio_widget);
+                let has_visible_audio_widget = ["media-visualizer", "cava-hud"]
+                    .iter()
+                    .any(|id| {
+                        active_widgets.get(*id).is_some_and(|w| {
+                            #[cfg(windows)]
+                            let mon_idx = win_desktop::monitor_for_hwnd(w.hwnd).index;
+                            #[cfg(not(windows))]
+                            let mon_idx = w.manifest.monitor.unwrap_or(0);
+                            !*monitor_occluded.get(&mon_idx).unwrap_or(&false)
+                        })
+                    });
+                audio_service.set_paused(!has_visible_audio_widget);
             }
             Event::UserEvent(UserEvent::WallpaperChanged) => {
                 // If auto-profiles are enabled and a local profile exists for the new wallpaper,
@@ -2195,6 +2225,7 @@ fn main() {
                 let y = mon.y + ((mon.height as f64) * 0.20) as i32;
                 spotlight_window.set_outer_position(PhysicalPosition::new(x, y));
                 spotlight_window.set_visible(true);
+                set_webview_low_memory(&spotlight_webview, false);
                 #[cfg(windows)]
                 win_desktop::force_foreground_window(spotlight_window.hwnd());
                 spotlight_window.set_focus();
@@ -2223,6 +2254,7 @@ fn main() {
                 }
                 win_desktop::restore_foreground_hwnd(spotlight_prev_fg);
                 spotlight_window.set_visible(false);
+                set_webview_low_memory(&spotlight_webview, true);
                 #[cfg(windows)]
                 win_desktop::hide_window_now(spotlight_window.hwnd());
             }
@@ -2458,6 +2490,7 @@ fn main() {
                 if let Some((ref lwin, ref lwv)) = launcher_instance {
                     launcher_visible = !launcher_visible;
                     lwin.set_visible(launcher_visible);
+                    set_webview_low_memory(lwv, !launcher_visible);
                     if launcher_visible {
                         lwin.set_focus();
                         let _ = lwv.evaluate_script(
@@ -2558,6 +2591,7 @@ fn main() {
                     let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
                     let _ = w.webview.evaluate_script(&font_apply_js(&font));
                     let _ = w.window.set_ignore_cursor_events(!edit_mode);
+                    set_webview_low_memory(&w.webview, true);
                     let visible = !*monitor_occluded.get(&mon.index).unwrap_or(&false);
                     let vis_js = format!(
                         "window.__deskforgeVisible = {v}; window.dispatchEvent(new CustomEvent('deskforge:visibility', {{ detail: {{ visible: {v} }} }}));",

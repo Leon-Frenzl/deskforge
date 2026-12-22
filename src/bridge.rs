@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use sysinfo::{Disks, Networks, System};
+use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -142,6 +142,8 @@ pub struct SystemCollector {
     sys: System,
     networks: Networks,
     disks: Disks,
+    hostname: String,
+    os_name: String,
     last_refresh: Instant,
     last_disk_refresh: Instant,
     cached_disks: Vec<DiskSnapshot>,
@@ -168,16 +170,24 @@ impl SystemCollector {
     }
 
     pub fn new() -> Self {
-        let mut sys = System::new_all();
-        sys.refresh_all();
+        // Only collect CPU and memory — skip the 300+ Windows process table (~15-20 MB RAM saved)
+        let refresh = RefreshKind::nothing()
+            .with_cpu(CpuRefreshKind::everything())
+            .with_memory(MemoryRefreshKind::everything());
+        let mut sys = System::new_with_specifics(refresh);
+        sys.refresh_specifics(refresh);
         let networks = Networks::new_with_refreshed_list();
         let disks = Disks::new_with_refreshed_list();
         let cached_disks = Self::collect_disks(&disks);
+        let hostname = System::host_name().unwrap_or_else(|| "Windows".to_string());
+        let os_name = System::long_os_version().unwrap_or_else(|| "Windows".to_string());
         let now = Instant::now();
         Self {
             sys,
             networks,
             disks,
+            hostname,
+            os_name,
             last_refresh: now,
             last_disk_refresh: now,
             cached_disks,
@@ -221,8 +231,8 @@ impl SystemCollector {
             memory_total_mb: mem_total,
             memory_percent: (mem_pct * 10.0).round() / 10.0,
             uptime_secs: System::uptime(),
-            hostname: System::host_name().unwrap_or_else(|| "Windows".to_string()),
-            os_name: System::long_os_version().unwrap_or_else(|| "Windows".to_string()),
+            hostname: self.hostname.clone(),
+            os_name: self.os_name.clone(),
             net_rx_kbps: (self.last_net_rx_kbps * 10.0).round() / 10.0,
             net_tx_kbps: (self.last_net_tx_kbps * 10.0).round() / 10.0,
             disks: self.cached_disks.clone(),

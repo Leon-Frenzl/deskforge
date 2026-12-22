@@ -53,11 +53,15 @@ const peakVel = new Float32Array(N);
 let accentHex = '#c59659';
 let audioActive = false;
 let lastActiveAt = 0;
+let isVisible = true;
+let rafId = null;
+let pollTimer = null;
 
 function readThemeVars() {
   const cs = getComputedStyle(document.documentElement);
   const a = cs.getPropertyValue('--df-accent').trim();
   if (a) accentHex = a;
+  requestDraw();
 }
 
 function hexToRgb(hex) {
@@ -75,6 +79,7 @@ function hexToRgb(hex) {
 function setStyle(style) {
   if (!['bars', 'mirror', 'wave'].includes(style)) return;
   currentStyle = style;
+  requestDraw();
   if (window.deskforge && window.deskforge.storage) {
     window.deskforge.storage.set('style', style).catch(() => {});
   }
@@ -86,6 +91,7 @@ window.addEventListener('deskforge:widget-settings', (e) => {
   const d = e.detail || {};
   if (typeof d.style === 'string' && ['bars', 'mirror', 'wave'].includes(d.style)) {
     currentStyle = d.style;
+    requestDraw();
   }
 });
 
@@ -93,27 +99,61 @@ if (window.deskforge && window.deskforge.storage) {
   window.deskforge.storage.get('style').then((v) => {
     if (typeof v === 'string' && ['bars', 'mirror', 'wave'].includes(v)) {
       currentStyle = v;
+      requestDraw();
     }
   }).catch(() => {});
 }
 
 function resize() {
   const zoom = parseFloat(document.documentElement.style.zoom) || 1;
-  const dpr = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * Math.max(1, zoom)));
+  const dpr = Math.min(2, (window.devicePixelRatio || 1) * Math.max(1, zoom));
   const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
   const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
+    return true;
   }
+  return false;
 }
-window.addEventListener('resize', resize);
-window.addEventListener('deskforge:moved', () => setTimeout(resize, 30));
+window.addEventListener('resize', () => { resize(); requestDraw(); });
+window.addEventListener('deskforge:moved', () => setTimeout(() => { resize(); requestDraw(); }, 30));
 resize();
 readThemeVars();
 
-// Poll Rust WASAPI FFT at ~30 Hz
+function requestDraw() {
+  if (!isVisible) return;
+  if (rafId === null) {
+    rafId = requestAnimationFrame(frame);
+  }
+}
+
+window.addEventListener('deskforge:visibility', (e) => {
+  const next = !(e.detail && e.detail.visible === false);
+  if (next === isVisible) return;
+  isVisible = next;
+  if (isVisible) {
+    schedulePoll(0);
+    requestDraw();
+  } else {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+});
+
+function schedulePoll(delay) {
+  clearTimeout(pollTimer);
+  if (!isVisible) return;
+  pollTimer = setTimeout(pollAudio, delay);
+}
+
+// Poll Rust WASAPI FFT at ~30 Hz when active, 250ms when silent, 0 Hz when occluded
 async function pollAudio() {
+  if (!isVisible) return;
   try {
     if (window.deskforge && window.deskforge.getAudioSpectrum) {
       const snap = await window.deskforge.getAudioSpectrum();
@@ -124,16 +164,17 @@ async function pollAudio() {
           target[i] = v;
           if (v > maxB) maxB = v;
         }
-        audioActive = Boolean(snap.active) || maxB > 0.02;
+        audioActive = Boolean(snap.active) || maxB > 0.015;
         if (audioActive) {
           lastActiveAt = performance.now();
+          requestDraw();
         }
       }
     }
   } catch {}
-  setTimeout(pollAudio, audioActive ? 30 : 120);
+  schedulePoll(audioActive ? 32 : 250);
 }
-pollAudio();
+schedulePoll(0);
 
 function drawBars(w, h, r, g, b, mirrored, isIdle) {
   const padX = Math.round(w * 0.02);
@@ -213,12 +254,15 @@ function drawWave(w, h, r, g, b, isIdle) {
 }
 
 function frame(now) {
+  rafId = null;
+  if (!isVisible) return;
   resize();
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
   const isIdle = (now - lastActiveAt) > 1800;
+  let maxLevel = 0;
 
   for (let i = 0; i < N; i++) {
     const t = isIdle ? 0 : target[i];
@@ -227,6 +271,8 @@ function frame(now) {
     } else {
       level[i] += (t - level[i]) * 0.16;
     }
+    if (level[i] < 0.001) level[i] = 0;
+    if (level[i] > maxLevel) maxLevel = level[i];
     if (level[i] > peak[i]) {
       peak[i] = level[i];
       peakVel[i] = 0;
@@ -245,9 +291,12 @@ function frame(now) {
     drawWave(w, h, r, g, b, isIdle);
   }
 
-  requestAnimationFrame(frame);
+  // Stop 60 FPS loop completely once idle bars have settled (0% GPU/CPU when silent)
+  if (!isIdle || maxLevel > 0.002) {
+    rafId = requestAnimationFrame(frame);
+  }
 }
-requestAnimationFrame(frame);
+requestDraw();
 </script>
 </body>
 </html>
