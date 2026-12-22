@@ -73,8 +73,9 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
     }
   });
 
-  // Always pull the latest adaptive per-widget theme after navigation/reload
+  // Crisp font rendering on transparent WebView2 surfaces
   window.addEventListener('DOMContentLoaded', () => {
+    document.documentElement.style.webkitFontSmoothing = 'antialiased';
     window.deskforge.getTheme().then((t) => {
       if (!t || typeof t !== 'object') return;
       const r = document.documentElement.style;
