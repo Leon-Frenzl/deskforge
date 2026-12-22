@@ -2685,6 +2685,16 @@ fn main() {
                         let js = format_launcher_resolve(req.id, true, &json!(enabled));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
+                    "listRunningAppProcesses" => {
+                        let running = window_opacity::list_running_app_processes();
+                        let rules = app_config.lock().unwrap().window_opacity_rules.clone();
+                        let js = format_launcher_resolve(
+                            req.id,
+                            true,
+                            &json!({ "running": running, "rules": rules }),
+                        );
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
                     "upsertWindowOpacityRule" => {
                         let proc_norm = window_opacity::normalize_process_name(
                             req.params["process"].as_str().unwrap_or(""),

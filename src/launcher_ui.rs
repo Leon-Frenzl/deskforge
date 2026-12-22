@@ -833,29 +833,42 @@ async function setOsdEnabled(enabled) {
   flashDesign(enabled ? 'DeskForge Glass-OSD aktiviert (Volume/Mute/Media/CapsLock).' : 'DeskForge Glass-OSD deaktiviert (Standard-Windows-OSD aktiv).');
 }
 
-function renderWindowOpacityPanel(rules, running) {
+function renderRunningChips(rules, running) {
   const chips = document.getElementById('runningProcChips');
-  const list = document.getElementById('windowOpacityRuleList');
-  if (chips) {
-    const existing = new Set((rules || []).map(r => r.process));
-    const avail = (running || []).filter(p => !existing.has(p.process)).slice(0, 12);
-    chips.innerHTML = avail.length
-      ? `<span class="hint" style="margin:0;align-self:center;font-size:11px;">Laufend:</span>` + avail.map(p =>
-          `<button class="btn sm" style="padding:3px 8px;font-size:11px;" title="${escapeHtml(p.sample_title)}" onclick="quickAddOpacityRule('${escapeHtml(p.process)}')">+ ${escapeHtml(p.process)}</button>`
-        ).join('')
-      : '';
+  if (!chips) return;
+  const existing = new Set((rules || []).map(r => r.process));
+  const avail = (running || []).filter(p => !existing.has(p.process)).slice(0, 14);
+  if (!avail.length) {
+    chips.innerHTML = '<span class="hint" style="margin:0;font-size:11px;">Aktive Programme: alle offenen Apps sind bereits in deiner Liste (Browser sind ausgenommen).</span>';
+    return;
   }
+  chips.innerHTML = `<span class="hint" style="margin:0;align-self:center;font-size:11px;">Aktive Programme:</span>` + avail.map(p =>
+    `<button class="btn sm" style="padding:3px 9px;font-size:11px;display:inline-flex;align-items:center;gap:5px;" title="${escapeHtml(p.sample_title)}" onclick="quickAddOpacityRule('${escapeHtml(p.process)}')"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent);display:inline-block;"></span>+ ${escapeHtml(p.process)}</button>`
+  ).join('');
+}
+
+function renderWindowOpacityPanel(rules, running) {
+  renderRunningChips(rules, running);
+  const list = document.getElementById('windowOpacityRuleList');
+  const runningSet = new Set((running || []).map(p => p.process));
   if (list) {
     if (!rules || !rules.length) {
-      list.innerHTML = '<div class="hint" style="margin:0;font-size:11.5px;">Noch keine Regeln — klicke oben auf eine laufende App oder gib z. B. <code>code.exe</code> ein.</div>';
+      list.innerHTML = '<div class="hint" style="margin:0;font-size:11.5px;">Noch keine Regeln — klicke oben auf ein aktives Programm oder gib z. B. <code>code.exe</code> ein.</div>';
       return;
     }
     list.innerHTML = rules.map(r => {
       const p = escapeHtml(r.process);
+      const isRunning = runningSet.has(r.process);
+      const liveBadge = isRunning
+        ? `<span style="font-size:10px;color:var(--accent);font-family:monospace;letter-spacing:0.06em;">● AKTIV</span>`
+        : `<span style="font-size:10px;color:var(--muted);font-family:monospace;opacity:0.65;">OFFLINE</span>`;
       const toggleStyle = r.enabled ? 'border-color:var(--accent);color:var(--accent);' : 'opacity:0.6;';
       return `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,0.025);">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <b style="font-size:12px;color:var(--text);font-family:monospace;">${p}</b>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <b style="font-size:12px;color:var(--text);font-family:monospace;">${p}</b>
+            ${liveBadge}
+          </div>
           <div style="display:flex;gap:6px;">
             <button class="btn sm" style="${toggleStyle}" onclick="saveOpacityRule('${p}', ${r.active_opacity}, ${r.inactive_opacity}, ${!r.enabled})">${r.enabled ? 'Aktiv' : 'Aus'}</button>
             <button class="btn sm" onclick="deleteOpacityRule('${p}')" title="Regel entfernen & auf 100 % zurücksetzen">×</button>
@@ -879,6 +892,18 @@ function renderWindowOpacityPanel(rules, running) {
     }).join('');
   }
 }
+
+setInterval(async () => {
+  if (document.visibilityState !== 'visible') return;
+  const designView = document.getElementById('view-design');
+  if (!designView || !designView.classList.contains('active')) return;
+  try {
+    const res = await call('listRunningAppProcesses');
+    if (res && Array.isArray(res.running)) {
+      renderRunningChips(res.rules || [], res.running);
+    }
+  } catch {}
+}, 2500);
 
 async function setWindowOpacityEnabled(enabled) {
   await call('setWindowOpacityEnabled', { enabled });

@@ -65,12 +65,18 @@ pub fn opacity_percent_to_alpha(pct: u8) -> u8 {
     ((clamped * 255 + 50) / 100).min(255) as u8
 }
 
-/// Browsers are explicitly excluded from window translucency so web content & media stay 100% opaque.
+/// Browsers and internal Windows shell hosts excluded from window translucency.
 pub fn is_excluded_process(proc_lower: &str) -> bool {
     matches!(
         proc_lower,
         "deskforge.exe"
             | "applicationframehost.exe"
+            | "textinputhost.exe"
+            | "searchhost.exe"
+            | "startmenuexperiencehost.exe"
+            | "shellexperiencehost.exe"
+            | "lockapp.exe"
+            | "systemsettings.exe"
             | "chrome.exe"
             | "msedge.exe"
             | "brave.exe"
