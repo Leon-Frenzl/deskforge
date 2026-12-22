@@ -435,6 +435,34 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </div>
         </div>
 
+        <div class="group-title">SwayOSD Glass-Overlays (Lautstärke, Mute, Medien &amp; CapsLock)</div>
+        <div class="grid-row" style="margin-bottom: 14px; gap: 10px;">
+          <div>
+            <div style="font-weight:600; font-size:12.5px;">DeskForge Glass-OSD</div>
+            <div class="hint">Ersetzt das Windows-Lautstärke-Popup durch eine schwebende Acrylic-Pill in deiner Wallpaper-Farbe (ohne Fokus-Klau).</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button class="btn sm" onclick="testOsd()">OSD testen</button>
+            <div class="seg" id="osdSeg">
+              <button data-osd="true" onclick="setOsdEnabled(true)">An</button>
+              <button data-osd="false" onclick="setOsdEnabled(false)">Aus</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="group-title">Dotfiles Export &amp; Import (<code>.deskforge-rice</code>)</div>
+        <div class="grid-row" style="margin-bottom: 14px; flex-direction: column; align-items: stretch; gap: 10px;">
+          <div>
+            <div style="font-weight:600; font-size:12.5px;">Komplettes Setup teilen oder auf einen anderen PC übertragen</div>
+            <div class="hint">Packt Wallpaper, alle Widget-Positionen &amp; Daten, Theme, Nerd Font, Sync-Regeln sowie Starship- &amp; Fastfetch-Configs in eine einzige <code>.deskforge-rice</code> Datei.</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input id="riceBundleName" type="text" placeholder="Setup-Name (z. B. Obsidian Gold)…" style="flex:1; min-width:180px; background:rgba(0,0,0,0.34); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-size:12px; font-family:inherit; outline:none;" />
+            <button class="btn sm primary" onclick="exportRiceBundle()">Exportieren (.deskforge-rice)</button>
+            <button class="btn sm" onclick="importRiceBundle()">Importieren…</button>
+          </div>
+        </div>
+
         <div class="group-title">System-Wide Theme-Sync (Einzeln schaltbar &amp; 1-Klick-Reset)</div>
         <div class="grid-row" style="margin-bottom: 14px; flex-direction: column; align-items: stretch; gap: 10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -691,6 +719,9 @@ async function loadDesign() {
   document.querySelectorAll('#taskbarSeg button').forEach(b => {
     b.classList.toggle('active', (b.dataset.hidden === 'true') === !!state.hide_taskbar);
   });
+  document.querySelectorAll('#osdSeg button').forEach(b => {
+    b.classList.toggle('active', (b.dataset.osd === 'true') === (state.osd_enabled !== false));
+  });
 
   const sel = document.getElementById('fontSelect');
   if (sel) {
@@ -767,6 +798,41 @@ async function openLiveNewTab() {
 async function openBrowserThemeFolder() {
   await call('openBrowserThemeFolder');
   flashDesign('Extension-Ordner geöffnet (chrome-newtab / chrome-theme).');
+}
+
+async function setOsdEnabled(enabled) {
+  await call('setOsdEnabled', { enabled });
+  await loadDesign();
+  flashDesign(enabled ? 'DeskForge Glass-OSD aktiviert (Volume/Mute/Media/CapsLock).' : 'DeskForge Glass-OSD deaktiviert (Standard-Windows-OSD aktiv).');
+}
+
+async function testOsd() {
+  await call('testOsd');
+  flashDesign('Live Glass-OSD ausgelöst.');
+}
+
+async function exportRiceBundle() {
+  const input = document.getElementById('riceBundleName');
+  const name = (input && input.value.trim()) ? input.value.trim() : 'DeskForge Rice';
+  try {
+    const res = await call('exportRiceBundle', { name });
+    if (res && res.cancelled) return;
+    const kb = Math.max(1, Math.round((res.bytes || 0) / 1024));
+    flashDesign(`Exportiert: „${res.name}“ (${kb} KB · ${res.widget_count} Widgets${res.has_wallpaper ? ' · inkl. Wallpaper' : ''}).`);
+  } catch (e) {
+    flashDesign(`Export fehlgeschlagen: ${e.message}`);
+  }
+}
+
+async function importRiceBundle() {
+  try {
+    const res = await call('importRiceBundle');
+    if (res && res.cancelled) return;
+    await loadDesign();
+    flashDesign(`Setup „${res.name}“ importiert (${res.widget_count} Widgets${res.restored_wallpaper ? ' · Wallpaper aktiv' : ''}${res.restored_starship ? ' · Starship' : ''}${res.restored_fastfetch ? ' · Fastfetch' : ''}).`);
+  } catch (e) {
+    flashDesign(`Import fehlgeschlagen: ${e.message}`);
+  }
 }
 
 function flashDesign(msg) {

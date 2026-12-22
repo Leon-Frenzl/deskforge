@@ -10,7 +10,9 @@ mod depth;
 mod launcher_ui;
 mod layout;
 mod media;
+mod osd;
 mod profiles;
+mod rice_bundle;
 mod spotlight_ui;
 mod theme;
 mod watcher;
@@ -97,6 +99,8 @@ fn serve_deskforge_protocol(
 
     let html_bytes: Option<Vec<u8>> = if path == "/spotlight/index.html" {
         Some(spotlight_ui::SPOTLIGHT_HTML.as_bytes().to_vec())
+    } else if path == "/osd/index.html" {
+        Some(osd::OSD_HTML.as_bytes().to_vec())
     } else if path == "/launcher/index.html" {
         Some(launcher_ui::LAUNCHER_HTML.as_bytes().to_vec())
     } else if let Some(rest) = path.strip_prefix("/widgets/") {
@@ -178,6 +182,14 @@ enum UserEvent {
         body: String,
     },
     ToggleQuakeTerminal,
+    ShowOsd(osd::OsdPayload),
+    HideOsd(u64),
+    HideOsdWindow(u64),
+    ApplyImportedRice {
+        req_id: u64,
+        result: Result<rice_bundle::ImportResult, String>,
+        new_cfg: AppConfig,
+    },
 }
 
 struct ActiveWidget {
@@ -516,6 +528,59 @@ fn create_spotlight_window(
     Ok((window, webview))
 }
 
+fn create_osd_window(
+    event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    web_context: &mut WebContext,
+    widgets_root: &Path,
+    active_theme: &ThemePalette,
+    active_font: &str,
+) -> Result<(Window, WebView), String> {
+    let mut builder = WindowBuilder::new()
+        .with_title("DeskForge OSD")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_always_on_top(true)
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(304.0, 64.0));
+
+    #[cfg(windows)]
+    {
+        builder = builder
+            .with_skip_taskbar(true)
+            .with_undecorated_shadow(false);
+    }
+
+    let window = builder.build(event_loop).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd();
+        win_desktop::configure_osd_window(hwnd, theme::is_light_palette(active_theme));
+    }
+
+    let init_theme = format!(
+        "{}\n{}",
+        theme_apply_js(active_theme),
+        font_apply_js(active_font)
+    );
+    let proto_root = widgets_root.to_path_buf();
+    let url = deskforge_url("/osd/index.html");
+    let mut wvb = WebViewBuilder::with_web_context(web_context)
+        .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
+        .with_initialization_script(&init_theme)
+        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
+            serve_deskforge_protocol(&proto_root, req)
+        })
+        .with_url(&url);
+    #[cfg(windows)]
+    {
+        wvb = wvb.with_additional_browser_args(WEBVIEW_LOW_RAM_ARGS);
+    }
+    let webview = wvb.build(&window).map_err(|e| e.to_string())?;
+    Ok((window, webview))
+}
+
 fn format_spotlight_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
     let encoded = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
     format!(
@@ -737,6 +802,38 @@ fn main() {
     }
     win_desktop::start_taskbar_watchdog();
     win_desktop::start_clipboard_watcher();
+    win_desktop::set_osd_enabled(app_config.lock().unwrap().osd_enabled);
+    {
+        let proxy_osd = proxy.clone();
+        win_desktop::set_osd_key_handler(move |ev| match ev {
+            win_desktop::OsdKeyEvent::VolumeStep(delta) => {
+                if let Some((vol, muted)) = win_desktop::step_master_volume(delta) {
+                    let _ = proxy_osd.send_event(UserEvent::ShowOsd(osd::OsdPayload::volume(
+                        vol, muted,
+                    )));
+                }
+            }
+            win_desktop::OsdKeyEvent::ToggleMute => {
+                if let Some((vol, muted)) = win_desktop::toggle_master_mute() {
+                    let _ = proxy_osd.send_event(UserEvent::ShowOsd(osd::OsdPayload::volume(
+                        vol, muted,
+                    )));
+                }
+            }
+            win_desktop::OsdKeyEvent::CapsLock(on) => {
+                let _ = proxy_osd.send_event(UserEvent::ShowOsd(osd::OsdPayload::capslock(on)));
+            }
+            win_desktop::OsdKeyEvent::Media(kind) => {
+                let _ = proxy_osd.send_event(UserEvent::ShowOsd(osd::OsdPayload::media(kind)));
+            }
+        });
+    }
+    {
+        let proxy_vol = proxy.clone();
+        win_desktop::start_external_volume_watcher(move |vol, muted| {
+            let _ = proxy_vol.send_event(UserEvent::ShowOsd(osd::OsdPayload::volume(vol, muted)));
+        });
+    }
     {
         let proxy_open = proxy.clone();
         win_desktop::start_f24_win_chord_hook(move || {
@@ -933,6 +1030,16 @@ fn main() {
     let mut spotlight_closed_by_blur_at: Option<std::time::Instant> = None;
     let mut spotlight_prev_fg: isize = 0;
 
+    let (osd_window, osd_webview) = create_osd_window(
+        &event_loop,
+        &mut web_context,
+        &widgets_root,
+        &initial_palette,
+        &initial_font,
+    )
+    .expect("Failed to create DeskForge OSD window");
+    let osd_gen = Arc::new(AtomicU64::new(0));
+
     // Active widgets state
     let mut active_widgets: HashMap<String, ActiveWidget> = HashMap::new();
     let mut window_to_widget: HashMap<WindowId, String> = HashMap::new();
@@ -1003,6 +1110,110 @@ fn main() {
             }
             Event::UserEvent(UserEvent::ToggleQuakeTerminal) => {
                 let _ = win_desktop::toggle_quake_terminal();
+            }
+            Event::UserEvent(UserEvent::ShowOsd(payload)) => {
+                if !app_config.lock().unwrap().osd_enabled {
+                    return;
+                }
+                let g = osd_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                let sf = osd_window.scale_factor();
+                let w_px = (304.0 * sf).round() as i32;
+                let h_px = (64.0 * sf).round() as i32;
+                #[cfg(windows)]
+                win_desktop::show_osd_window_no_activate(osd_window.hwnd(), w_px, h_px);
+                let _ = osd_webview.evaluate_script(&payload.to_js_call());
+                let proxy_hide = proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1650));
+                    let _ = proxy_hide.send_event(UserEvent::HideOsd(g));
+                });
+            }
+            Event::UserEvent(UserEvent::HideOsd(g)) => {
+                if osd_gen.load(Ordering::SeqCst) == g {
+                    let _ = osd_webview.evaluate_script("window.hideOsd && window.hideOsd();");
+                    let proxy_win = proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(180));
+                        let _ = proxy_win.send_event(UserEvent::HideOsdWindow(g));
+                    });
+                }
+            }
+            Event::UserEvent(UserEvent::HideOsdWindow(g)) => {
+                if osd_gen.load(Ordering::SeqCst) == g {
+                    #[cfg(windows)]
+                    win_desktop::hide_window_now(osd_window.hwnd());
+                }
+            }
+            Event::UserEvent(UserEvent::ApplyImportedRice {
+                req_id,
+                result,
+                new_cfg,
+            }) => {
+                match result {
+                    Ok(imp) => {
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            *cfg = new_cfg.clone();
+                            let _ = cfg.save(&app_root);
+                        }
+                        win_desktop::set_osd_enabled(new_cfg.osd_enabled);
+                        win_desktop::set_taskbar_visible(!new_cfg.hide_taskbar);
+                        let palette = resolve_theme(&new_cfg.theme);
+                        sync_widgets(
+                            event_loop_target,
+                            &proxy,
+                            &mut web_context,
+                            &widgets_root,
+                            &palette,
+                            &new_cfg.font_family,
+                            &mut active_widgets,
+                            &mut window_to_widget,
+                        );
+                        broadcast_theme(&active_widgets, &palette);
+                        let tjs = theme_apply_js(&palette);
+                        let fjs = font_apply_js(&new_cfg.font_family);
+                        let _ = spotlight_webview.evaluate_script(&tjs);
+                        let _ = spotlight_webview.evaluate_script(&fjs);
+                        let _ = osd_webview.evaluate_script(&tjs);
+                        let _ = osd_webview.evaluate_script(&fjs);
+                        #[cfg(windows)]
+                        {
+                            let is_light = theme::is_light_palette(&palette);
+                            win_desktop::set_glass_blur_tone(spotlight_window.hwnd(), is_light);
+                            win_desktop::set_glass_blur_tone(osd_window.hwnd(), is_light);
+                        }
+                        theme::sync_external_themes(
+                            &app_root,
+                            &palette,
+                            &new_cfg.font_family,
+                            &new_cfg.sync,
+                        );
+                        for w in active_widgets.values() {
+                            let _ = w.webview.evaluate_script(&fjs);
+                        }
+                        for (wid, data_map) in &imp.widget_data_pushes {
+                            if let Some(w) = active_widgets.get(wid) {
+                                let encoded = serde_json::to_string(data_map)
+                                    .unwrap_or_else(|_| "{}".to_string());
+                                let push_js = format!(
+                                    "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                    encoded
+                                );
+                                let _ = w.webview.evaluate_script(&push_js);
+                            }
+                        }
+                        if let Some((_, ref lwv)) = launcher_instance {
+                            let js = format_launcher_resolve(req_id, true, &json!(imp));
+                            let _ = lwv.evaluate_script(&js);
+                        }
+                    }
+                    Err(e) => {
+                        if let Some((_, ref lwv)) = launcher_instance {
+                            let js = format_launcher_resolve(req_id, false, &json!(e));
+                            let _ = lwv.evaluate_script(&js);
+                        }
+                    }
+                }
             }
             Event::UserEvent(UserEvent::ToggleEditMode) => {
                 edit_mode = !edit_mode;
@@ -1109,11 +1320,14 @@ fn main() {
                     theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);
                 }
                 #[cfg(windows)]
-                win_desktop::set_glass_blur_tone(
-                    spotlight_window.hwnd(),
-                    theme::is_light_palette(&palette),
-                );
-                let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                {
+                    let is_light = theme::is_light_palette(&palette);
+                    win_desktop::set_glass_blur_tone(spotlight_window.hwnd(), is_light);
+                    win_desktop::set_glass_blur_tone(osd_window.hwnd(), is_light);
+                }
+                let tjs = theme_apply_js(&palette);
+                let _ = spotlight_webview.evaluate_script(&tjs);
+                let _ = osd_webview.evaluate_script(&tjs);
                 let mut wp_cache: HashMap<usize, Option<image::RgbaImage>> = HashMap::new();
                 for (wid, w) in active_widgets.iter() {
                     let pos = w
@@ -1219,11 +1433,14 @@ fn main() {
                 spotlight_window.set_focus();
                 let palette = resolve_theme(&app_config.lock().unwrap().theme);
                 #[cfg(windows)]
-                win_desktop::set_glass_blur_tone(
-                    spotlight_window.hwnd(),
-                    theme::is_light_palette(&palette),
-                );
-                let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                {
+                    let is_light = theme::is_light_palette(&palette);
+                    win_desktop::set_glass_blur_tone(spotlight_window.hwnd(), is_light);
+                    win_desktop::set_glass_blur_tone(osd_window.hwnd(), is_light);
+                }
+                let tjs = theme_apply_js(&palette);
+                let _ = spotlight_webview.evaluate_script(&tjs);
+                let _ = osd_webview.evaluate_script(&tjs);
                 let _ = spotlight_webview
                     .evaluate_script("window.openSpotlight && window.openSpotlight();");
             }
@@ -1529,11 +1746,14 @@ fn main() {
                     theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);
                 }
                 #[cfg(windows)]
-                win_desktop::set_glass_blur_tone(
-                    spotlight_window.hwnd(),
-                    theme::is_light_palette(&palette),
-                );
-                let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                {
+                    let is_light = theme::is_light_palette(&palette);
+                    win_desktop::set_glass_blur_tone(spotlight_window.hwnd(), is_light);
+                    win_desktop::set_glass_blur_tone(osd_window.hwnd(), is_light);
+                }
+                let tjs = theme_apply_js(&palette);
+                let _ = spotlight_webview.evaluate_script(&tjs);
+                let _ = osd_webview.evaluate_script(&tjs);
                 let _ = spotlight_webview.evaluate_script(&font_apply_js(&font));
             }
             Event::UserEvent(UserEvent::WidgetPageLoaded(widget_id)) => {
@@ -2309,6 +2529,7 @@ fn main() {
                             "font_family": cfg.font_family,
                             "auto_wallpaper_profiles": cfg.auto_wallpaper_profiles,
                             "lock_outside_edit": cfg.lock_outside_edit,
+                            "osd_enabled": cfg.osd_enabled,
                             "edit_mode": edit_mode,
                             "current_wallpaper_id": current_wp_id,
                             "wallpaper_profiles": wp_profiles,
@@ -2416,6 +2637,101 @@ fn main() {
                         }
                         let js = format_launcher_resolve(req.id, true, &json!(locked));
                         let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setOsdEnabled" => {
+                        let enabled = req.params["enabled"].as_bool().unwrap_or(true);
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.osd_enabled = enabled;
+                            let _ = cfg.save(&app_root);
+                        }
+                        win_desktop::set_osd_enabled(enabled);
+                        let js = format_launcher_resolve(req.id, true, &json!(enabled));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "testOsd" => {
+                        let (vol, muted) = win_desktop::get_master_volume().unwrap_or((0.64, false));
+                        let _ = proxy.send_event(UserEvent::ShowOsd(osd::OsdPayload::volume(
+                            vol, muted,
+                        )));
+                        let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "exportRiceBundle" => {
+                        let req_id = req.id;
+                        let name = req.params["name"]
+                            .as_str()
+                            .unwrap_or("DeskForge Rice")
+                            .to_string();
+                        let cfg_snap = app_config.lock().unwrap().clone();
+                        let app_bg = app_root.clone();
+                        let wid_bg = widgets_root.clone();
+                        let proxy_bg = proxy.clone();
+                        std::thread::spawn(move || {
+                            let default_file = rice_bundle::default_export_filename(&name);
+                            let Some(dst) = win_desktop::pick_save_rice_path(&default_file) else {
+                                let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                    req_id,
+                                    ok: true,
+                                    payload: json!({ "cancelled": true }),
+                                });
+                                return;
+                            };
+                            match rice_bundle::export_bundle_to_path(
+                                &app_bg,
+                                &wid_bg,
+                                &cfg_snap,
+                                &name,
+                                &dst,
+                                None,
+                                None,
+                            ) {
+                                Ok(res) => {
+                                    let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                        req_id,
+                                        ok: true,
+                                        payload: json!(res),
+                                    });
+                                }
+                                Err(e) => {
+                                    let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                        req_id,
+                                        ok: false,
+                                        payload: json!(e),
+                                    });
+                                }
+                            }
+                        });
+                    }
+                    "importRiceBundle" => {
+                        let req_id = req.id;
+                        let mut cfg_snap = app_config.lock().unwrap().clone();
+                        let app_bg = app_root.clone();
+                        let wid_bg = widgets_root.clone();
+                        let proxy_bg = proxy.clone();
+                        std::thread::spawn(move || {
+                            let Some(src) = win_desktop::pick_open_rice_path() else {
+                                let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                    req_id,
+                                    ok: true,
+                                    payload: json!({ "cancelled": true }),
+                                });
+                                return;
+                            };
+                            let result = rice_bundle::import_bundle_from_path(
+                                &app_bg,
+                                &wid_bg,
+                                &mut cfg_snap,
+                                &src,
+                                true,
+                                None,
+                            );
+                            let _ = proxy_bg.send_event(UserEvent::ApplyImportedRice {
+                                req_id,
+                                result,
+                                new_cfg: cfg_snap,
+                            });
+                        });
                     }
                     "toggleEditMode" => {
                         let _ = proxy.send_event(UserEvent::ToggleEditMode);
@@ -2545,6 +2861,7 @@ fn main() {
                         }
                         let fjs = font_apply_js(&clean);
                         let _ = spotlight_webview.evaluate_script(&fjs);
+                        let _ = osd_webview.evaluate_script(&fjs);
                         for w in active_widgets.values() {
                             let _ = w.webview.evaluate_script(&fjs);
                         }
@@ -2579,7 +2896,15 @@ fn main() {
                             let _ = cfg.save(&app_root);
                         }
                         broadcast_theme(&active_widgets, &palette);
-                        let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                        let tjs = theme_apply_js(&palette);
+                        let _ = spotlight_webview.evaluate_script(&tjs);
+                        let _ = osd_webview.evaluate_script(&tjs);
+                        #[cfg(windows)]
+                        {
+                            let is_light = theme::is_light_palette(&palette);
+                            win_desktop::set_glass_blur_tone(spotlight_window.hwnd(), is_light);
+                            win_desktop::set_glass_blur_tone(osd_window.hwnd(), is_light);
+                        }
                         {
                             let cfg = app_config.lock().unwrap().clone();
                             theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);

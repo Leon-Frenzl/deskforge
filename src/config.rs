@@ -122,6 +122,9 @@ pub struct AppConfig {
     /// When true, widgets can only be dragged while Global Edit Mode (Ctrl+Alt+E) is active
     #[serde(default)]
     pub lock_outside_edit: bool,
+    /// Show DeskForge SwayOSD-style glass overlays for volume, mute, media & CapsLock
+    #[serde(default = "default_true")]
+    pub osd_enabled: bool,
     /// Per-adapter toggle flags for System-Wide Theme-Sync
     #[serde(default)]
     pub sync: SyncConfig,
@@ -143,6 +146,7 @@ impl Default for AppConfig {
             font_family: String::new(),
             auto_wallpaper_profiles: true,
             lock_outside_edit: false,
+            osd_enabled: true,
             sync: SyncConfig::default(),
         }
     }
