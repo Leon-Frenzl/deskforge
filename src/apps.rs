@@ -38,6 +38,7 @@ pub enum LaunchTarget {
     InternalToggleTaskbar,
     InternalOpenDeskForge,
     InternalTogglePeek,
+    InternalQuakeTerminal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub enum LaunchOutcome {
     ToggleTaskbar,
     OpenDeskForge,
     TogglePeek,
+    ToggleQuakeTerminal,
 }
 
 pub struct AppIndex {
@@ -276,6 +278,18 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             low_priority: false,
             icon_data_url: None,
             target: LaunchTarget::PowerLogout,
+        },
+        AppEntry {
+            id: "sys:quake".into(),
+            name: "Quake-Terminal (Alt+Enter)".into(),
+            subtitle: "DeskForge · Drop-down Windows Terminal Overlay".into(),
+            kind: "system".into(),
+            keywords: "quake terminal shell console wt powershell alt+enter".into(),
+            confirm: false,
+            uses: 0,
+            low_priority: false,
+            icon_data_url: None,
+            target: LaunchTarget::InternalQuakeTerminal,
         },
         AppEntry {
             id: "sys:peek".into(),
@@ -742,6 +756,7 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
         LaunchTarget::InternalToggleTaskbar => Ok(LaunchOutcome::ToggleTaskbar),
         LaunchTarget::InternalOpenDeskForge => Ok(LaunchOutcome::OpenDeskForge),
         LaunchTarget::InternalTogglePeek => Ok(LaunchOutcome::TogglePeek),
+        LaunchTarget::InternalQuakeTerminal => Ok(LaunchOutcome::ToggleQuakeTerminal),
     }
 }
 
@@ -751,6 +766,7 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
         LaunchTarget::InternalToggleTaskbar => Ok(LaunchOutcome::ToggleTaskbar),
         LaunchTarget::InternalOpenDeskForge => Ok(LaunchOutcome::OpenDeskForge),
         LaunchTarget::InternalTogglePeek => Ok(LaunchOutcome::TogglePeek),
+        LaunchTarget::InternalQuakeTerminal => Ok(LaunchOutcome::ToggleQuakeTerminal),
         _ => Err("Nur unter Windows unterstützt".into()),
     }
 }

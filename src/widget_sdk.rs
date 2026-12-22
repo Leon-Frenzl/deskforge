@@ -837,7 +837,7 @@ foreach ($doc in @('README.md', 'WIDGET_SDK.md', 'AI_WIDGET_GUIDE.md', 'uninstal
   $p = Join-Path $src $doc
   if (Test-Path $p) {{ Copy-Item -Force $p (Join-Path $dst $doc) }}
 }}
-foreach ($ext in @('chrome-theme', 'chrome-newtab')) {{
+foreach ($ext in @('chrome-theme', 'chrome-newtab', 'rice')) {{
   $p = Join-Path $src $ext
   if (Test-Path $p) {{ Copy-Item -Recurse -Force $p $dst }}
 }}

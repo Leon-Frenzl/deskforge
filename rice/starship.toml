@@ -1,0 +1,56 @@
+# DeskForge minimal Starship prompt (accent colors synced live by DeskForge)
+"$schema" = 'https://starship.rs/config-schema.json'
+
+add_newline = false
+command_timeout = 1000
+
+format = """
+$directory\
+$git_branch\
+$git_status\
+$rust\
+$nodejs\
+$python\
+$cmd_duration\
+$line_break\
+$character"""
+
+[directory]
+style = "bold #88c0d0"
+truncation_length = 3
+truncation_symbol = "…/"
+read_only = " 󰌾"
+
+[git_branch]
+symbol = "󰘬 "
+style = "bold #a6adc8"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "bold #e06c75"
+format = "([$all_status$ahead_behind]($style) )"
+
+[rust]
+symbol = "󱘗 "
+style = "bold #fab387"
+format = "[$symbol($version )]($style)"
+
+[nodejs]
+symbol = "󰎙 "
+style = "bold #a6e3a1"
+format = "[$symbol($version )]($style)"
+
+[python]
+symbol = "󰌠 "
+style = "bold #f9e2af"
+format = "[$symbol($version )]($style)"
+
+[cmd_duration]
+min_time = 2000
+style = "dimmed white"
+format = "[󰔛 $duration]($style) "
+
+[character]
+success_symbol = "[❯](bold #88c0d0)"
+error_symbol = "[❯](bold #e06c75)"
+vimcmd_symbol = "[❮](bold #a6e3a1)"

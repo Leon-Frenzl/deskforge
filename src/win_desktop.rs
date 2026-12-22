@@ -2090,3 +2090,197 @@ pub fn list_clipboard_history() -> Vec<ClipboardEntry> {
 pub fn list_clipboard_history() -> Vec<ClipboardEntry> {
     Vec::new()
 }
+
+/// Toggles Windows Terminal's borderless Quake drop-down overlay (`wt.exe -w _quake`).
+/// Falls back to `pwsh.exe` or `powershell.exe` if Windows Terminal is not installed.
+#[cfg(windows)]
+pub fn toggle_quake_terminal() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let wt = Command::new("wt.exe")
+        .args(["-w", "_quake"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    if wt.is_ok() {
+        return Ok(());
+    }
+    Command::new("pwsh.exe")
+        .spawn()
+        .or_else(|_| Command::new("powershell.exe").spawn())
+        .map(|_| ())
+        .map_err(|e| format!("Terminal konnte nicht gestartet werden: {}", e))
+}
+
+#[cfg(not(windows))]
+pub fn toggle_quake_terminal() -> Result<(), String> {
+    Err("Nur unter Windows unterstützt".into())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioDeviceEntry {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+/// Enumerates all active Windows audio output (render) devices using native Core Audio COM.
+#[cfg(windows)]
+pub fn list_audio_output_devices() -> Vec<AudioDeviceEntry> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Media::Audio::{
+        DEVICE_STATE_ACTIVE, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+    };
+    use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+        CoUninitialize, STGM_READ,
+    };
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+
+        let mut out = Vec::new();
+        let res = (|| -> windows::core::Result<()> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+
+            let default_id = enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .ok()
+                .and_then(|dev| dev.GetId().ok())
+                .and_then(|pw| {
+                    let s = pw.to_string().ok();
+                    CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
+                    s
+                })
+                .unwrap_or_default();
+
+            let collection = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            let count = collection.GetCount()?;
+            for idx in 0..count {
+                let Ok(dev) = collection.Item(idx) else {
+                    continue;
+                };
+                let Ok(pw_id) = dev.GetId() else {
+                    continue;
+                };
+                let id = pw_id.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(pw_id.0 as *const core::ffi::c_void));
+                if id.is_empty() {
+                    continue;
+                }
+
+                let mut friendly = String::new();
+                if let Ok(store) = dev.OpenPropertyStore(STGM_READ) {
+                    if let Ok(pv) = store.GetValue(&PKEY_Device_FriendlyName) {
+                        if let Ok(pw_name) = PropVariantToStringAlloc(&pv) {
+                            friendly = pw_name.to_string().unwrap_or_default();
+                            CoTaskMemFree(Some(pw_name.0 as *const core::ffi::c_void));
+                        }
+                    }
+                }
+                if friendly.trim().is_empty() {
+                    friendly = format!("Ausgabegerät {}", idx + 1);
+                }
+
+                out.push(AudioDeviceEntry {
+                    is_default: id == default_id,
+                    id,
+                    name: friendly,
+                });
+            }
+            Ok(())
+        })();
+        let _ = res;
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        // Put current default device first, then sort alphabetically
+        out.sort_by(|a, b| {
+            b.is_default
+                .cmp(&a.is_default)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        out
+    }
+}
+
+#[cfg(not(windows))]
+pub fn list_audio_output_devices() -> Vec<AudioDeviceEntry> {
+    Vec::new()
+}
+
+/// Switches the Windows default audio output device across Console, Multimedia & Communications
+/// roles via the native `IPolicyConfig` COM interface (instant, zero external dependencies).
+#[cfg(windows)]
+pub fn set_default_audio_device(device_id: &str) -> Result<(), String> {
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+    use windows::core::{GUID, HRESULT, IUnknown, Interface};
+
+    let trimmed = device_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Ungültige Audio-Geräte-ID".into());
+    }
+
+    // PolicyConfigClient CLSID & IPolicyConfig IID (Windows 7 / 10 / 11)
+    const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const IID_IPOLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+
+    #[derive(Clone)]
+    #[repr(transparent)]
+    struct PolicyConfig(IUnknown);
+
+    #[repr(C)]
+    struct PolicyConfigVtbl {
+        base: windows::core::IUnknown_Vtbl,
+        _slots: [usize; 10], // slots 3..=12
+        set_default_endpoint: unsafe extern "system" fn(
+            this: *mut core::ffi::c_void,
+            wsz_device_id: *const u16,
+            role: u32,
+        ) -> HRESULT,
+    }
+
+    unsafe impl Interface for PolicyConfig {
+        type Vtable = PolicyConfigVtbl;
+        const IID: GUID = IID_IPOLICY_CONFIG;
+    }
+
+    let wide: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+
+        let result = (|| -> Result<(), String> {
+            let cfg: PolicyConfig = CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
+                .map_err(|e| format!("PolicyConfig COM nicht verfügbar: {}", e))?;
+            let raw = cfg.as_raw();
+            let vtbl = *(raw as *const *const PolicyConfigVtbl);
+            // Roles: 0 = eConsole, 1 = eMultimedia, 2 = eCommunications
+            for role in 0u32..=2u32 {
+                let r = ((*vtbl).set_default_endpoint)(raw, wide.as_ptr(), role);
+                if r.is_err() {
+                    return Err(format!("SetDefaultEndpoint (role {}) fehlgeschlagen: {:?}", role, r));
+                }
+            }
+            Ok(())
+        })();
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_default_audio_device(_device_id: &str) -> Result<(), String> {
+    Err("Nur unter Windows unterstützt".into())
+}

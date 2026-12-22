@@ -861,8 +861,125 @@ pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
 
     // 3. Also sync Starship, Windows Terminal, and Fastfetch if present
     sync_starship_theme(theme);
-    sync_windows_terminal_theme(theme);
+    sync_windows_terminal_theme(theme, None);
     sync_fastfetch_theme(theme);
+}
+
+fn build_deskforge_wt_scheme(theme: &ThemePalette) -> serde_json::Map<String, serde_json::Value> {
+    let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
+    let light = is_light_palette(theme);
+    let acc_hex = theme.accent.to_uppercase();
+
+    let mut obj = serde_json::Map::new();
+    obj.insert("name".into(), serde_json::Value::String("DeskForge Obsidian".into()));
+
+    if light {
+        // Light Porcelain mode for bright/white wallpapers
+        let bg_hex = "#F6F7F9".to_string();
+        let fg_hex = "#14161A".to_string();
+        let sel_hex = format!(
+            "#{:02X}{:02X}{:02X}",
+            (230u16 + (ar as u16) / 10).min(246) as u8,
+            (232u16 + (ag as u16) / 10).min(246) as u8,
+            (236u16 + (ab as u16) / 10).min(248) as u8,
+        );
+        obj.insert("background".into(), bg_hex.into());
+        obj.insert("foreground".into(), fg_hex.into());
+        obj.insert("cursorColor".into(), acc_hex.into());
+        obj.insert("selectionBackground".into(), sel_hex.into());
+        obj.insert("black".into(), "#1E222A".into());
+        obj.insert("brightBlack".into(), "#5C6370".into());
+        obj.insert("red".into(), "#C02636".into());
+        obj.insert("brightRed".into(), "#D63344".into());
+        obj.insert("green".into(), "#1F7A4C".into());
+        obj.insert("brightGreen".into(), "#26945C".into());
+        obj.insert("yellow".into(), "#A66A00".into());
+        obj.insert("brightYellow".into(), "#C47F00".into());
+        obj.insert("blue".into(), "#1D5FA8".into());
+        obj.insert("brightBlue".into(), "#2774C9".into());
+        obj.insert("purple".into(), "#7A3EB1".into());
+        obj.insert("brightPurple".into(), "#934FD1".into());
+        obj.insert("cyan".into(), "#137483".into());
+        obj.insert("brightCyan".into(), "#1A8FA1".into());
+        obj.insert("white".into(), "#D8DCE4".into());
+        obj.insert("brightWhite".into(), "#F6F7F9".into());
+    } else {
+        // Smoked Obsidian dark mode for dark/saturated wallpapers
+        let br = sr.saturating_sub(2).min(26);
+        let bg = sg.saturating_sub(2).min(26);
+        let bb = sb.saturating_sub(2).min(30);
+        let bg_hex = format!("#{:02X}{:02X}{:02X}", br, bg, bb);
+        let sel_hex = format!(
+            "#{:02X}{:02X}{:02X}",
+            br.saturating_add(ar / 4),
+            bg.saturating_add(ag / 4),
+            bb.saturating_add(ab / 4),
+        );
+        let fg_hex = theme.fg.to_uppercase();
+        obj.insert("background".into(), bg_hex.into());
+        obj.insert("foreground".into(), fg_hex.into());
+        obj.insert("cursorColor".into(), acc_hex.into());
+        obj.insert("selectionBackground".into(), sel_hex.into());
+        obj.insert("black".into(), "#181B22".into());
+        obj.insert("brightBlack".into(), "#5C6475".into());
+        obj.insert("red".into(), "#E06C75".into());
+        obj.insert("brightRed".into(), "#F0848D".into());
+        obj.insert("green".into(), "#8FBC8F".into());
+        obj.insert("brightGreen".into(), "#A6D4A6".into());
+        obj.insert("yellow".into(), "#E5C07B".into());
+        obj.insert("brightYellow".into(), "#F0D194".into());
+        obj.insert("blue".into(), "#61AFEF".into());
+        obj.insert("brightBlue".into(), "#7CC0F7".into());
+        obj.insert("purple".into(), "#C678DD".into());
+        obj.insert("brightPurple".into(), "#D694EB".into());
+        obj.insert("cyan".into(), "#56B6C2".into());
+        obj.insert("brightCyan".into(), "#72CCD7".into());
+        obj.insert("white".into(), "#D4D8E0".into());
+        obj.insert("brightWhite".into(), "#F4F6FA".into());
+    }
+    obj
+}
+
+fn update_wt_font_in_root(root: &mut serde_json::Value, font_family: &str) -> bool {
+    let trimmed = font_family.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("system")
+        || trimmed.eq_ignore_ascii_case("default")
+    {
+        return false;
+    }
+    let Some(root_obj) = root.as_object_mut() else {
+        return false;
+    };
+    let profiles = root_obj
+        .entry("profiles")
+        .or_insert_with(|| serde_json::json!({}));
+    let Some(profiles_obj) = profiles.as_object_mut() else {
+        return false;
+    };
+    let defaults = profiles_obj
+        .entry("defaults")
+        .or_insert_with(|| serde_json::json!({}));
+    let Some(defaults_obj) = defaults.as_object_mut() else {
+        return false;
+    };
+    let font = defaults_obj
+        .entry("font")
+        .or_insert_with(|| serde_json::json!({}));
+    let Some(font_obj) = font.as_object_mut() else {
+        return false;
+    };
+    let same = font_obj
+        .get("face")
+        .and_then(|v| v.as_str())
+        .map(|s| s == trimmed)
+        .unwrap_or(false);
+    if same {
+        return false;
+    }
+    font_obj.insert("face".into(), serde_json::Value::String(trimmed.to_string()));
+    true
 }
 
 fn update_starship_toml_accent(raw: &str, accent_hex: &str) -> String {
@@ -904,28 +1021,20 @@ fn sync_starship_theme(theme: &ThemePalette) {
     }
 }
 
-fn update_wt_settings_json(raw: &str, theme: &ThemePalette) -> Option<String> {
+fn update_wt_settings_json(
+    raw: &str,
+    theme: &ThemePalette,
+    font_family: Option<&str>,
+) -> Option<String> {
     let mut root: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let schemes = root.get_mut("schemes")?.as_array_mut()?;
-    let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
-    let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
+    let root_obj = root.as_object_mut()?;
+    let schemes = root_obj
+        .entry("schemes")
+        .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+        .as_array_mut()?;
 
-    let bg_hex = format!(
-        "#{:02X}{:02X}{:02X}",
-        sr.saturating_sub(2),
-        sg.saturating_sub(2),
-        sb.saturating_sub(2)
-    );
-    let sel_hex = format!(
-        "#{:02X}{:02X}{:02X}",
-        sr.saturating_add(ar / 5),
-        sg.saturating_add(ag / 5),
-        sb.saturating_add(ab / 5)
-    );
-    let acc_hex = theme.accent.to_uppercase();
-    let fg_hex = theme.fg.to_uppercase();
-
-    let mut changed = false;
+    let built = build_deskforge_wt_scheme(theme);
+    let mut found = false;
     for scheme in schemes.iter_mut() {
         let is_df = scheme
             .get("name")
@@ -934,64 +1043,114 @@ fn update_wt_settings_json(raw: &str, theme: &ThemePalette) -> Option<String> {
             .unwrap_or(false);
         if is_df {
             if let Some(obj) = scheme.as_object_mut() {
-                obj.insert("background".into(), serde_json::Value::String(bg_hex.clone()));
-                obj.insert("foreground".into(), serde_json::Value::String(fg_hex.clone()));
-                obj.insert("cursorColor".into(), serde_json::Value::String(acc_hex.clone()));
-                obj.insert(
-                    "selectionBackground".into(),
-                    serde_json::Value::String(sel_hex.clone()),
-                );
-                changed = true;
+                for (k, v) in &built {
+                    obj.insert(k.clone(), v.clone());
+                }
+                found = true;
             }
         }
     }
-    if !changed {
-        return None;
+    if !found {
+        schemes.push(serde_json::Value::Object(built));
     }
+
+    if let Some(font) = font_family {
+        let _ = update_wt_font_in_root(&mut root, font);
+    }
+
     serde_json::to_string_pretty(&root).ok()
 }
 
 #[cfg(windows)]
-fn sync_windows_terminal_theme(theme: &ThemePalette) {
+fn windows_terminal_settings_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
     let Ok(local_app_data) = std::env::var("LOCALAPPDATA") else {
-        return;
+        return paths;
     };
-    let pkgs = PathBuf::from(local_app_data).join("Packages");
-    let Ok(entries) = std::fs::read_dir(&pkgs) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if !name_str.starts_with("Microsoft.WindowsTerminal") {
-            continue;
+    let pkgs = PathBuf::from(&local_app_data).join("Packages");
+    if let Ok(entries) = std::fs::read_dir(&pkgs) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with("Microsoft.WindowsTerminal") {
+                let p = entry.path().join("LocalState").join("settings.json");
+                if p.is_file() {
+                    paths.push(p);
+                }
+            }
         }
-        let settings_path = entry.path().join("LocalState").join("settings.json");
+    }
+    // Unpackaged / portable Windows Terminal fallback
+    let unpackaged = PathBuf::from(&local_app_data)
+        .join("Microsoft")
+        .join("Windows Terminal")
+        .join("settings.json");
+    if unpackaged.is_file() {
+        paths.push(unpackaged);
+    }
+    paths
+}
+
+#[cfg(windows)]
+fn sync_windows_terminal_theme(theme: &ThemePalette, font_family: Option<&str>) {
+    for settings_path in windows_terminal_settings_paths() {
         let Ok(raw) = std::fs::read_to_string(&settings_path) else {
             continue;
         };
-        if let Some(updated) = update_wt_settings_json(&raw, theme) {
-            let tmp_path = settings_path.with_extension("json.df-tmp");
-            if std::fs::write(&tmp_path, updated).is_ok() {
-                let _ = std::fs::rename(&tmp_path, &settings_path);
+        if let Some(updated) = update_wt_settings_json(&raw, theme, font_family) {
+            if updated != raw {
+                let tmp_path = settings_path.with_extension("json.df-tmp");
+                if std::fs::write(&tmp_path, updated).is_ok() {
+                    let _ = std::fs::rename(&tmp_path, &settings_path);
+                }
             }
         }
     }
 }
 
 #[cfg(not(windows))]
-fn sync_windows_terminal_theme(_theme: &ThemePalette) {}
+fn sync_windows_terminal_theme(_theme: &ThemePalette, _font_family: Option<&str>) {}
+
+/// Syncs DeskForge's active Nerd Font into Windows Terminal (`profiles.defaults.font.face`).
+#[cfg(windows)]
+pub fn sync_terminal_font(font_family: &str) {
+    for settings_path in windows_terminal_settings_paths() {
+        let Ok(raw) = std::fs::read_to_string(&settings_path) else {
+            continue;
+        };
+        let Ok(mut root) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        if update_wt_font_in_root(&mut root, font_family) {
+            if let Ok(updated) = serde_json::to_string_pretty(&root) {
+                let tmp_path = settings_path.with_extension("json.df-tmp");
+                if std::fs::write(&tmp_path, updated).is_ok() {
+                    let _ = std::fs::rename(&tmp_path, &settings_path);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn sync_terminal_font(_font_family: &str) {}
 
 fn update_fastfetch_json(raw: &str, theme: &ThemePalette) -> Option<String> {
     let mut root: serde_json::Value = serde_json::from_str(raw).ok()?;
     let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
     let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
-    let track_hex = format!(
-        "#{:02x}{:02x}{:02x}",
-        sr.saturating_add(ar / 6),
-        sg.saturating_add(ag / 6),
-        sb.saturating_add(ab / 6)
-    );
+    let (fr, fg_c, fb) = parse_hex_rgb(&theme.fg);
+    let light = is_light_palette(theme);
+    let track_hex = if light {
+        "#c8cdd6".to_string()
+    } else {
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            sr.saturating_add(ar / 6),
+            sg.saturating_add(ag / 6),
+            sb.saturating_add(ab / 6)
+        )
+    };
 
     if let Some(disp) = root.get_mut("display").and_then(|v| v.as_object_mut()) {
         if let Some(colors) = disp.get_mut("color").and_then(|v| v.as_object_mut()) {
@@ -1012,15 +1171,23 @@ fn update_fastfetch_json(raw: &str, theme: &ThemePalette) -> Option<String> {
     }
 
     if let Some(mods) = root.get_mut("modules").and_then(|v| v.as_array_mut()) {
+        let at_rgb = if light { (130u8, 136u8, 148u8) } else { (110u8, 100u8, 108u8) };
         let title_fmt = format!(
-            "{{#1;38;2;{};{};{}}}{{user-name}}{{#38;2;94;77;85}}@{{#38;2;244;239;241}}{{host-name}}{{#}}",
-            ar, ag, ab
+            "{{#1;38;2;{};{};{}}}{{user-name}}{{#38;2;{};{};{}}}@{{#38;2;{};{};{}}}{{host-name}}{{#}}",
+            ar, ag, ab, at_rgb.0, at_rgb.1, at_rgb.2, fr, fg_c, fb
         );
+        let sep_rgb = if light {
+            (196u8, 200u8, 208u8)
+        } else {
+            (
+                sr.saturating_add(ar / 6),
+                sg.saturating_add(ag / 6),
+                sb.saturating_add(ab / 6),
+            )
+        };
         let sep_fmt = format!(
             "{{#38;2;{};{};{}}}─────────────────────────────────────────{{#}}",
-            sr.saturating_add(ar / 6),
-            sg.saturating_add(ag / 6),
-            sb.saturating_add(ab / 6)
+            sep_rgb.0, sep_rgb.1, sep_rgb.2
         );
         for m in mods.iter_mut() {
             if let Some(obj) = m.as_object_mut() {
@@ -1091,10 +1258,28 @@ mod tests {
     fn wt_sync_updates_only_deskforge_obsidian() {
         let sample = r##"{"schemes":[{"name":"Other","cursorColor":"#000000"},{"name":"DeskForge Obsidian","background":"#000000","foreground":"#ffffff","cursorColor":"#111111","selectionBackground":"#222222"}]}"##;
         let nord = resolve_theme("nord");
-        let updated = update_wt_settings_json(sample, &nord).expect("should update");
+        let updated = update_wt_settings_json(sample, &nord, None).expect("should update");
         assert!(updated.contains("#88C0D0"));
         assert!(updated.contains("\"name\": \"Other\""));
         assert!(updated.contains("#000000"));
+    }
+
+    #[test]
+    fn wt_sync_auto_inserts_light_porcelain_and_font() {
+        let sample = r##"{"schemes":[],"profiles":{"defaults":{"opacity":84}}}"##;
+        let white_img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            96,
+            54,
+            image::Rgba([250, 250, 250, 255]),
+        ));
+        let light_palette = extract_theme_from_image(&white_img);
+        let updated = update_wt_settings_json(sample, &light_palette, Some("JetBrainsMono NF"))
+            .expect("should insert scheme and font");
+        assert!(updated.contains("\"name\": \"DeskForge Obsidian\""));
+        assert!(updated.contains("#F6F7F9"));
+        assert!(updated.contains("#14161A"));
+        assert!(updated.contains("\"face\": \"JetBrainsMono NF\""));
+        assert!(updated.contains("\"opacity\": 84"));
     }
 
     #[test]

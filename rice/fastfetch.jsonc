@@ -1,0 +1,53 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "small",
+    "padding": {
+      "top": 1,
+      "left": 2,
+      "right": 3
+    }
+  },
+  "display": {
+    "separator": "  ",
+    "color": {
+      "keys": "#88c0d0",
+      "title": "#f4f6fa"
+    },
+    "bar": {
+      "width": 10,
+      "char": {
+        "elapsed": "━",
+        "total": "━"
+      },
+      "color": {
+        "elapsed": "#88c0d0",
+        "total": "#2c323c"
+      }
+    }
+  },
+  "modules": [
+    {
+      "type": "title",
+      "format": "{#1;38;2;136;192;208}{user-name}{#38;2;110;100;108}@{#38;2;244;246;250}{host-name}{#}"
+    },
+    {
+      "type": "custom",
+      "format": "{#38;2;44;50;60}─────────────────────────────────────────{#}"
+    },
+    { "type": "os", "key": "OS" },
+    { "type": "kernel", "key": "KERNEL" },
+    { "type": "uptime", "key": "UPTIME" },
+    { "type": "shell", "key": "SHELL" },
+    { "type": "terminal", "key": "TERM" },
+    { "type": "cpu", "key": "CPU" },
+    { "type": "gpu", "key": "GPU" },
+    { "type": "memory", "key": "RAM" },
+    { "type": "disk", "key": "DISK", "folders": "C:\\" },
+    "break",
+    {
+      "type": "colors",
+      "symbol": "circle"
+    }
+  ]
+}

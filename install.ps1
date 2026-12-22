@@ -1,6 +1,8 @@
 param(
     [switch]$RemapWinKey,
-    [switch]$SkipWinKeyPrompt
+    [switch]$SkipWinKeyPrompt,
+    [switch]$FullRice,
+    [switch]$SkipRicePrompt
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,7 +37,7 @@ foreach ($doc in @("README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md", "uninstal
     if (Test-Path $p) { Copy-Item $p (Join-Path $dst $doc) -Force }
 }
 
-foreach ($ext in @("chrome-theme", "chrome-newtab")) {
+foreach ($ext in @("chrome-theme", "chrome-newtab", "rice")) {
     $extSrc = Join-Path $src $ext
     if (Test-Path $extSrc) {
         Copy-Item $extSrc $dst -Recurse -Force
@@ -53,6 +55,186 @@ $sc.TargetPath = Join-Path $dst "deskforge.exe"
 $sc.WorkingDirectory = $dst
 $sc.Description = "DeskForge Windows Desktop Widgets"
 $sc.Save()
+
+# ---------------------------------------------------------------------------
+# Optional All-in-One Ricing Stack:
+#   JetBrainsMono Nerd Font + Windows Terminal (Acrylic + DeskForge Obsidian)
+#   + Starship Prompt + Fastfetch (live-synced with DeskForge wallpaper theme)
+# ---------------------------------------------------------------------------
+function Install-WingetPackageIfMissing {
+    param([string]$CmdName, [string]$WingetId, [string]$Label)
+    if (Get-Command $CmdName -ErrorAction SilentlyContinue) {
+        Write-Host "  [OK] $Label ist bereits installiert." -ForegroundColor DarkGray
+        return $true
+    }
+    if (-not (Get-Command "winget" -ErrorAction SilentlyContinue)) {
+        Write-Host "  [!] winget nicht gefunden - ueberspringe $Label." -ForegroundColor Yellow
+        return $false
+    }
+    Write-Host "  [+] Installiere $Label via winget ($WingetId)..." -ForegroundColor Cyan
+    & winget install --id $WingetId -e --silent --accept-source-agreements --accept-package-agreements | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Install-JetBrainsNerdFont {
+    $userFonts = Join-Path $env:LOCALAPPDATA "Microsoft\Windows\Fonts"
+    $existing = Get-ChildItem $userFonts -Filter "*JetBrainsMono*Nerd*.ttf" -ErrorAction SilentlyContinue
+    if (-not $existing) {
+        $existing = Get-ChildItem "C:\Windows\Fonts" -Filter "*JetBrainsMono*Nerd*.ttf" -ErrorAction SilentlyContinue
+    }
+    if ($existing) {
+        Write-Host "  [OK] JetBrainsMono Nerd Font ist bereits installiert." -ForegroundColor DarkGray
+        return
+    }
+    Write-Host "  [+] Lade JetBrainsMono Nerd Font (User-Install, kein Admin noetig)..." -ForegroundColor Cyan
+    $tmpDir = Join-Path $env:TEMP ("deskforge-font-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    try {
+        $zipPath = Join-Path $tmpDir "JetBrainsMono.zip"
+        $url = "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip"
+        Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
+        Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
+        New-Item -ItemType Directory -Force -Path $userFonts | Out-Null
+        $regFonts = "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts"
+        if (-not (Test-Path $regFonts)) { New-Item -Path $regFonts -Force | Out-Null }
+        $installed = 0
+        Get-ChildItem $tmpDir -Filter "JetBrainsMonoNerdFont-*.ttf" | ForEach-Object {
+            $target = Join-Path $userFonts $_.Name
+            Copy-Item $_.FullName $target -Force
+            $regName = ($_.BaseName -replace "-", " ") + " (TrueType)"
+            Set-ItemProperty -Path $regFonts -Name $regName -Value $target
+            $installed++
+        }
+        Write-Host "  [OK] $installed JetBrainsMono Nerd Font Varianten installiert." -ForegroundColor Green
+    } catch {
+        Write-Host "  [!] Nerd Font Download fehlgeschlagen: $($_.Exception.Message)" -ForegroundColor Yellow
+    } finally {
+        Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Configure-WindowsTerminalRice {
+    $candidates = @()
+    $pkgs = Join-Path $env:LOCALAPPDATA "Packages"
+    if (Test-Path $pkgs) {
+        Get-ChildItem $pkgs -Directory -Filter "Microsoft.WindowsTerminal*" -ErrorAction SilentlyContinue | ForEach-Object {
+            $p = Join-Path $_.FullName "LocalState\settings.json"
+            if (Test-Path $p) { $candidates += $p }
+        }
+    }
+    $unpackaged = Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\settings.json"
+    if (Test-Path $unpackaged) { $candidates += $unpackaged }
+
+    foreach ($settingsPath in $candidates) {
+        try {
+            $raw = Get-Content $settingsPath -Raw -Encoding UTF8
+            $json = $raw | ConvertFrom-Json
+            # Backup once before first DeskForge modification
+            $bak = "$settingsPath.deskforge.bak"
+            if (-not (Test-Path $bak)) { Copy-Item $settingsPath $bak -Force }
+
+            if (-not $json.profiles) { $json | Add-Member -NotePropertyName "profiles" -NotePropertyValue ([pscustomobject]@{}) }
+            if (-not $json.profiles.defaults) { $json.profiles | Add-Member -NotePropertyName "defaults" -NotePropertyValue ([pscustomobject]@{}) }
+            $d = $json.profiles.defaults
+            $d | Add-Member -NotePropertyName "colorScheme" -NotePropertyValue "DeskForge Obsidian" -Force
+            $d | Add-Member -NotePropertyName "useAcrylic" -NotePropertyValue $true -Force
+            $d | Add-Member -NotePropertyName "opacity" -NotePropertyValue 86 -Force
+            $d | Add-Member -NotePropertyName "padding" -NotePropertyValue "12, 12, 12, 12" -Force
+            if (-not $d.font) { $d | Add-Member -NotePropertyName "font" -NotePropertyValue ([pscustomobject]@{}) }
+            $d.font | Add-Member -NotePropertyName "face" -NotePropertyValue "JetBrainsMono Nerd Font" -Force
+            $d.font | Add-Member -NotePropertyName "size" -NotePropertyValue 11 -Force
+
+            if (-not $json.schemes) { $json | Add-Member -NotePropertyName "schemes" -NotePropertyValue @() }
+            $hasDf = $false
+            foreach ($s in $json.schemes) {
+                if ($s.name -eq "DeskForge Obsidian") { $hasDf = $true; break }
+            }
+            if (-not $hasDf) {
+                $scheme = [pscustomobject]@{
+                    name                = "DeskForge Obsidian"
+                    background          = "#0E1117"
+                    foreground          = "#F4F6FA"
+                    cursorColor         = "#88C0D0"
+                    selectionBackground = "#263344"
+                    black               = "#181B22"
+                    brightBlack         = "#5C6475"
+                    red                 = "#E06C75"
+                    brightRed           = "#F0848D"
+                    green               = "#8FBC8F"
+                    brightGreen         = "#A6D4A6"
+                    yellow              = "#E5C07B"
+                    brightYellow        = "#F0D194"
+                    blue                = "#61AFEF"
+                    brightBlue          = "#7CC0F7"
+                    purple              = "#C678DD"
+                    brightPurple        = "#D694EB"
+                    cyan                = "#56B6C2"
+                    brightCyan          = "#72CCD7"
+                    white               = "#D4D8E0"
+                    brightWhite         = "#F4F6FA"
+                }
+                $json.schemes = @($json.schemes) + @($scheme)
+            }
+
+            $out = $json | ConvertTo-Json -Depth 12
+            [System.IO.File]::WriteAllText($settingsPath, $out, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Host "  [OK] Windows Terminal konfiguriert (Acrylic + DeskForge Obsidian + Nerd Font)." -ForegroundColor Green
+        } catch {
+            Write-Host "  [!] Windows Terminal settings.json konnte nicht gepatcht werden: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+}
+
+$doRice = $FullRice.IsPresent
+if (-not $doRice -and -not $SkipRicePrompt.IsPresent) {
+    $ansRice = Read-Host "Kompletten Ricing-Stack mitinstallieren (Windows Terminal Acrylic, JetBrainsMono Nerd Font, Starship Prompt & Fastfetch)? [J/n]"
+    $doRice = [string]::IsNullOrWhiteSpace($ansRice) -or $ansRice -match '^(j|y)'
+}
+if ($doRice) {
+    Write-Host "Richte DeskForge Ricing-Stack ein..." -ForegroundColor Cyan
+    Install-JetBrainsNerdFont
+    $null = Install-WingetPackageIfMissing -CmdName "wt.exe" -WingetId "Microsoft.WindowsTerminal" -Label "Windows Terminal"
+    $null = Install-WingetPackageIfMissing -CmdName "starship" -WingetId "Starship.Starship" -Label "Starship Prompt"
+    $null = Install-WingetPackageIfMissing -CmdName "fastfetch" -WingetId "Fastfetch-cli.Fastfetch" -Label "Fastfetch"
+
+    # Deploy bundled Starship & Fastfetch configs if not already customized by user
+    $cfgDir = Join-Path $env:USERPROFILE ".config"
+    New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
+
+    $starshipDst = Join-Path $cfgDir "starship.toml"
+    $starshipSrc = Join-Path $dst "rice\starship.toml"
+    if (-not (Test-Path $starshipDst) -and (Test-Path $starshipSrc)) {
+        Copy-Item $starshipSrc $starshipDst -Force
+        Write-Host "  [OK] Starship-Config angelegt: $starshipDst" -ForegroundColor Green
+    }
+
+    $ffDir = Join-Path $cfgDir "fastfetch"
+    New-Item -ItemType Directory -Force -Path $ffDir | Out-Null
+    $ffDst = Join-Path $ffDir "config.jsonc"
+    $ffSrc = Join-Path $dst "rice\fastfetch.jsonc"
+    if (-not (Test-Path $ffDst) -and (Test-Path $ffSrc)) {
+        Copy-Item $ffSrc $ffDst -Force
+        Write-Host "  [OK] Fastfetch-Config angelegt: $ffDst" -ForegroundColor Green
+    }
+
+    # Wire Starship into Windows PowerShell & PowerShell 7 profiles
+    $profileTargets = @(
+        (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"),
+        (Join-Path $env:USERPROFILE "Documents\PowerShell\Microsoft.PowerShell_profile.ps1")
+    )
+    $starshipHook = 'if (Get-Command starship -ErrorAction SilentlyContinue) { Invoke-Expression (&starship init powershell) }'
+    foreach ($prof in $profileTargets) {
+        $profDir = Split-Path $prof -Parent
+        New-Item -ItemType Directory -Force -Path $profDir | Out-Null
+        $existingProf = if (Test-Path $prof) { Get-Content $prof -Raw -ErrorAction SilentlyContinue } else { "" }
+        if ($existingProf -notmatch "starship init powershell") {
+            Add-Content -Path $prof -Value "`r`n# DeskForge Starship Prompt`r`n$starshipHook" -Encoding UTF8
+            Write-Host "  [OK] Starship-Hook in PowerShell-Profil eingetragen: $prof" -ForegroundColor Green
+        }
+    }
+
+    Configure-WindowsTerminalRice
+}
 
 # Optional: map Left Windows key -> F24 so solo Win opens DeskForge Spotlight (no Start Menu)
 # while DeskForge keeps Win+Shift+S, Win+L, Win+E, Win+V, Win+D, Win+Tab, Win+Arrows working.
@@ -75,7 +257,7 @@ if (-not $existingMap -and (Test-Path $regFile)) {
 
 # Launch silently via Windows Explorer
 Start-Process "explorer.exe" -ArgumentList "`"$dst\deskforge.exe`""
-Write-Host "DeskForge installed, added to Windows Startup, and launched! Win / Alt+Space: App-Launcher | Alt+D: Desktop-Peek | Ctrl+Alt+W: Studio." -ForegroundColor Green
+Write-Host "DeskForge installed, added to Windows Startup, and launched! Win / Alt+Space: Spotlight | Alt+Enter: Quake-Terminal | Alt+D: Peek | Ctrl+Alt+W: Studio." -ForegroundColor Green
 if ($needsReboot) {
     Write-Host "Hinweis: Einmal Windows neu starten, damit das linke Win-Taste -> Spotlight Mapping aktiv wird (Rueckgaengig jederzeit per restore-win-key.reg)." -ForegroundColor Yellow
 }
