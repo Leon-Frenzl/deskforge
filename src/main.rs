@@ -217,6 +217,31 @@ fn resolve_app_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn sanitize_font_family(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn font_apply_js(font_family: &str) -> String {
+    let clean = sanitize_font_family(font_family);
+    if clean.is_empty() {
+        "(() => { const apply = () => { const el = document.getElementById('deskforge-global-font'); if (el) el.remove(); if (document.documentElement) document.documentElement.style.removeProperty('--df-font'); }; apply(); if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', apply, { once: true }); })();".to_string()
+    } else {
+        let css = format!(
+            ":root {{ --df-font: \"{clean}\", monospace; }} html, body, body *:not(svg):not(svg *) {{ font-family: \"{clean}\", \"Segoe UI Variable\", monospace !important; }}"
+        );
+        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
+        format!(
+            "(() => {{ const apply = () => {{ const parent = document.head || document.documentElement; if (!parent) return; let el = document.getElementById('deskforge-global-font'); if (!el) {{ el = document.createElement('style'); el.id = 'deskforge-global-font'; parent.appendChild(el); }} el.textContent = {css_json}; }}; apply(); if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', apply, {{ once: true }}); }})();"
+        )
+    }
+}
+
 fn scale_apply_js(scale: f64) -> String {
     let s = if scale.is_finite() {
         scale.clamp(0.5, 1.5)
@@ -241,6 +266,7 @@ fn create_widget_instance(
     dir: PathBuf,
     manifest: WidgetManifest,
     active_theme: &ThemePalette,
+    active_font: &str,
 ) -> Result<ActiveWidget, String> {
     let html_path = dir.join("index.html");
     let html = fs::read_to_string(&html_path)
@@ -263,10 +289,11 @@ fn create_widget_instance(
 
     let window = wb.build(event_loop).map_err(|e| e.to_string())?;
     let init_script = format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         WIDGET_BRIDGE_JS,
         theme_apply_js(active_theme),
-        scale_apply_js(manifest.scale)
+        scale_apply_js(manifest.scale),
+        font_apply_js(active_font)
     );
 
     let widget_id = manifest.id.clone();
@@ -374,6 +401,7 @@ fn create_spotlight_window(
     web_context: &mut WebContext,
     widgets_root: &Path,
     active_theme: &ThemePalette,
+    active_font: &str,
 ) -> Result<(Window, WebView), String> {
     let (sw, sh) = win_desktop::primary_screen_size();
     let width = 660.0;
@@ -404,7 +432,11 @@ fn create_spotlight_window(
         win_desktop::set_glass_blur_tone(window.hwnd(), theme::is_light_palette(active_theme));
     }
 
-    let init_theme = theme_apply_js(active_theme);
+    let init_theme = format!(
+        "{}\n{}",
+        theme_apply_js(active_theme),
+        font_apply_js(active_font)
+    );
     let proto_root = widgets_root.to_path_buf();
     let url = deskforge_url("/spotlight/index.html");
     let mut wvb = WebViewBuilder::with_web_context(web_context)
@@ -445,6 +477,7 @@ fn sync_widgets(
     web_context: &mut WebContext,
     widgets_root: &Path,
     active_theme: &ThemePalette,
+    active_font: &str,
     active: &mut HashMap<String, ActiveWidget>,
     window_to_widget: &mut HashMap<WindowId, String>,
 ) {
@@ -534,6 +567,7 @@ fn sync_widgets(
                 dir,
                 manifest,
                 &eff,
+                active_font,
             ) {
                 Ok(instance) => {
                     window_to_widget.insert(instance.window.id(), id.clone());
@@ -787,7 +821,10 @@ fn main() {
     let mut launcher_instance: Option<(Window, WebView)> = None;
     let mut launcher_visible = false;
 
-    let initial_palette = resolve_theme(&app_config.lock().unwrap().theme);
+    let (initial_palette, initial_font) = {
+        let cfg = app_config.lock().unwrap();
+        (resolve_theme(&cfg.theme), cfg.font_family.clone())
+    };
     theme::sync_chrome_theme(&app_root, &initial_palette);
     let (spotlight_window, spotlight_webview) = create_spotlight_window(
         &event_loop,
@@ -795,6 +832,7 @@ fn main() {
         &mut web_context,
         &widgets_root,
         &initial_palette,
+        &initial_font,
     )
     .expect("Failed to create spotlight");
     let spotlight_win_id = spotlight_window.id();
@@ -825,13 +863,17 @@ fn main() {
 
     // Initial discovery
     {
-        let palette = resolve_theme(&app_config.lock().unwrap().theme);
+        let (palette, font) = {
+            let cfg = app_config.lock().unwrap();
+            (resolve_theme(&cfg.theme), cfg.font_family.clone())
+        };
         sync_widgets(
             &event_loop,
             &proxy,
             &mut web_context,
             &widgets_root,
             &palette,
+            &font,
             &mut active_widgets,
             &mut window_to_widget,
         );
@@ -1153,13 +1195,17 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::SyncWidgets) => {
-                let palette = resolve_theme(&app_config.lock().unwrap().theme);
+                let (palette, font) = {
+                    let cfg = app_config.lock().unwrap();
+                    (resolve_theme(&cfg.theme), cfg.font_family.clone())
+                };
                 sync_widgets(
                     event_loop_target,
                     &proxy,
                     &mut web_context,
                     &widgets_root,
                     &palette,
+                    &font,
                     &mut active_widgets,
                     &mut window_to_widget,
                 );
@@ -1596,10 +1642,29 @@ fn main() {
                             "active_theme": cfg.theme,
                             "grid_snap": cfg.grid_snap,
                             "hide_taskbar": cfg.hide_taskbar,
+                            "font_family": cfg.font_family,
+                            "installed_fonts": win_desktop::list_installed_nerd_fonts(),
                             "themes": all_themes(),
                             "layouts": layout::all_presets(),
                         });
                         let js = format_launcher_resolve(req.id, true, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setFontFamily" => {
+                        let clean = sanitize_font_family(
+                            req.params["font"].as_str().unwrap_or(""),
+                        );
+                        {
+                            let mut cfg = app_config.lock().unwrap();
+                            cfg.font_family = clean.clone();
+                            let _ = cfg.save(&app_root);
+                        }
+                        let fjs = font_apply_js(&clean);
+                        let _ = spotlight_webview.evaluate_script(&fjs);
+                        for w in active_widgets.values() {
+                            let _ = w.webview.evaluate_script(&fjs);
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!({ "font": clean }));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "setTaskbarHidden" => {
@@ -1837,7 +1902,9 @@ fn main() {
                                     id, w.html_hash, reload_nonce
                                 ));
                                 let _ = w.webview.load_url(&url);
+                                let font = app_config.lock().unwrap().font_family.clone();
                                 let _ = w.webview.evaluate_script(&scale_apply_js(w.manifest.scale));
+                                let _ = w.webview.evaluate_script(&font_apply_js(&font));
                             }
                         } else {
                             let _ = proxy.send_event(UserEvent::SyncWidgets);

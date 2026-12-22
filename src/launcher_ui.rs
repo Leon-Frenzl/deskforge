@@ -378,6 +378,17 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
         <div class="group-title">1-Klick Layout-Presets</div>
         <div id="layoutGrid" class="layout-grid"></div>
 
+        <div class="group-title">Einheitliche Schriftart (Nerd Font für alle Widgets)</div>
+        <div class="grid-row" style="margin-bottom: 14px; gap: 12px;">
+          <div>
+            <div style="font-weight:600; font-size:12.5px;">Globale Nerd Font</div>
+            <div class="hint">Wendet eine installierte Nerd Font einheitlich live auf alle Widgets &amp; Spotlight an.</div>
+          </div>
+          <select id="fontSelect" onchange="setFontFamily(this.value)" style="background:rgba(0,0,0,0.38);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;font-family:inherit;outline:none;min-width:190px;cursor:pointer;">
+            <option value="">Widget-Standard</option>
+          </select>
+        </div>
+
         <div class="group-title">Snap-to-Grid beim Verschieben</div>
         <div class="grid-row" style="margin-bottom: 14px;">
           <div>
@@ -536,6 +547,21 @@ async function loadDesign() {
   document.querySelectorAll('#taskbarSeg button').forEach(b => {
     b.classList.toggle('active', (b.dataset.hidden === 'true') === !!state.hide_taskbar);
   });
+
+  const sel = document.getElementById('fontSelect');
+  if (sel) {
+    const fonts = Array.isArray(state.installed_fonts) ? state.installed_fonts : [];
+    const active = state.font_family || '';
+    const opts = ['<option value="">Widget-Standard</option>'];
+    for (const f of fonts) {
+      opts.push(`<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`);
+    }
+    if (active && !fonts.includes(active)) {
+      opts.push(`<option value="${escapeHtml(active)}">${escapeHtml(active)}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    sel.value = active;
+  }
 }
 
 function flashDesign(msg) {
@@ -567,6 +593,12 @@ async function setTaskbar(hidden) {
   await call('setTaskbarHidden', { hidden });
   await loadDesign();
   flashDesign(hidden ? 'Windows-Taskbar ausgeblendet (Alt+Space für App-Launcher).' : 'Windows-Taskbar wieder eingeblendet.');
+}
+
+async function setFontFamily(font) {
+  await call('setFontFamily', { font });
+  await loadDesign();
+  flashDesign(font ? `Nerd Font „${font}“ live auf alle Widgets angewendet.` : 'Widget-Standard-Schriften wiederhergestellt.');
 }
 
 async function refreshWidgets() {
