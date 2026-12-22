@@ -224,12 +224,6 @@ function drawBars(w, h, r, g, b, mirrored, isIdle) {
     ctx.beginPath();
     ctx.roundRect(x, y, barW, bh, [rad, rad, 1, 1]);
     ctx.fill();
-
-    if (!isIdle && p > 0.04) {
-      const py = baseY - p * maxH - 3;
-      ctx.fillStyle = `rgba(${r},${g},${b},0.95)`;
-      ctx.fillRect(x, py, barW, Math.max(2, h * 0.02));
-    }
   }
 }
 
