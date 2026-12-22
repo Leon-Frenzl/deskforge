@@ -1,6 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod ai;
 mod apps;
 mod audio;
 mod bridge;
@@ -125,11 +124,6 @@ enum UserEvent {
     },
     LauncherIpc {
         body: String,
-    },
-    LauncherReply {
-        req_id: u64,
-        ok: bool,
-        payload: Value,
     },
     SpotlightIpc {
         body: String,
@@ -599,7 +593,7 @@ fn main() {
     let tray_menu = Menu::new();
     let item_spotlight = MenuItem::new("App-Launcher (Alt+Space)", true, None);
     let item_peek = MenuItem::new("Desktop-Peek (Alt+D)", true, None);
-    let item_launcher = MenuItem::new("KI-Launcher & Design (Ctrl+Alt+W)", true, None);
+    let item_launcher = MenuItem::new("DeskForge Studio & Design (Ctrl+Alt+W)", true, None);
     let item_taskbar = MenuItem::new("Windows-Taskbar ein-/ausblenden", true, None);
     let item_reload = MenuItem::new("Alle Widgets neu laden", true, None);
     let item_quit = MenuItem::new("Beenden (Taskbar wiederherstellen)", true, None);
@@ -1052,16 +1046,6 @@ fn main() {
                 if let Some(w) = active_widgets.get(&widget_id) {
                     let js = format_js_resolve(req_id, ok, &payload);
                     let _ = w.webview.evaluate_script(&js);
-                }
-            }
-            Event::UserEvent(UserEvent::LauncherReply {
-                req_id,
-                ok,
-                payload,
-            }) => {
-                if let Some((_, ref launcher_webview)) = launcher_instance {
-                    let js = format_launcher_resolve(req_id, ok, &payload);
-                    let _ = launcher_webview.evaluate_script(&js);
                 }
             }
             Event::UserEvent(UserEvent::WidgetIpc { widget_id, body }) => {
@@ -1642,99 +1626,6 @@ fn main() {
                         }
                         let js = format_launcher_resolve(req.id, true, &json!(true));
                         let _ = launcher_webview.evaluate_script(&js);
-                    }
-                    "approveShell" => {
-                        let id = req.params["id"].as_str().unwrap_or("");
-                        let cmds: Vec<String> = req.params["commands"]
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
-                                    .filter(|s| !s.is_empty())
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let res = if is_valid_widget_id(id) {
-                            let dir = widgets_root.join(id);
-                            load_widget_manifest(&dir).and_then(|mut m| {
-                                m.permissions.shell = cmds;
-                                save_widget_manifest(&dir, &m)
-                            })
-                        } else {
-                            Err("Invalid widget ID".into())
-                        };
-                        let js = match res {
-                            Ok(()) => {
-                                let _ = proxy.send_event(UserEvent::SyncWidgets);
-                                format_launcher_resolve(req.id, true, &json!(true))
-                            }
-                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
-                        };
-                        let _ = launcher_webview.evaluate_script(&js);
-                    }
-                    "getConfig" => {
-                        let cfg = app_config.lock().unwrap();
-                        let has_key = !cfg.ai.resolved_api_key().is_empty();
-                        let payload = json!({
-                            "provider": cfg.ai.provider,
-                            "base_url": cfg.ai.base_url,
-                            "model": cfg.ai.model,
-                            "has_api_key": has_key,
-                        });
-                        let js = format_launcher_resolve(req.id, true, &payload);
-                        let _ = launcher_webview.evaluate_script(&js);
-                    }
-                    "saveConfig" => {
-                        let mut cfg = app_config.lock().unwrap();
-                        if let Some(p) = req.params["provider"].as_str() {
-                            cfg.ai.provider = p.to_string();
-                        }
-                        if let Some(u) = req.params["base_url"].as_str() {
-                            if !u.is_empty() {
-                                cfg.ai.base_url = u.to_string();
-                            }
-                        }
-                        if let Some(m) = req.params["model"].as_str() {
-                            if !m.is_empty() {
-                                cfg.ai.model = m.to_string();
-                            }
-                        }
-                        if let Some(k) = req.params["api_key"].as_str() {
-                            if !k.is_empty() {
-                                cfg.ai.api_key = k.to_string();
-                            }
-                        }
-                        let res = cfg.save(&app_root);
-                        let js = match res {
-                            Ok(()) => format_launcher_resolve(req.id, true, &json!(true)),
-                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
-                        };
-                        let _ = launcher_webview.evaluate_script(&js);
-                    }
-                    "generateWidget" => {
-                        let prompt = req.params["prompt"].as_str().unwrap_or("").to_string();
-                        let ai_cfg = app_config.lock().unwrap().ai.clone();
-                        let root = widgets_root.clone();
-                        let proxy_bg = proxy.clone();
-                        let req_id = req.id;
-                        let (sw, sh) = win_desktop::primary_screen_size();
-
-                        std::thread::spawn(move || {
-                            let (ok, payload) =
-                                match ai::generate_and_install_widget(&ai_cfg, &root, &prompt, sw, sh)
-                                {
-                                    Ok(res) => {
-                                        let _ = proxy_bg.send_event(UserEvent::SyncWidgets);
-                                        (true, serde_json::to_value(res).unwrap_or(Value::Null))
-                                    }
-                                    Err(e) => (false, json!(e)),
-                                };
-                            let _ = proxy_bg.send_event(UserEvent::LauncherReply {
-                                req_id,
-                                ok,
-                                payload,
-                            });
-                        });
                     }
                     _ => {
                         let js = format_launcher_resolve(

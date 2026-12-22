@@ -64,62 +64,7 @@ fn default_height() -> u32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AiConfig {
-    /// "openai_compatible" (OpenAI, OpenRouter, Ollama, LM Studio) or "gemini"
-    #[serde(default = "default_provider")]
-    pub provider: String,
-    #[serde(default = "default_base_url")]
-    pub base_url: String,
-    #[serde(default = "default_model")]
-    pub model: String,
-    /// Optional local API key override. Prefer setting DESKFORGE_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY.
-    #[serde(default)]
-    pub api_key: String,
-}
-
-fn default_provider() -> String {
-    "openai_compatible".to_string()
-}
-fn default_base_url() -> String {
-    "https://api.openai.com/v1".to_string()
-}
-fn default_model() -> String {
-    "gpt-4o-mini".to_string()
-}
-
-impl Default for AiConfig {
-    fn default() -> Self {
-        Self {
-            provider: default_provider(),
-            base_url: default_base_url(),
-            model: default_model(),
-            api_key: String::new(),
-        }
-    }
-}
-
-impl AiConfig {
-    /// Resolves API key from local config or environment variables.
-    pub fn resolved_api_key(&self) -> String {
-        if !self.api_key.trim().is_empty() {
-            return self.api_key.trim().to_string();
-        }
-        if let Ok(v) = std::env::var("DESKFORGE_API_KEY") {
-            if !v.trim().is_empty() {
-                return v.trim().to_string();
-            }
-        }
-        match self.provider.as_str() {
-            "gemini" => std::env::var("GEMINI_API_KEY").unwrap_or_default(),
-            _ => std::env::var("OPENAI_API_KEY").unwrap_or_default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
-    #[serde(default)]
-    pub ai: AiConfig,
     #[serde(default = "default_theme_id")]
     pub theme: String,
     /// Grid snap size in pixels (0 = disabled, default = 16)
@@ -140,7 +85,6 @@ fn default_grid_snap() -> u32 {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            ai: AiConfig::default(),
             theme: default_theme_id(),
             grid_snap: default_grid_snap(),
             hide_taskbar: false,
@@ -173,34 +117,6 @@ pub fn is_valid_widget_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-}
-
-/// Sanitizes an arbitrary string into a safe widget ID.
-pub fn sanitize_widget_id(raw: &str) -> String {
-    let cleaned: String = raw
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_matches('-');
-    let truncated: String = trimmed.chars().take(48).collect();
-    if is_valid_widget_id(&truncated) {
-        truncated
-    } else {
-        format!(
-            "widget-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(1)
-        )
-    }
 }
 
 pub fn load_widget_manifest(widget_dir: &Path) -> Result<WidgetManifest, String> {
