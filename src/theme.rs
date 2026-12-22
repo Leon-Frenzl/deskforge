@@ -743,54 +743,75 @@ fn parse_surface_rgb(surface: &str) -> (u8, u8, u8) {
 }
 
 /// Syncs DeskForge's active wallpaper/theme palette (and current wallpaper preview)
-/// into `<app_root>/chrome-theme/` and `<app_root>/chrome-newtab/` whenever those folders exist.
+/// into `<app_root>/chrome-theme/`, `<app_root>/chrome-newtab/`, Starship, Windows Terminal,
+/// Fastfetch, Chromium policies, Firefox/Zen `userChrome.css`, and the local Live-NewTab server.
 pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
     let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
     let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
     let (fr, fg_c, fb) = parse_hex_rgb(&theme.fg);
+    let light = is_light_palette(theme);
 
-    // 1. Update Chrome UI theme manifest.json
+    // 1. Update Chrome/Edge/Brave/Vivaldi/Opera UI theme manifest.json (Light/Dark adaptive)
     let theme_dir = app_root.join("chrome-theme");
     if theme_dir.is_dir() {
-        let frame = [sr.saturating_sub(2), sg.saturating_sub(2), sb.saturating_sub(2)];
-        let frame_inact = [sr.saturating_sub(4), sg.saturating_sub(4), sb.saturating_sub(4)];
-        let toolbar = [sr.saturating_add(8), sg.saturating_add(7), sb.saturating_add(8)];
-        let omnibox = [sr.saturating_add(1), sg.saturating_add(1), sb.saturating_add(1)];
-        let bg_tab = [sr.saturating_add(2), sg.saturating_add(1), sb.saturating_add(2)];
+        let (frame, frame_inact, toolbar, omnibox, bg_tab, text_rgb, muted_rgb) = if light {
+            (
+                [244u8, 246, 250],
+                [236u8, 239, 244],
+                [255u8, 255, 255],
+                [242u8, 244, 248],
+                [238u8, 241, 246],
+                [20u8, 22, 26],
+                [92u8, 98, 112],
+            )
+        } else {
+            let br = sr.saturating_sub(2).min(28);
+            let bg = sg.saturating_sub(2).min(28);
+            let bb = sb.saturating_sub(2).min(34);
+            (
+                [br, bg, bb],
+                [br.saturating_sub(3), bg.saturating_sub(3), bb.saturating_sub(3)],
+                [br.saturating_add(10), bg.saturating_add(9), bb.saturating_add(11)],
+                [br.saturating_add(3), bg.saturating_add(3), bb.saturating_add(4)],
+                [br.saturating_add(4), bg.saturating_add(3), bb.saturating_add(5)],
+                [fr, fg_c, fb],
+                [
+                    ((fr as u16 * 62 + br as u16 * 38) / 100) as u8,
+                    ((fg_c as u16 * 62 + bg as u16 * 38) / 100) as u8,
+                    ((fb as u16 * 62 + bb as u16 * 38) / 100) as u8,
+                ],
+            )
+        };
         let manifest = serde_json::json!({
             "manifest_version": 3,
             "name": format!("DeskForge — {}", theme.name),
-            "version": "1.0.0",
-            "description": "Live wallpaper-derived Chrome theme synced by DeskForge.",
+            "version": "1.1.0",
+            "description": "Live wallpaper-derived Light/Dark browser theme synced by DeskForge.",
             "theme": {
                 "colors": {
                     "frame": frame,
                     "frame_inactive": frame_inact,
-                    "frame_incognito": [10, 8, 12],
-                    "frame_incognito_inactive": [8, 6, 10],
+                    "frame_incognito": [12, 14, 18],
+                    "frame_incognito_inactive": [9, 11, 14],
                     "toolbar": toolbar,
-                    "tab_text": [fr, fg_c, fb],
-                    "tab_background_text": [
-                        ((fr as u16 * 62 + sr as u16 * 38) / 100) as u8,
-                        ((fg_c as u16 * 62 + sg as u16 * 38) / 100) as u8,
-                        ((fb as u16 * 62 + sb as u16 * 38) / 100) as u8
-                    ],
+                    "tab_text": text_rgb,
+                    "tab_background_text": muted_rgb,
                     "background_tab": bg_tab,
                     "background_tab_inactive": frame_inact,
                     "bookmark_text": [
-                        ((fr as u16 * 82 + ar as u16 * 18) / 100) as u8,
-                        ((fg_c as u16 * 82 + ag as u16 * 18) / 100) as u8,
-                        ((fb as u16 * 82 + ab as u16 * 18) / 100) as u8
+                        ((text_rgb[0] as u16 * 82 + ar as u16 * 18) / 100) as u8,
+                        ((text_rgb[1] as u16 * 82 + ag as u16 * 18) / 100) as u8,
+                        ((text_rgb[2] as u16 * 82 + ab as u16 * 18) / 100) as u8
                     ],
                     "toolbar_button_icon": [
-                        ((fr as u16 * 75 + ar as u16 * 25) / 100) as u8,
-                        ((fg_c as u16 * 75 + ag as u16 * 25) / 100) as u8,
-                        ((fb as u16 * 75 + ab as u16 * 25) / 100) as u8
+                        ((text_rgb[0] as u16 * 75 + ar as u16 * 25) / 100) as u8,
+                        ((text_rgb[1] as u16 * 75 + ag as u16 * 25) / 100) as u8,
+                        ((text_rgb[2] as u16 * 75 + ab as u16 * 25) / 100) as u8
                     ],
                     "omnibox_background": omnibox,
-                    "omnibox_text": [fr, fg_c, fb],
+                    "omnibox_text": text_rgb,
                     "ntp_background": frame,
-                    "ntp_text": [fr, fg_c, fb],
+                    "ntp_text": text_rgb,
                     "ntp_link": [ar, ag, ab],
                     "ntp_header": toolbar
                 }
@@ -836,6 +857,7 @@ pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
             }
         }
 
+        let bg_hex = crate::browser_sync::browser_frame_hex(theme);
         let payload = serde_json::json!({
             "id": theme.id,
             "name": theme.name,
@@ -847,9 +869,10 @@ pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
             "line": theme.line,
             "shadow": theme.shadow,
             "surface": theme.surface,
-            "bg_hex": format!("#{:02x}{:02x}{:02x}", sr.saturating_sub(2), sg.saturating_sub(2), sb.saturating_sub(2)),
+            "bg_hex": bg_hex,
             "accent_rgb": [ar, ag, ab],
             "surface_rgb": [sr, sg, sb],
+            "is_light": light,
             "has_wallpaper": has_wallpaper,
         });
         let js = format!(
@@ -859,10 +882,11 @@ pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
         let _ = std::fs::write(ntp_dir.join("theme.js"), js);
     }
 
-    // 3. Also sync Starship, Windows Terminal, and Fastfetch if present
+    // 3. Also sync Starship, Windows Terminal, Fastfetch, and all installed browsers
     sync_starship_theme(theme);
     sync_windows_terminal_theme(theme, None);
     sync_fastfetch_theme(theme);
+    let _ = crate::browser_sync::sync_all_browsers(app_root, theme, "");
 }
 
 fn build_deskforge_wt_scheme(theme: &ThemePalette) -> serde_json::Map<String, serde_json::Value> {

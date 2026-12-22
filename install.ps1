@@ -308,7 +308,7 @@ if (-not $existingMap -and (Test-Path $regFile)) {
 
 # Launch silently via Windows Explorer
 Start-Process "explorer.exe" -ArgumentList "`"$dst\deskforge.exe`""
-Write-Host "DeskForge installed, added to Windows Startup, and launched! Win / Alt+Space: Spotlight | Alt+Enter: Quake-Terminal | Alt+D: Peek | Ctrl+Alt+W: Studio." -ForegroundColor Green
+Write-Host "DeskForge installed, added to Windows Startup, and launched! Win / Alt+Space: Spotlight | Alt+Enter: Quake-Terminal | Alt+D: Peek | Ctrl+Alt+W: Studio | Browser Live-NewTab: http://127.0.0.1:47321/newtab" -ForegroundColor Green
 if ($needsReboot) {
     Write-Host "Hinweis: Einmal Windows neu starten, damit das linke Win-Taste -> Spotlight Mapping aktiv wird (Rueckgaengig jederzeit per restore-win-key.reg)." -ForegroundColor Yellow
 }

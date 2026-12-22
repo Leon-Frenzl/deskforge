@@ -629,3 +629,35 @@ body.bg-wallpaper .wp-layer.loaded {
     border-top: 1px solid var(--df-line);
   }
 }
+
+/* Light Porcelain Mode (auto-applied on bright/white wallpapers) */
+body.light-theme {
+  background: #f4f6fa;
+}
+body.light-theme .wp-layer {
+  filter: blur(40px) saturate(1.08) brightness(1.06);
+}
+body.light-theme.bg-wallpaper .wp-layer.loaded {
+  opacity: 0.42;
+}
+body.light-theme .ambient-layer {
+  background:
+    radial-gradient(62% 55% at 18% 22%, rgba(var(--df-accent-r), var(--df-accent-g), var(--df-accent-b), 0.14), transparent 70%),
+    radial-gradient(48% 45% at 84% 78%, rgba(var(--df-accent-r), var(--df-accent-g), var(--df-accent-b), 0.08), transparent 72%),
+    linear-gradient(180deg, rgba(248, 250, 253, 0.52) 0%, rgba(242, 245, 250, 0.80) 100%);
+}
+body.light-theme .clock-digits {
+  text-shadow: none;
+}
+body.light-theme .sec-seg,
+body.light-theme .arc-track {
+  background: rgba(20, 22, 26, 0.14);
+  stroke: rgba(20, 22, 26, 0.16);
+}
+body.light-theme .ghost-btn:hover,
+body.light-theme .m-field input {
+  background: rgba(20, 22, 26, 0.05);
+}
+body.light-theme .mbtn.primary {
+  color: #ffffff;
+}
