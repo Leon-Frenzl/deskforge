@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod app_sync;
 mod apps;
 mod audio;
 mod bridge;
@@ -913,7 +914,10 @@ fn main() {
         (resolve_theme(&cfg.theme), cfg.font_family.clone())
     };
     browser_sync::start_local_newtab_server(app_root.clone());
-    theme::sync_chrome_theme(&app_root, &initial_palette);
+    {
+        let cfg = app_config.lock().unwrap().clone();
+        theme::sync_external_themes(&app_root, &initial_palette, &cfg.font_family, &cfg.sync);
+    }
     let (spotlight_window, spotlight_webview) = create_spotlight_window(
         &event_loop,
         proxy.clone(),
@@ -1100,7 +1104,10 @@ fn main() {
                         }
                     }
                 }
-                theme::sync_chrome_theme(&app_root, &palette);
+                {
+                    let cfg = app_config.lock().unwrap().clone();
+                    theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);
+                }
                 #[cfg(windows)]
                 win_desktop::set_glass_blur_tone(
                     spotlight_window.hwnd(),
@@ -1339,7 +1346,10 @@ fn main() {
                                     spotlight_window.hwnd(),
                                     theme::is_light_palette(&palette),
                                 );
-                                theme::sync_chrome_theme(&app_root, &palette);
+                                {
+                                    let sync_cfg = app_config.lock().unwrap().sync.clone();
+                                    theme::sync_external_themes(&app_root, &palette, &font_family, &sync_cfg);
+                                }
                                 for w in active_widgets.values() {
                                     let _ = w.webview.evaluate_script(&fjs);
                                 }
@@ -1514,7 +1524,10 @@ fn main() {
                     ));
                     let _ = w.webview.load_url(&url);
                 }
-                theme::sync_chrome_theme(&app_root, &palette);
+                {
+                    let cfg = app_config.lock().unwrap().clone();
+                    theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);
+                }
                 #[cfg(windows)]
                 win_desktop::set_glass_blur_tone(
                     spotlight_window.hwnd(),
@@ -2301,21 +2314,69 @@ fn main() {
                             "wallpaper_profiles": wp_profiles,
                             "installed_fonts": win_desktop::list_installed_nerd_fonts(),
                             "browser_sync": browser_sync::status_report(),
+                            "sync_adapters": app_sync::adapter_statuses(&app_root, &cfg.sync),
                             "themes": all_themes(),
                             "layouts": layout::all_presets(),
                         });
                         let js = format_launcher_resolve(req.id, true, &payload);
                         let _ = launcher_webview.evaluate_script(&js);
                     }
-                    "syncBrowsersNow" => {
-                        let (theme_id, font) = {
-                            let cfg = app_config.lock().unwrap();
-                            (cfg.theme.clone(), cfg.font_family.clone())
+                    "syncBrowsersNow" | "syncAllAppsNow" => {
+                        let cfg = app_config.lock().unwrap().clone();
+                        let palette = resolve_theme(&cfg.theme);
+                        theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);
+                        let adapters = app_sync::adapter_statuses(&app_root, &cfg.sync);
+                        let js = format_launcher_resolve(req.id, true, &json!({ "adapters": adapters }));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "setSyncAdapter" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let enabled = req.params["enabled"].as_bool().unwrap_or(true);
+                        let cfg = {
+                            let mut c = app_config.lock().unwrap();
+                            match id {
+                                "windows_accent" => c.sync.windows_accent = enabled,
+                                "vscode" => c.sync.vscode = enabled,
+                                "obsidian" => c.sync.obsidian = enabled,
+                                "terminal" => c.sync.terminal = enabled,
+                                "browser" => c.sync.browser = enabled,
+                                _ => {}
+                            }
+                            let _ = c.save(&app_root);
+                            c.clone()
                         };
-                        let palette = resolve_theme(&theme_id);
-                        theme::sync_chrome_theme(&app_root, &palette);
-                        let report = browser_sync::sync_all_browsers(&app_root, &palette, &font);
-                        let js = format_launcher_resolve(req.id, true, &json!(report));
+                        if enabled {
+                            let palette = resolve_theme(&cfg.theme);
+                            theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);
+                        }
+                        let adapters = app_sync::adapter_statuses(&app_root, &cfg.sync);
+                        let js = format_launcher_resolve(req.id, true, &json!({ "adapters": adapters }));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "resetSyncAdapter" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let cfg = {
+                            let mut c = app_config.lock().unwrap();
+                            match id {
+                                "windows_accent" => c.sync.windows_accent = false,
+                                "vscode" => c.sync.vscode = false,
+                                "obsidian" => c.sync.obsidian = false,
+                                "browser" => c.sync.browser = false,
+                                _ => {}
+                            }
+                            let _ = c.save(&app_root);
+                            c.clone()
+                        };
+                        let res = app_sync::reset_adapter_by_id(&app_root, id);
+                        let adapters = app_sync::adapter_statuses(&app_root, &cfg.sync);
+                        let js = match res {
+                            Ok(msg) => format_launcher_resolve(
+                                req.id,
+                                true,
+                                &json!({ "message": msg, "adapters": adapters }),
+                            ),
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "openLiveNewTab" => {
@@ -2434,7 +2495,10 @@ fn main() {
                                             spotlight_window.hwnd(),
                                             theme::is_light_palette(&palette),
                                         );
-                                        theme::sync_chrome_theme(&app_root, &palette);
+                                        {
+                                            let sync_cfg = app_config.lock().unwrap().sync.clone();
+                                            theme::sync_external_themes(&app_root, &palette, &font_family, &sync_cfg);
+                                        }
                                         for w in active_widgets.values() {
                                             let _ = w.webview.evaluate_script(&fjs);
                                         }
@@ -2484,10 +2548,14 @@ fn main() {
                         for w in active_widgets.values() {
                             let _ = w.webview.evaluate_script(&fjs);
                         }
-                        theme::sync_terminal_font(&clean);
-                        let theme_id = app_config.lock().unwrap().theme.clone();
-                        let palette = resolve_theme(&theme_id);
-                        let _ = browser_sync::sync_all_browsers(&app_root, &palette, &clean);
+                        {
+                            let cfg = app_config.lock().unwrap().clone();
+                            let palette = resolve_theme(&cfg.theme);
+                            if cfg.sync.terminal {
+                                theme::sync_terminal_font(&clean);
+                            }
+                            theme::sync_external_themes(&app_root, &palette, &clean, &cfg.sync);
+                        }
                         let js = format_launcher_resolve(req.id, true, &json!({ "font": clean }));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
@@ -2512,7 +2580,10 @@ fn main() {
                         }
                         broadcast_theme(&active_widgets, &palette);
                         let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
-                        theme::sync_chrome_theme(&app_root, &palette);
+                        {
+                            let cfg = app_config.lock().unwrap().clone();
+                            theme::sync_external_themes(&app_root, &palette, &cfg.font_family, &cfg.sync);
+                        }
                         let js = format_launcher_resolve(
                             req.id,
                             true,

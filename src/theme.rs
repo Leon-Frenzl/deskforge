@@ -742,10 +742,34 @@ fn parse_surface_rgb(surface: &str) -> (u8, u8, u8) {
     }
 }
 
-/// Syncs DeskForge's active wallpaper/theme palette (and current wallpaper preview)
-/// into `<app_root>/chrome-theme/`, `<app_root>/chrome-newtab/`, Starship, Windows Terminal,
-/// Fastfetch, Chromium policies, Firefox/Zen `userChrome.css`, and the local Live-NewTab server.
-pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
+/// Syncs DeskForge's active wallpaper/theme palette across all enabled adapters
+/// (`terminal`, `browser`, `windows_accent`, `vscode`, `obsidian`).
+pub fn sync_external_themes(
+    app_root: &std::path::Path,
+    theme: &ThemePalette,
+    font_family: &str,
+    sync_cfg: &crate::config::SyncConfig,
+) {
+    if sync_cfg.browser {
+        sync_browser_assets(app_root, theme);
+        let _ = crate::browser_sync::sync_all_browsers(app_root, theme, font_family);
+    }
+    if sync_cfg.terminal {
+        sync_starship_theme(theme);
+        sync_windows_terminal_theme(
+            theme,
+            if font_family.trim().is_empty() {
+                None
+            } else {
+                Some(font_family)
+            },
+        );
+        sync_fastfetch_theme(theme);
+    }
+    crate::app_sync::sync_enabled_adapters(app_root, theme, font_family, sync_cfg);
+}
+
+fn sync_browser_assets(app_root: &std::path::Path, theme: &ThemePalette) {
     let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
     let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
     let (fr, fg_c, fb) = parse_hex_rgb(&theme.fg);
@@ -888,12 +912,6 @@ pub fn sync_chrome_theme(app_root: &std::path::Path, theme: &ThemePalette) {
         );
         let _ = std::fs::write(ntp_dir.join("theme.js"), js);
     }
-
-    // 3. Also sync Starship, Windows Terminal, Fastfetch, and all installed browsers
-    sync_starship_theme(theme);
-    sync_windows_terminal_theme(theme, None);
-    sync_fastfetch_theme(theme);
-    let _ = crate::browser_sync::sync_all_browsers(app_root, theme, "");
 }
 
 fn build_deskforge_wt_scheme(theme: &ThemePalette) -> serde_json::Map<String, serde_json::Value> {

@@ -254,6 +254,45 @@ fn set_hkcu_policy_string(_subkey: &str, _value_name: &str, _data: &str) -> bool
     false
 }
 
+/// Removes DeskForge's `BrowserThemeColor` policy from Chrome, Edge, and Brave under `HKCU`.
+#[cfg(windows)]
+pub fn clear_chromium_policies() {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+    };
+    use windows::core::PCWSTR;
+
+    let val_w: Vec<u16> = "BrowserThemeColor"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    for subkey in [
+        r"Software\Policies\Google\Chrome",
+        r"Software\Policies\Microsoft\Edge",
+        r"Software\Policies\BraveSoftware\Brave",
+    ] {
+        let key_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key_w.as_ptr()),
+                0,
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+            .is_ok()
+            {
+                let _ = RegDeleteValueW(hkey, PCWSTR(val_w.as_ptr()));
+                let _ = RegCloseKey(hkey);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn clear_chromium_policies() {}
+
 fn find_gecko_profiles() -> Vec<(String, PathBuf)> {
     let Ok(appdata) = std::env::var("APPDATA") else {
         return Vec::new();

@@ -78,6 +78,32 @@ impl WidgetManifest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncConfig {
+    #[serde(default = "default_true")]
+    pub windows_accent: bool,
+    #[serde(default = "default_true")]
+    pub vscode: bool,
+    #[serde(default = "default_true")]
+    pub obsidian: bool,
+    #[serde(default = "default_true")]
+    pub terminal: bool,
+    #[serde(default = "default_true")]
+    pub browser: bool,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            windows_accent: true,
+            vscode: true,
+            obsidian: true,
+            terminal: true,
+            browser: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_theme_id")]
     pub theme: String,
@@ -96,6 +122,9 @@ pub struct AppConfig {
     /// When true, widgets can only be dragged while Global Edit Mode (Ctrl+Alt+E) is active
     #[serde(default)]
     pub lock_outside_edit: bool,
+    /// Per-adapter toggle flags for System-Wide Theme-Sync
+    #[serde(default)]
+    pub sync: SyncConfig,
 }
 
 fn default_theme_id() -> String {
@@ -114,6 +143,7 @@ impl Default for AppConfig {
             font_family: String::new(),
             auto_wallpaper_profiles: true,
             lock_outside_edit: false,
+            sync: SyncConfig::default(),
         }
     }
 }
