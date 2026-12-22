@@ -1535,3 +1535,56 @@ where
     F: Fn() + Send + Sync + 'static,
 {
 }
+
+/// Acquires a per-user Windows named mutex so DeskForge never spawns duplicate instances.
+/// Returns `Some(guard)` if this is the primary instance, or `None` if DeskForge is already running.
+#[cfg(windows)]
+pub struct SingleInstanceGuard(isize);
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        unsafe extern "system" {
+            fn CloseHandle(h_object: isize) -> i32;
+        }
+        if self.0 != 0 {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    unsafe extern "system" {
+        fn CreateMutexW(
+            lp_mutex_attributes: *const core::ffi::c_void,
+            b_initial_owner: i32,
+            lp_name: *const u16,
+        ) -> isize;
+        fn GetLastError() -> u32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+    let name: Vec<u16> = "Local\\DeskForgeSingleInstance\0".encode_utf16().collect();
+    unsafe {
+        let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if h == 0 {
+            return Some(SingleInstanceGuard(0));
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(h);
+            return None;
+        }
+        Some(SingleInstanceGuard(h))
+    }
+}
+
+#[cfg(not(windows))]
+pub struct SingleInstanceGuard;
+
+#[cfg(not(windows))]
+pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+    Some(SingleInstanceGuard)
+}

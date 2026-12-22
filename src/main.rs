@@ -586,6 +586,9 @@ fn format_launcher_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
 }
 
 fn main() {
+    let Some(_single_instance) = win_desktop::acquire_single_instance() else {
+        return;
+    };
     let app_root = resolve_app_root();
     let widgets_root = app_root.join("widgets");
     let _ = fs::create_dir_all(&widgets_root);
@@ -829,6 +832,8 @@ fn main() {
             }
             Event::UserEvent(UserEvent::TogglePeek) => {
                 let _ = win_desktop::toggle_desktop_peek();
+                let next_occ = win_desktop::monitor_occlusion_map();
+                let _ = proxy.send_event(UserEvent::MonitorOcclusionChanged(next_occ));
             }
             Event::UserEvent(UserEvent::MonitorOcclusionChanged(next_occ)) => {
                 for w in active_widgets.values() {
@@ -845,7 +850,6 @@ fn main() {
                             v = if visible { "true" } else { "false" }
                         );
                         let _ = w.webview.evaluate_script(&js);
-                        let _ = w.webview.set_visible(visible);
                     }
                 }
                 monitor_occluded = next_occ;
