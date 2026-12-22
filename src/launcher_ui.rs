@@ -519,8 +519,9 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       <!-- WIDGETS VIEW -->
       <div id="view-widgets" class="view">
         <div class="section-head">
-          <span class="hint">Ordner <code>widgets/</code> wird live synchronisiert · SDK: <code>/sdk/base.css</code></span>
-          <div style="display:flex;gap:6px;">
+          <span class="hint">Skalierung, Monitor &amp; Widget-Optionen direkt am Desktop über <code>Ctrl+Alt+E</code></span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn sm" style="background:var(--accent);color:#fff;border-color:transparent;font-weight:600;" onclick="openDesktopEditMode()">Auf Desktop bearbeiten (Ctrl+Alt+E)</button>
             <button class="btn sm" style="color:var(--accent-2);border-color:rgba(91,140,255,0.4);" onclick="toggleCreateDrawer()">+ Neues Widget</button>
             <button class="btn sm" onclick="importWidgetPkg()">Import (.dfwidget)</button>
             <button class="btn sm" onclick="refreshWidgets()">Aktualisieren</button>
@@ -563,59 +564,6 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
 
         <div id="widgetStatus" class="banner ok" style="margin-top:0;margin-bottom:10px;"></div>
         <div id="widgetList" class="widget-list"></div>
-
-        <!-- Universal Widget Settings Drawer -->
-        <div id="widgetSettings" class="widget-settings">
-          <div class="ws-head">
-            <span id="wsTitle">Widget – Anpassen (live)</span>
-            <div style="display:flex;gap:6px;">
-              <button class="btn sm" onclick="resetWidgetScale()">100 %</button>
-              <button class="btn sm" onclick="closeWidgetSettings()">Fertig</button>
-            </div>
-          </div>
-
-          <div class="ws-grid">
-            <div class="ws-field" style="grid-column: 1 / -1;">
-              <div class="ws-label"><span>Skalierung (Größe)</span><b id="valWidgetScale">100%</b></div>
-              <input id="wsWidgetScale" type="range" min="50" max="150" step="5" value="100" oninput="onWidgetScaleInput(this.value)" />
-            </div>
-          </div>
-
-          <div id="clockExtra" class="ws-grid" style="display:none;padding-top:8px;border-top:1px solid var(--border);">
-            <div class="ws-field">
-              <div class="ws-label"><span>Depth-Maskierung</span></div>
-              <div class="seg" id="wsDepthMode">
-                <button data-val="ai" onclick="setClockOpt('depth_mode', 'ai')">KI</button>
-                <button data-val="fast" onclick="setClockOpt('depth_mode', 'fast')">Fast</button>
-                <button data-val="off" onclick="setClockOpt('depth_mode', 'off')">Aus</button>
-              </div>
-            </div>
-
-            <div class="ws-field">
-              <div class="ws-label"><span>Farbton</span></div>
-              <div class="seg" id="wsTone">
-                <button data-val="light" onclick="setClockOpt('depth_tone', 'light')">Weiß</button>
-                <button data-val="dark" onclick="setClockOpt('depth_tone', 'dark')">Schwarz</button>
-                <button data-val="theme" onclick="setClockOpt('depth_tone', 'theme')">Theme</button>
-              </div>
-            </div>
-
-            <div class="ws-field">
-              <div class="ws-label"><span>Tiefe (Masken-Kante)</span><b id="valSens">50</b></div>
-              <input id="wsSens" type="range" min="10" max="90" value="50" oninput="onClockRange('depth_sens_v2', this.value, 'valSens', '')" />
-            </div>
-
-            <div class="ws-field">
-              <div class="ws-label"><span>Deckkraft</span><b id="valOpacity">84%</b></div>
-              <input id="wsOpacity" type="range" min="25" max="100" value="84" oninput="onClockRange('depth_opacity', this.value, 'valOpacity', '%')" />
-            </div>
-
-            <div class="ws-field" style="grid-column: 1 / -1;">
-              <div class="ws-label"><span>Abstand (HH : MM)</span><b id="valSpread">0 px</b></div>
-              <input id="wsSpread" type="range" min="0" max="200" value="0" oninput="onClockRange('depth_spread', this.value, 'valSpread', ' px')" />
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   </div>
@@ -1065,36 +1013,33 @@ async function setLockOutsideEdit(locked) {
   flashDesign(locked ? 'Widgets sind außerhalb des Edit-Modus gegen versehentliches Verschieben gesperrt.' : 'Widgets können wieder frei verschoben werden.');
 }
 
+async function openDesktopEditMode() {
+  await call('toggleEditMode', { active: true, hide_launcher: true }).catch(() => {});
+}
+
 async function refreshWidgets() {
-  const [list, monitors] = await Promise.all([call('listWidgets'), call('listMonitors')]);
+  const list = await call('listWidgets');
   const el = document.getElementById('widgetList');
   if (!list.length) {
     el.innerHTML = '<div class="hint">Noch keine Widgets im Ordner <code>widgets/</code>.</div>';
     return;
   }
-  const hasMulti = monitors && monitors.length > 1;
   el.innerHTML = list.map(w => {
     const monIdx = typeof w.active_monitor === 'number' ? w.active_monitor : (w.monitor || 0);
-    const monBtns = hasMulti
-      ? `<div class="seg" style="margin-right:4px;">${monitors.map(m =>
-          `<button class="${m.index === monIdx ? 'active' : ''}" title="${escapeHtml(m.name)} (${m.width}×${m.height})" onclick='moveToMonitor(${JSON.stringify(w.id)}, ${m.index})'>M${m.index + 1}</button>`
-        ).join('')}</div>`
-      : '';
     const scalePct = Math.round((typeof w.scale === 'number' ? w.scale : 1.0) * 100);
+    const lockTag = w.locked ? ' · Gesperrt' : '';
     return `
     <div class="widget-item">
       <div class="widget-left">
         <div class="dot ${w.enabled ? 'on' : 'off'}"></div>
         <div>
           <div class="w-name">${escapeHtml(w.name)}</div>
-          <div class="w-meta">${escapeHtml(w.id)} · M${monIdx + 1} · ${w.width}×${w.height} · ${scalePct}%</div>
+          <div class="w-meta">${escapeHtml(w.id)} · M${monIdx + 1} · ${w.width}×${w.height} · ${scalePct}%${lockTag}</div>
         </div>
       </div>
       <div class="w-actions">
-        ${monBtns}
         <button class="btn sm" title="Widget-Ordner öffnen" onclick='openWidgetFolder(${JSON.stringify(w.id)})'>Ordner</button>
         <button class="btn sm" title="Als .dfwidget exportieren" onclick='exportWidgetPkg(${JSON.stringify(w.id)})'>Export</button>
-        <button class="btn sm" onclick='openWidgetSettings(${JSON.stringify(w.id)}, ${JSON.stringify(w.name)}, ${scalePct})'>Anpassen</button>
         <button class="btn sm" onclick='toggleWidget(${JSON.stringify(w.id)}, ${!w.enabled})'>${w.enabled ? 'Ausblenden' : 'Aktivieren'}</button>
         <button class="btn sm" onclick='reloadWidget(${JSON.stringify(w.id)})'>Reload</button>
         <button class="btn sm danger" onclick='deleteWidget(${JSON.stringify(w.id)})'>Löschen</button>
@@ -1102,86 +1047,6 @@ async function refreshWidgets() {
     </div>
   `;
   }).join('');
-}
-
-async function moveToMonitor(id, monitor) {
-  await call('moveWidgetToMonitor', { id, monitor });
-  refreshWidgets();
-}
-
-let wsTimer = null;
-let scaleTimer = null;
-let activeSettingsWidgetId = null;
-
-async function openWidgetSettings(id, name, scalePct) {
-  activeSettingsWidgetId = id;
-  document.getElementById('wsTitle').textContent = `${name} – Anpassen (live)`;
-  const pct = Math.max(50, Math.min(150, Number(scalePct) || 100));
-  document.getElementById('wsWidgetScale').value = String(pct);
-  document.getElementById('valWidgetScale').textContent = `${pct}%`;
-
-  const extra = document.getElementById('clockExtra');
-  if (id === 'clock-glass') {
-    const s = await call('getWidgetSettings', { id: 'clock-glass' });
-    const mode = s.depth_mode || 'ai';
-    const tone = s.depth_tone || 'theme';
-    const sens = typeof s.depth_sens_v2 === 'number' ? s.depth_sens_v2 : 50;
-    const opacity = typeof s.depth_opacity === 'number' ? s.depth_opacity : 84;
-    const spread = typeof s.depth_spread === 'number' ? s.depth_spread : 0;
-
-    document.querySelectorAll('#wsDepthMode button').forEach(b => b.classList.toggle('active', b.dataset.val === mode));
-    document.querySelectorAll('#wsTone button').forEach(b => b.classList.toggle('active', b.dataset.val === tone));
-    document.getElementById('wsSens').value = String(sens);
-    document.getElementById('valSens').textContent = String(sens);
-    document.getElementById('wsOpacity').value = String(opacity);
-    document.getElementById('valOpacity').textContent = `${opacity}%`;
-    document.getElementById('wsSpread').value = String(spread);
-    document.getElementById('valSpread').textContent = `${spread} px`;
-    extra.style.display = 'grid';
-  } else {
-    extra.style.display = 'none';
-  }
-
-  document.getElementById('widgetSettings').classList.add('show');
-}
-
-function closeWidgetSettings() {
-  document.getElementById('widgetSettings').classList.remove('show');
-  activeSettingsWidgetId = null;
-  refreshWidgets();
-}
-
-function onWidgetScaleInput(rawVal) {
-  const pct = Math.max(50, Math.min(150, Number(rawVal) || 100));
-  document.getElementById('valWidgetScale').textContent = `${pct}%`;
-  if (!activeSettingsWidgetId) return;
-  const id = activeSettingsWidgetId;
-  clearTimeout(scaleTimer);
-  scaleTimer = setTimeout(() => {
-    call('setWidgetScale', { id, scale: pct / 100 }).catch(() => {});
-  }, 50);
-}
-
-function resetWidgetScale() {
-  document.getElementById('wsWidgetScale').value = '100';
-  onWidgetScaleInput(100);
-}
-
-async function setClockOpt(key, val) {
-  await call('updateWidgetSettings', { id: 'clock-glass', settings: { [key]: val } });
-  if (key === 'depth_mode') {
-    document.querySelectorAll('#wsDepthMode button').forEach(b => b.classList.toggle('active', b.dataset.val === val));
-  } else if (key === 'depth_tone') {
-    document.querySelectorAll('#wsTone button').forEach(b => b.classList.toggle('active', b.dataset.val === val));
-  }
-}
-function onClockRange(key, rawVal, lblId, suffix) {
-  const num = Number(rawVal);
-  document.getElementById(lblId).textContent = `${num}${suffix}`;
-  clearTimeout(wsTimer);
-  wsTimer = setTimeout(() => {
-    call('updateWidgetSettings', { id: 'clock-glass', settings: { [key]: num } }).catch(() => {});
-  }, 60);
 }
 
 async function toggleWidget(id, enabled) {

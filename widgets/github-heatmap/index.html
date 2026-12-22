@@ -185,6 +185,17 @@
     });
     inp.addEventListener('blur', commitUser);
 
+    window.addEventListener('deskforge:widget-settings', (e) => {
+      const d = e.detail || {};
+      if (typeof d.github_user === 'string') {
+        const clean = d.github_user.trim().replace(/^@/, '');
+        if (clean && clean !== username) {
+          username = clean;
+          loadContributions(username);
+        }
+      }
+    });
+
     (async () => {
       renderCells(new Array(140).fill(0));
       try {

@@ -63,6 +63,16 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
       set: (key, value) => call('storageSet', { key, value }),
       getAll: () => call('storageGetAll'),
     },
+    edit: {
+      getState: () => call('editGetState'),
+      setScale: (scale, persist = true) => call('editSetScale', { scale, persist }),
+      updateSettings: (settings) => call('editUpdateSettings', { settings }),
+      setLocked: (locked) => call('editSetLocked', { locked }),
+      moveMonitor: (monitor) => call('editMoveMonitor', { monitor }),
+      reload: () => call('editReload'),
+      openFolder: () => call('editOpenFolder'),
+      hide: () => call('editHide'),
+    },
   };
 
   // Make every widget draggable via Alt+LeftClick anywhere or [data-deskforge-drag] handle
@@ -70,7 +80,7 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
     if (e.button !== 0) return;
     const isHandle = e.target && e.target.closest && e.target.closest('[data-deskforge-drag]');
     if (e.altKey || isHandle) {
-      if (e.target.closest('button, input, textarea, select, a')) return;
+      if (e.target.closest('button, input, textarea, select, a, [data-df-no-drag]')) return;
       e.preventDefault();
       window.deskforge.startDrag().catch(() => {});
     }

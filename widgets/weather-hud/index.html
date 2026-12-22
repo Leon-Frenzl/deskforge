@@ -354,14 +354,12 @@
       cityInput.focus();
       cityInput.select();
     });
-    async function commitCity() {
-      const q = cityInput.value.trim();
-      cityInput.classList.remove('show');
-      cityBtn.style.display = 'inline-block';
-      if (!q || q.toLowerCase() === currentLoc.name.toLowerCase()) return;
+    async function applyCityQuery(q) {
+      const clean = String(q || '').trim();
+      if (!clean || clean.toLowerCase() === currentLoc.name.toLowerCase()) return;
       try {
         document.getElementById('condLbl').textContent = 'SUCHE…';
-        const d = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=de`);
+        const d = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(clean)}&count=1&language=de`);
         if (d.results && d.results[0]) {
           const hit = d.results[0];
           currentLoc = { name: hit.name, lat: hit.latitude, lon: hit.longitude };
@@ -372,6 +370,20 @@
         }
       } catch (e) {}
     }
+
+    async function commitCity() {
+      const q = cityInput.value.trim();
+      cityInput.classList.remove('show');
+      cityBtn.style.display = 'inline-block';
+      await applyCityQuery(q);
+    }
+
+    window.addEventListener('deskforge:widget-settings', (e) => {
+      const d = e.detail || {};
+      if (typeof d.city === 'string' && d.city.trim()) {
+        applyCityQuery(d.city);
+      }
+    });
     cityInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') commitCity();
       if (e.key === 'Escape') { cityInput.classList.remove('show'); cityBtn.style.display = 'inline-block'; }

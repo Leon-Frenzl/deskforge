@@ -261,29 +261,769 @@ fn sanitize_font_family(raw: &str) -> String {
         .to_string()
 }
 
+fn normalize_widget_scale(raw_scale: f64) -> f64 {
+    if raw_scale.is_finite() {
+        (raw_scale.clamp(0.5, 1.5) * 100.0).round() / 100.0
+    } else {
+        1.0
+    }
+}
+
+fn apply_active_widget_scale(w: &mut ActiveWidget, raw_scale: f64, persist: bool) -> Result<f64, String> {
+    let scale = normalize_widget_scale(raw_scale);
+    w.manifest.scale = scale;
+    if persist {
+        save_widget_manifest(&w.dir, &w.manifest)?;
+    }
+    let (sw, sh) = w.manifest.scaled_size();
+    w.window
+        .set_inner_size(LogicalSize::new(sw as f64, sh as f64));
+    let _ = w.webview.evaluate_script(&scale_apply_js(scale));
+    let push = format!(
+        "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {}, scale: {} }} }}));",
+        w.manifest.x, w.manifest.y, scale
+    );
+    let _ = w.webview.evaluate_script(&push);
+    Ok(scale)
+}
+
 fn edit_mode_apply_js(active: bool, label: &str) -> String {
     let label_json = serde_json::to_string(label).unwrap_or_else(|_| "\"Widget\"".to_string());
     format!(
         r#"(() => {{
   const active = {active};
-  const label = {label_json};
-  let el = document.getElementById('__df_edit_overlay');
-  if (active) {{
-    if (!el) {{
-      el = document.createElement('div');
-      el.id = '__df_edit_overlay';
-      el.setAttribute('data-deskforge-drag', '');
-      el.style.cssText = 'position:fixed;inset:0;z-index:999999;pointer-events:auto;cursor:grab;border:1.5px dashed var(--df-accent,#7dd3fc);border-radius:10px;background:rgba(125,211,252,0.06);box-sizing:border-box;';
-      const pill = document.createElement('div');
-      pill.style.cssText = 'position:absolute;top:6px;left:8px;padding:2px 7px;border-radius:5px;background:rgba(12,14,18,0.82);color:#f4f6fa;border:1px solid rgba(255,255,255,0.18);font:700 9px/1.4 "Space Mono",Consolas,monospace;letter-spacing:0.8px;text-transform:uppercase;pointer-events:none;';
-      pill.textContent = label + ' · DRAG';
-      el.appendChild(pill);
-      document.body.appendChild(el);
+  const initLabel = {label_json};
+  const prevOverlay = document.getElementById('__df_edit_overlay');
+  const prevStyle = document.getElementById('__df_edit_style');
+  if (!active) {{
+    if (prevOverlay) prevOverlay.remove();
+    if (prevStyle) prevStyle.remove();
+    if (window.__dfEditKeyHandler) {{
+      window.removeEventListener('keydown', window.__dfEditKeyHandler, true);
+      window.__dfEditKeyHandler = null;
     }}
-  }} else if (el) {{
-    el.remove();
+    document.body && document.body.classList.remove('df-edit-mode');
+    window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active: false }} }}));
+    return;
   }}
-  window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active }} }}));
+
+  document.body && document.body.classList.add('df-edit-mode');
+  if (prevOverlay) {{
+    window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active: true }} }}));
+    return;
+  }}
+
+  if (!prevStyle) {{
+    const st = document.createElement('style');
+    st.id = '__df_edit_style';
+    st.textContent = `
+      #__df_edit_overlay {{
+        position: fixed;
+        inset: 0;
+        z-index: 999999;
+        pointer-events: auto;
+        cursor: grab;
+        border: 1.5px dashed var(--df-accent, #7dd3fc);
+        border-radius: 10px;
+        background: rgba(125, 211, 252, 0.05);
+        box-sizing: border-box;
+        user-select: none;
+        font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      }}
+      #__df_edit_overlay:active {{ cursor: grabbing; }}
+      .__df_eb_bar {{
+        position: absolute;
+        top: 5px;
+        left: 6px;
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px 5px;
+        border-radius: 7px;
+        background: rgba(11, 13, 18, 0.90);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+        color: #f4f6fa;
+        font-size: 10px;
+        line-height: 1;
+        box-sizing: border-box;
+        cursor: default;
+      }}
+      .__df_eb_name {{
+        font: 700 9.5px/1.2 "Space Mono", Consolas, monospace;
+        letter-spacing: 0.45px;
+        text-transform: uppercase;
+        color: rgba(244, 246, 250, 0.92);
+        padding: 0 4px 0 2px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+        flex: 0 1 auto;
+        max-width: 135px;
+      }}
+      .__df_eb_sep {{
+        width: 1px;
+        height: 12px;
+        background: rgba(255, 255, 255, 0.14);
+        flex-shrink: 0;
+        margin: 0 1px;
+      }}
+      .__df_eb_btn {{
+        appearance: none;
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.06);
+        color: #e6ecf5;
+        font: 600 10px/1 "Segoe UI", system-ui, sans-serif;
+        min-width: 20px;
+        height: 19px;
+        padding: 0 5px;
+        border-radius: 4px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: background 0.12s, border-color 0.12s, color 0.12s;
+      }}
+      .__df_eb_btn:hover {{
+        background: rgba(255, 255, 255, 0.15);
+        border-color: rgba(255, 255, 255, 0.22);
+      }}
+      .__df_eb_btn.active {{
+        background: rgba(125, 211, 252, 0.22);
+        border-color: var(--df-accent, #7dd3fc);
+        color: #ffffff;
+      }}
+      .__df_eb_btn.warn {{
+        background: rgba(245, 158, 11, 0.22);
+        border-color: rgba(245, 158, 11, 0.65);
+        color: #fcd34d;
+      }}
+      .__df_eb_btn.danger:hover {{
+        background: rgba(239, 68, 68, 0.28);
+        border-color: rgba(239, 68, 68, 0.6);
+        color: #fecaca;
+      }}
+      .__df_eb_pct {{
+        font: 700 9.5px/1 "Space Mono", Consolas, monospace;
+        min-width: 34px;
+      }}
+      .__df_eb_resize {{
+        position: absolute;
+        right: 1px;
+        bottom: 1px;
+        width: 22px;
+        height: 22px;
+        cursor: nwse-resize;
+        display: flex;
+        align-items: flex-end;
+        justify-content: flex-end;
+        padding: 3px;
+        box-sizing: border-box;
+        color: var(--df-accent, #7dd3fc);
+        border-bottom-right-radius: 8px;
+        background: linear-gradient(135deg, transparent 48%, rgba(11, 13, 18, 0.72) 49%);
+      }}
+      .__df_eb_resize:hover {{
+        color: #ffffff;
+        background: linear-gradient(135deg, transparent 44%, rgba(125, 211, 252, 0.35) 45%);
+      }}
+      .__df_eb_tip {{
+        position: absolute;
+        right: 26px;
+        bottom: 5px;
+        padding: 2px 6px;
+        border-radius: 5px;
+        background: rgba(11, 13, 18, 0.92);
+        border: 1px solid var(--df-accent, #7dd3fc);
+        color: #f8fafc;
+        font: 700 10px/1.2 "Space Mono", Consolas, monospace;
+        pointer-events: none;
+        display: none;
+      }}
+      .__df_eb_panel {{
+        position: absolute;
+        top: 32px;
+        left: 6px;
+        width: 296px;
+        padding: 9px 10px;
+        border-radius: 9px;
+        background: rgba(11, 13, 18, 0.94);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.62);
+        color: #f1f5f9;
+        font-size: 11px;
+        box-sizing: border-box;
+        display: none;
+        flex-direction: column;
+        gap: 8px;
+        overflow-y: auto;
+        cursor: default;
+      }}
+      .__df_eb_panel.show {{ display: flex; }}
+      .__df_eb_panel.compact {{
+        width: auto;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        padding: 6px 8px;
+      }}
+      .__df_eb_panel::-webkit-scrollbar {{ width: 5px; }}
+      .__df_eb_panel::-webkit-scrollbar-thumb {{ background: rgba(255, 255, 255, 0.2); border-radius: 99px; }}
+      .__df_eb_row {{
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }}
+      .__df_eb_panel.compact .__df_eb_row {{
+        flex-direction: row;
+        align-items: center;
+        gap: 6px;
+      }}
+      .__df_eb_lbl {{
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        font-size: 10.5px;
+        color: rgba(226, 232, 240, 0.78);
+      }}
+      .__df_eb_lbl b {{
+        color: #ffffff;
+        font: 700 10px/1 "Space Mono", Consolas, monospace;
+      }}
+      .__df_eb_seg {{
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+      }}
+      .__df_eb_seg button {{
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: rgba(226, 232, 240, 0.72);
+        font: 600 10px/1 "Segoe UI", system-ui, sans-serif;
+        padding: 4px 8px;
+        border-radius: 4px;
+        cursor: pointer;
+        flex: 1;
+        white-space: nowrap;
+      }}
+      .__df_eb_seg button:hover {{ color: #ffffff; }}
+      .__df_eb_seg button.active {{
+        background: rgba(125, 211, 252, 0.24);
+        color: #ffffff;
+      }}
+      .__df_eb_range {{
+        width: 100%;
+        min-width: 96px;
+        height: 4px;
+        accent-color: var(--df-accent, #7dd3fc);
+        cursor: pointer;
+        margin: 2px 0;
+      }}
+      .__df_eb_input_row {{
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }}
+      .__df_eb_input {{
+        flex: 1;
+        min-width: 90px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        border-radius: 5px;
+        color: #ffffff;
+        font: 500 11px/1.2 "Segoe UI", system-ui, sans-serif;
+        padding: 4px 7px;
+        outline: none;
+      }}
+      .__df_eb_input:focus {{ border-color: var(--df-accent, #7dd3fc); }}
+      .__df_eb_actions {{
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255, 255, 255, 0.10);
+      }}
+      .__df_eb_panel.compact .__df_eb_actions {{
+        padding-top: 0;
+        border-top: none;
+      }}
+    `;
+    (document.head || document.documentElement).appendChild(st);
+  }}
+
+  const el = document.createElement('div');
+  el.id = '__df_edit_overlay';
+  el.setAttribute('data-deskforge-drag', '');
+
+  const state = {{
+    id: '',
+    name: initLabel,
+    scale: 1.0,
+    width: Math.max(80, window.innerWidth || 320),
+    height: Math.max(38, window.innerHeight || 160),
+    locked: false,
+    monitor: 0,
+    monitors: [],
+    settings: {{}},
+    panelOpen: false,
+  }};
+
+  const bar = document.createElement('div');
+  bar.className = '__df_eb_bar';
+  bar.setAttribute('data-df-no-drag', '');
+  bar.innerHTML = `
+    <span class="__df_eb_name" id="__df_eb_name"></span>
+    <span class="__df_eb_sep"></span>
+    <button type="button" class="__df_eb_btn" id="__df_eb_minus" title="Verkleinern (−5 %)">−</button>
+    <button type="button" class="__df_eb_btn __df_eb_pct" id="__df_eb_pct" title="Auf 100 % zurücksetzen">100%</button>
+    <button type="button" class="__df_eb_btn" id="__df_eb_plus" title="Vergrößern (+5 %)">+</button>
+    <button type="button" class="__df_eb_btn" id="__df_eb_mon" title="Monitor wechseln" style="display:none;">M1</button>
+    <span class="__df_eb_sep"></span>
+    <button type="button" class="__df_eb_btn" id="__df_eb_gear" title="Widget anpassen">⚙</button>
+    <button type="button" class="__df_eb_btn" id="__df_eb_lock" title="Position sperren / entsperren">🔓</button>
+    <button type="button" class="__df_eb_btn danger" id="__df_eb_hide" title="Widget ausblenden">×</button>
+  `;
+  bar.querySelector('#__df_eb_name').textContent = initLabel;
+
+  const panel = document.createElement('div');
+  panel.className = '__df_eb_panel';
+  panel.setAttribute('data-df-no-drag', '');
+
+  const handle = document.createElement('div');
+  handle.className = '__df_eb_resize';
+  handle.setAttribute('data-df-no-drag', '');
+  handle.title = 'Ziehen zum Skalieren (50 % – 150 %)';
+  handle.innerHTML = `<svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M9.5 1.5L1.5 9.5M9.5 5.5L5.5 9.5M9.5 9.5L9.5 9.5"/></svg>`;
+
+  const tip = document.createElement('div');
+  tip.className = '__df_eb_tip';
+
+  el.appendChild(bar);
+  el.appendChild(panel);
+  el.appendChild(tip);
+  el.appendChild(handle);
+  document.body.appendChild(el);
+
+  let scaleSaveTimer = null;
+  let settingTimer = null;
+
+  function syncCounterZoom() {{
+    const s = Math.max(0.5, Math.min(1.5, Number(state.scale) || 1.0));
+    const inv = (1 / s).toFixed(4);
+    bar.style.zoom = inv;
+    panel.style.zoom = inv;
+    handle.style.zoom = inv;
+    tip.style.zoom = inv;
+
+    const visW = Math.max(120, Math.round(state.width * s));
+    const visH = Math.max(36, Math.round(state.height * s));
+    bar.style.maxWidth = Math.max(120, visW - 12) + 'px';
+    panel.style.maxWidth = Math.max(168, visW - 12) + 'px';
+    panel.style.maxHeight = Math.max(54, visH - 40) + 'px';
+    panel.classList.toggle('compact', visH < 155);
+  }}
+
+  function updateHeaderUi() {{
+    const pct = Math.round((Number(state.scale) || 1.0) * 100);
+    const pctBtn = bar.querySelector('#__df_eb_pct');
+    if (pctBtn) pctBtn.textContent = pct + '%';
+    const nameEl = bar.querySelector('#__df_eb_name');
+    if (nameEl) nameEl.textContent = state.name || initLabel;
+    const lockBtn = bar.querySelector('#__df_eb_lock');
+    if (lockBtn) {{
+      lockBtn.textContent = state.locked ? '🔒' : '🔓';
+      lockBtn.classList.toggle('warn', Boolean(state.locked));
+      lockBtn.title = state.locked ? 'Gesperrt (klicken zum Entsperren)' : 'Entsperrt (klicken zum Sperren)';
+    }}
+    const monBtn = bar.querySelector('#__df_eb_mon');
+    if (monBtn) {{
+      if (state.monitors && state.monitors.length > 1) {{
+        monBtn.style.display = 'inline-flex';
+        monBtn.textContent = 'M' + ((Number(state.monitor) || 0) + 1);
+      }} else {{
+        monBtn.style.display = 'none';
+      }}
+    }}
+    const gearBtn = bar.querySelector('#__df_eb_gear');
+    if (gearBtn) gearBtn.classList.toggle('active', state.panelOpen);
+
+    const slider = panel.querySelector('#__df_p_scale');
+    const sliderVal = panel.querySelector('#__df_p_scale_val');
+    if (slider) slider.value = String(pct);
+    if (sliderVal) sliderVal.textContent = pct + '%';
+
+    const lockAct = panel.querySelector('#__df_p_lock');
+    if (lockAct) {{
+      lockAct.textContent = state.locked ? '🔒 Gesperrt' : '🔓 Sperren';
+      lockAct.classList.toggle('warn', Boolean(state.locked));
+    }}
+    syncCounterZoom();
+  }}
+
+  function setScaleLive(nextScale, persistImmediate = true) {{
+    const clamped = Math.round(Math.max(0.5, Math.min(1.5, Number(nextScale) || 1.0)) * 100) / 100;
+    state.scale = clamped;
+    updateHeaderUi();
+    if (window.deskforge && window.deskforge.edit) {{
+      window.deskforge.edit.setScale(clamped, persistImmediate).catch(() => {{}});
+    }}
+  }}
+
+  function pushSetting(patch, debounceMs = 0) {{
+    Object.assign(state.settings, patch);
+    if (!window.deskforge || !window.deskforge.edit) return;
+    if (debounceMs > 0) {{
+      clearTimeout(settingTimer);
+      settingTimer = setTimeout(() => {{
+        window.deskforge.edit.updateSettings(patch).catch(() => {{}});
+      }}, debounceMs);
+    }} else {{
+      window.deskforge.edit.updateSettings(patch).catch(() => {{}});
+    }}
+  }}
+
+  function renderPanel() {{
+    const pct = Math.round((Number(state.scale) || 1.0) * 100);
+    const s = state.settings || {{}};
+    let html = `
+      <div class="__df_eb_row">
+        <div class="__df_eb_lbl"><span>Skalierung</span><b id="__df_p_scale_val">${{pct}}%</b></div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <input class="__df_eb_range" id="__df_p_scale" type="range" min="50" max="150" step="5" value="${{pct}}" />
+          <button type="button" class="__df_eb_btn" id="__df_p_reset">100%</button>
+        </div>
+      </div>
+    `;
+
+    if (state.monitors && state.monitors.length > 1) {{
+      const curMon = Number(state.monitor) || 0;
+      const btns = state.monitors.map((m) =>
+        `<button type="button" data-mon="${{m.index}}" class="${{m.index === curMon ? 'active' : ''}}" title="${{String(m.name || '')}} (${{m.width}}×${{m.height}})">M${{m.index + 1}}</button>`
+      ).join('');
+      html += `
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Monitor</span></div>
+          <div class="__df_eb_seg" id="__df_p_mons">${{btns}}</div>
+        </div>
+      `;
+    }}
+
+    if (state.id === 'clock-glass') {{
+      const mode = s.depth_mode || 'ai';
+      const tone = s.depth_tone || 'theme';
+      const sens = typeof s.depth_sens_v2 === 'number' ? s.depth_sens_v2 : 50;
+      const op = typeof s.depth_opacity === 'number' ? s.depth_opacity : 84;
+      const spread = typeof s.depth_spread === 'number' ? s.depth_spread : 0;
+      html += `
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Depth-Maskierung</span></div>
+          <div class="__df_eb_seg" data-opt="depth_mode">
+            <button type="button" data-val="ai" class="${{mode === 'ai' ? 'active' : ''}}">KI</button>
+            <button type="button" data-val="fast" class="${{mode === 'fast' ? 'active' : ''}}">Fast</button>
+            <button type="button" data-val="off" class="${{mode === 'off' ? 'active' : ''}}">Aus</button>
+          </div>
+        </div>
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Farbton</span></div>
+          <div class="__df_eb_seg" data-opt="depth_tone">
+            <button type="button" data-val="light" class="${{tone === 'light' ? 'active' : ''}}">Weiß</button>
+            <button type="button" data-val="dark" class="${{tone === 'dark' ? 'active' : ''}}">Schwarz</button>
+            <button type="button" data-val="theme" class="${{tone === 'theme' ? 'active' : ''}}">Theme</button>
+          </div>
+        </div>
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Tiefe (Kante)</span><b id="__df_p_sens_v">${{sens}}</b></div>
+          <input class="__df_eb_range" id="__df_p_sens" type="range" min="10" max="90" value="${{sens}}" />
+        </div>
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Deckkraft</span><b id="__df_p_op_v">${{op}}%</b></div>
+          <input class="__df_eb_range" id="__df_p_op" type="range" min="25" max="100" value="${{op}}" />
+        </div>
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Abstand (HH : MM)</span><b id="__df_p_sp_v">${{spread}} px</b></div>
+          <input class="__df_eb_range" id="__df_p_sp" type="range" min="0" max="200" value="${{spread}}" />
+        </div>
+      `;
+    }} else if (state.id === 'cava-hud') {{
+      const style = s.style || 'bars';
+      html += `
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Visual-Stil</span></div>
+          <div class="__df_eb_seg" data-opt="style">
+            <button type="button" data-val="bars" class="${{style === 'bars' ? 'active' : ''}}">BARS</button>
+            <button type="button" data-val="mirror" class="${{style === 'mirror' ? 'active' : ''}}">MIRROR</button>
+            <button type="button" data-val="wave" class="${{style === 'wave' ? 'active' : ''}}">WAVE</button>
+          </div>
+        </div>
+      `;
+    }} else if (state.id === 'weather-hud') {{
+      const city = (s.location && s.location.name) || s.city || '';
+      html += `
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>Ort / Stadt</span></div>
+          <div class="__df_eb_input_row">
+            <input class="__df_eb_input" id="__df_p_city" type="text" placeholder="z. B. Berlin" />
+            <button type="button" class="__df_eb_btn" id="__df_p_city_ok">Setzen</button>
+          </div>
+        </div>
+      `;
+      panel.innerHTML = html;
+      const inp = panel.querySelector('#__df_p_city');
+      if (inp) inp.value = String(city);
+    }} else if (state.id === 'github-heatmap') {{
+      const user = s.github_user || '';
+      html += `
+        <div class="__df_eb_row">
+          <div class="__df_eb_lbl"><span>GitHub Username</span></div>
+          <div class="__df_eb_input_row">
+            <input class="__df_eb_input" id="__df_p_gh" type="text" placeholder="username" />
+            <button type="button" class="__df_eb_btn" id="__df_p_gh_ok">Setzen</button>
+          </div>
+        </div>
+      `;
+      panel.innerHTML = html;
+      const inp = panel.querySelector('#__df_p_gh');
+      if (inp) inp.value = String(user);
+    }}
+
+    const actionsHtml = `
+      <div class="__df_eb_actions">
+        <button type="button" class="__df_eb_btn ${{state.locked ? 'warn' : ''}}" id="__df_p_lock">${{state.locked ? '🔒 Gesperrt' : '🔓 Sperren'}}</button>
+        <button type="button" class="__df_eb_btn" id="__df_p_folder">Ordner</button>
+        <button type="button" class="__df_eb_btn" id="__df_p_reload">↻ Reload</button>
+        <button type="button" class="__df_eb_btn danger" id="__df_p_hide">Ausblenden</button>
+      </div>
+    `;
+    if (state.id === 'weather-hud' || state.id === 'github-heatmap') {{
+      panel.insertAdjacentHTML('beforeend', actionsHtml);
+    }} else {{
+      panel.innerHTML = html + actionsHtml;
+    }}
+
+    const sc = panel.querySelector('#__df_p_scale');
+    if (sc) {{
+      sc.addEventListener('input', () => {{
+        const p = Math.max(50, Math.min(150, Number(sc.value) || 100));
+        state.scale = p / 100;
+        updateHeaderUi();
+        clearTimeout(scaleSaveTimer);
+        scaleSaveTimer = setTimeout(() => setScaleLive(p / 100, true), 40);
+      }});
+    }}
+    const rst = panel.querySelector('#__df_p_reset');
+    if (rst) rst.addEventListener('click', () => setScaleLive(1.0, true));
+
+    panel.querySelectorAll('#__df_p_mons button').forEach((b) => {{
+      b.addEventListener('click', () => {{
+        const idx = Number(b.dataset.mon) || 0;
+        state.monitor = idx;
+        updateHeaderUi();
+        panel.querySelectorAll('#__df_p_mons button').forEach((x) => x.classList.toggle('active', Number(x.dataset.mon) === idx));
+        window.deskforge.edit.moveMonitor(idx).catch(() => {{}});
+      }});
+    }});
+
+    panel.querySelectorAll('.__df_eb_seg[data-opt]').forEach((seg) => {{
+      const key = seg.dataset.opt;
+      seg.querySelectorAll('button').forEach((b) => {{
+        b.addEventListener('click', () => {{
+          const val = b.dataset.val;
+          seg.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+          pushSetting({{ [key]: val }}, 0);
+        }});
+      }});
+    }});
+
+    const bindRange = (id, lblId, key, suffix) => {{
+      const r = panel.querySelector(id);
+      const l = panel.querySelector(lblId);
+      if (!r) return;
+      r.addEventListener('input', () => {{
+        const n = Number(r.value);
+        if (l) l.textContent = n + suffix;
+        pushSetting({{ [key]: n }}, 50);
+      }});
+    }};
+    bindRange('#__df_p_sens', '#__df_p_sens_v', 'depth_sens_v2', '');
+    bindRange('#__df_p_op', '#__df_p_op_v', 'depth_opacity', '%');
+    bindRange('#__df_p_sp', '#__df_p_sp_v', 'depth_spread', ' px');
+
+    const cityInp = panel.querySelector('#__df_p_city');
+    const cityBtn = panel.querySelector('#__df_p_city_ok');
+    if (cityInp && cityBtn) {{
+      const commit = () => {{
+        const v = cityInp.value.trim();
+        if (v) pushSetting({{ city: v }}, 0);
+      }};
+      cityBtn.addEventListener('click', commit);
+      cityInp.addEventListener('keydown', (e) => {{ if (e.key === 'Enter') commit(); }});
+    }}
+
+    const ghInp = panel.querySelector('#__df_p_gh');
+    const ghBtn = panel.querySelector('#__df_p_gh_ok');
+    if (ghInp && ghBtn) {{
+      const commit = () => {{
+        const v = ghInp.value.trim().replace(/^@/, '');
+        if (v) pushSetting({{ github_user: v }}, 0);
+      }};
+      ghBtn.addEventListener('click', commit);
+      ghInp.addEventListener('keydown', (e) => {{ if (e.key === 'Enter') commit(); }});
+    }}
+
+    const pLock = panel.querySelector('#__df_p_lock');
+    if (pLock) pLock.addEventListener('click', () => toggleLock());
+    const pFolder = panel.querySelector('#__df_p_folder');
+    if (pFolder) pFolder.addEventListener('click', () => window.deskforge.edit.openFolder().catch(() => {{}}));
+    const pReload = panel.querySelector('#__df_p_reload');
+    if (pReload) pReload.addEventListener('click', () => window.deskforge.edit.reload().catch(() => {{}}));
+    const pHide = panel.querySelector('#__df_p_hide');
+    if (pHide) pHide.addEventListener('click', () => window.deskforge.edit.hide().catch(() => {{}}));
+
+    syncCounterZoom();
+  }}
+
+  function toggleLock() {{
+    state.locked = !state.locked;
+    updateHeaderUi();
+    if (window.deskforge && window.deskforge.edit) {{
+      window.deskforge.edit.setLocked(state.locked).catch(() => {{}});
+    }}
+  }}
+
+  bar.querySelector('#__df_eb_minus').addEventListener('click', () => setScaleLive((state.scale || 1) - 0.05, true));
+  bar.querySelector('#__df_eb_plus').addEventListener('click', () => setScaleLive((state.scale || 1) + 0.05, true));
+  bar.querySelector('#__df_eb_pct').addEventListener('click', () => setScaleLive(1.0, true));
+  bar.querySelector('#__df_eb_lock').addEventListener('click', () => toggleLock());
+  bar.querySelector('#__df_eb_hide').addEventListener('click', () => {{
+    if (window.deskforge && window.deskforge.edit) window.deskforge.edit.hide().catch(() => {{}});
+  }});
+  bar.querySelector('#__df_eb_mon').addEventListener('click', () => {{
+    if (!state.monitors || state.monitors.length < 2) return;
+    const nextIdx = ((Number(state.monitor) || 0) + 1) % state.monitors.length;
+    state.monitor = nextIdx;
+    updateHeaderUi();
+    if (state.panelOpen) renderPanel();
+    window.deskforge.edit.moveMonitor(nextIdx).catch(() => {{}});
+  }});
+  bar.querySelector('#__df_eb_gear').addEventListener('click', () => {{
+    state.panelOpen = !state.panelOpen;
+    if (state.panelOpen) renderPanel();
+    panel.classList.toggle('show', state.panelOpen);
+    updateHeaderUi();
+  }});
+
+  // Mouse wheel scaling directly on widget in Edit Mode
+  el.addEventListener('wheel', (e) => {{
+    if (e.target && e.target.closest && e.target.closest('.__df_eb_panel')) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.05 : -0.05;
+    const next = Math.round(Math.max(0.5, Math.min(1.5, (state.scale || 1) + step)) * 100) / 100;
+    if (Math.abs(next - state.scale) < 0.001) return;
+    state.scale = next;
+    updateHeaderUi();
+    if (window.deskforge && window.deskforge.edit) {{
+      window.deskforge.edit.setScale(next, false).catch(() => {{}});
+      clearTimeout(scaleSaveTimer);
+      scaleSaveTimer = setTimeout(() => {{
+        window.deskforge.edit.setScale(state.scale, true).catch(() => {{}});
+      }}, 180);
+    }}
+  }}, {{ passive: false }});
+
+  // Corner drag resize handle (diagonal proportional scaling)
+  let draggingResize = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragStartScale = 1.0;
+  let lastDragSent = 0;
+
+  handle.addEventListener('pointerdown', (e) => {{
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    draggingResize = true;
+    dragStartX = e.screenX;
+    dragStartY = e.screenY;
+    dragStartScale = state.scale || 1.0;
+    try {{ handle.setPointerCapture(e.pointerId); }} catch (_) {{}}
+    tip.textContent = Math.round(dragStartScale * 100) + '%';
+    tip.style.display = 'block';
+  }});
+
+  handle.addEventListener('pointermove', (e) => {{
+    if (!draggingResize) return;
+    const dx = e.screenX - dragStartX;
+    const dy = e.screenY - dragStartY;
+    const bw = Math.max(80, state.width || 320);
+    const bh = Math.max(38, state.height || 160);
+    const deltaScale = (dx * bw + dy * bh) / Math.max(1, bw * bw + bh * bh);
+    const next = Math.round(Math.max(0.5, Math.min(1.5, dragStartScale + deltaScale)) * 100) / 100;
+    tip.textContent = Math.round(next * 100) + '%';
+    if (Math.abs(next - state.scale) < 0.01) return;
+    state.scale = next;
+    updateHeaderUi();
+    const now = performance.now();
+    if (now - lastDragSent >= 32 && window.deskforge && window.deskforge.edit) {{
+      lastDragSent = now;
+      window.deskforge.edit.setScale(next, false).catch(() => {{}});
+    }}
+  }});
+
+  const finishResize = (e) => {{
+    if (!draggingResize) return;
+    draggingResize = false;
+    tip.style.display = 'none';
+    try {{ handle.releasePointerCapture(e.pointerId); }} catch (_) {{}}
+    if (window.deskforge && window.deskforge.edit) {{
+      window.deskforge.edit.setScale(state.scale, true).catch(() => {{}});
+    }}
+  }};
+  handle.addEventListener('pointerup', finishResize);
+  handle.addEventListener('pointercancel', finishResize);
+
+  // Escape closes drawer first, then exits Edit Mode
+  window.__dfEditKeyHandler = (e) => {{
+    if (e.key !== 'Escape') return;
+    if (state.panelOpen) {{
+      e.preventDefault();
+      state.panelOpen = false;
+      panel.classList.remove('show');
+      updateHeaderUi();
+    }} else if (window.deskforge && window.deskforge.triggerAction) {{
+      e.preventDefault();
+      window.deskforge.triggerAction('edit').catch(() => {{}});
+    }}
+  }};
+  window.addEventListener('keydown', window.__dfEditKeyHandler, true);
+
+  if (window.deskforge && window.deskforge.edit) {{
+    window.deskforge.edit.getState().then((st) => {{
+      if (!st || typeof st !== 'object') return;
+      state.id = st.id || '';
+      state.name = st.name || initLabel;
+      state.scale = typeof st.scale === 'number' ? st.scale : 1.0;
+      state.width = typeof st.width === 'number' ? st.width : state.width;
+      state.height = typeof st.height === 'number' ? st.height : state.height;
+      state.locked = Boolean(st.locked);
+      state.monitor = typeof st.monitor === 'number' ? st.monitor : 0;
+      state.monitors = Array.isArray(st.monitors) ? st.monitors : [];
+      state.settings = (st.settings && typeof st.settings === 'object') ? st.settings : {{}};
+      updateHeaderUi();
+      if (state.panelOpen) renderPanel();
+    }}).catch(() => {{}});
+  }} else {{
+    updateHeaderUi();
+  }}
+
+  window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active: true }} }}));
 }})();"#
     )
 }
@@ -2301,6 +3041,209 @@ fn main() {
                             });
                         });
                     }
+                    "editGetState" => {
+                        let monitors = win_desktop::list_monitors();
+                        #[cfg(windows)]
+                        let cur_mon = win_desktop::monitor_for_hwnd(w.hwnd).index;
+                        #[cfg(not(windows))]
+                        let cur_mon = w.manifest.monitor.unwrap_or(0);
+                        let settings = Value::Object(read_storage_map(&w.dir));
+                        let payload = json!({
+                            "id": w.manifest.id,
+                            "name": w.manifest.name,
+                            "scale": w.manifest.scale,
+                            "width": w.manifest.width,
+                            "height": w.manifest.height,
+                            "locked": w.manifest.locked,
+                            "monitor": cur_mon,
+                            "monitors": monitors,
+                            "settings": settings,
+                        });
+                        let js = format_js_resolve(req.id, true, &payload);
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "editSetScale" => {
+                        let js = if !edit_mode {
+                            format_js_resolve(req.id, false, &json!("Edit mode inactive"))
+                        } else {
+                            let raw_scale = req.params["scale"].as_f64().unwrap_or(1.0);
+                            let persist = req.params["persist"].as_bool().unwrap_or(true);
+                            match apply_active_widget_scale(w, raw_scale, persist) {
+                                Ok(scale) => {
+                                    if persist && launcher_visible {
+                                        if let Some((_, ref lwv)) = launcher_instance {
+                                            let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
+                                        }
+                                    }
+                                    format_js_resolve(req.id, true, &json!({ "scale": scale }))
+                                }
+                                Err(e) => format_js_resolve(req.id, false, &json!(e)),
+                            }
+                        };
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "editUpdateSettings" => {
+                        let js = if !edit_mode {
+                            format_js_resolve(req.id, false, &json!("Edit mode inactive"))
+                        } else {
+                            let patch = req.params.get("settings").and_then(|v| v.as_object());
+                            let mut map = read_storage_map(&w.dir);
+                            if let Some(obj) = patch {
+                                for (k, v) in obj {
+                                    map.insert(k.clone(), v.clone());
+                                }
+                            }
+                            match write_storage_map(&w.dir, &map) {
+                                Ok(()) => {
+                                    let full_map = Value::Object(map);
+                                    let encoded = serde_json::to_string(&full_map)
+                                        .unwrap_or_else(|_| "{}".to_string());
+                                    let push_js = format!(
+                                        "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                        encoded
+                                    );
+                                    let _ = w.webview.evaluate_script(&push_js);
+                                    format_js_resolve(req.id, true, &full_map)
+                                }
+                                Err(e) => format_js_resolve(req.id, false, &json!(e)),
+                            }
+                        };
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "editSetLocked" => {
+                        let js = if !edit_mode {
+                            format_js_resolve(req.id, false, &json!("Edit mode inactive"))
+                        } else {
+                            let locked = req.params["locked"].as_bool().unwrap_or(!w.manifest.locked);
+                            w.manifest.locked = locked;
+                            match save_widget_manifest(&w.dir, &w.manifest) {
+                                Ok(()) => {
+                                    if launcher_visible {
+                                        if let Some((_, ref lwv)) = launcher_instance {
+                                            let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
+                                        }
+                                    }
+                                    format_js_resolve(req.id, true, &json!({ "locked": locked }))
+                                }
+                                Err(e) => format_js_resolve(req.id, false, &json!(e)),
+                            }
+                        };
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "editMoveMonitor" => {
+                        let js = if !edit_mode {
+                            format_js_resolve(req.id, false, &json!("Edit mode inactive"))
+                        } else {
+                            let target_idx = req.params["monitor"].as_u64().unwrap_or(0) as usize;
+                            let monitors = win_desktop::list_monitors();
+                            let grid = app_config.lock().unwrap().grid_snap;
+                            if let Some(target_mon) = monitors.get(target_idx) {
+                                let (sw, sh) = w.manifest.scaled_size();
+                                let cur_mon = win_desktop::monitor_for_rect(
+                                    w.manifest.x,
+                                    w.manifest.y,
+                                    sw,
+                                    sh,
+                                );
+                                let rel_x = (w.manifest.x - cur_mon.x) as f64 / cur_mon.width.max(1) as f64;
+                                let rel_y = (w.manifest.y - cur_mon.y) as f64 / cur_mon.height.max(1) as f64;
+                                let max_x = target_mon.x + (target_mon.width as i32 - sw as i32).max(0);
+                                let max_y = target_mon.y + (target_mon.height as i32 - sh as i32).max(0);
+                                let new_x = layout::snap_coord(
+                                    (target_mon.x + (rel_x * target_mon.width as f64).round() as i32)
+                                        .clamp(target_mon.x, max_x),
+                                    grid,
+                                );
+                                let new_y = layout::snap_coord(
+                                    (target_mon.y + (rel_y * target_mon.height as f64).round() as i32)
+                                        .clamp(target_mon.y, max_y),
+                                    grid,
+                                );
+                                w.manifest.x = new_x;
+                                w.manifest.y = new_y;
+                                w.manifest.monitor = Some(target_mon.index);
+                                let _ = save_widget_manifest(&w.dir, &w.manifest);
+                                w.window.set_outer_position(PhysicalPosition::new(new_x, new_y));
+                                let base_palette = resolve_theme(&app_config.lock().unwrap().theme);
+                                if base_palette.id == "wallpaper" {
+                                    let mut wp_cache = HashMap::new();
+                                    let eff = resolve_widget_palette(
+                                        &base_palette,
+                                        &w.manifest.id,
+                                        new_x,
+                                        new_y,
+                                        sw.max(w.manifest.width),
+                                        sh.max(w.manifest.height),
+                                        target_mon,
+                                        &mut wp_cache,
+                                    );
+                                    let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
+                                }
+                                let push = format!(
+                                    "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {}, monitor: {} }} }}));",
+                                    new_x, new_y, target_mon.index
+                                );
+                                let _ = w.webview.evaluate_script(&push);
+                                if launcher_visible {
+                                    if let Some((_, ref lwv)) = launcher_instance {
+                                        let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
+                                    }
+                                }
+                                format_js_resolve(req.id, true, &json!({ "monitor": target_mon.index }))
+                            } else {
+                                format_js_resolve(req.id, false, &json!("Invalid monitor index"))
+                            }
+                        };
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "editReload" => {
+                        if edit_mode {
+                            if let Ok(m) = load_widget_manifest(&w.dir) {
+                                w.manifest = m;
+                            }
+                            if let Ok(html) = fs::read_to_string(w.dir.join("index.html")) {
+                                w.html_hash = hash_str(&html);
+                            }
+                            reload_nonce = reload_nonce.wrapping_add(1);
+                            let url = deskforge_url(&format!(
+                                "/widgets/{}/index.html?v={}&r={}",
+                                widget_id, w.html_hash, reload_nonce
+                            ));
+                            let _ = w.webview.load_url(&url);
+                        } else {
+                            let js = format_js_resolve(req.id, false, &json!("Edit mode inactive"));
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
+                    "editOpenFolder" => {
+                        let js = if !edit_mode {
+                            format_js_resolve(req.id, false, &json!("Edit mode inactive"))
+                        } else {
+                            #[cfg(windows)]
+                            {
+                                let _ = std::process::Command::new("explorer")
+                                    .arg(&w.dir)
+                                    .spawn();
+                            }
+                            format_js_resolve(req.id, true, &json!(true))
+                        };
+                        let _ = w.webview.evaluate_script(&js);
+                    }
+                    "editHide" => {
+                        if edit_mode {
+                            w.manifest.enabled = false;
+                            let _ = save_widget_manifest(&w.dir, &w.manifest);
+                            let _ = proxy.send_event(UserEvent::SyncWidgets);
+                            if launcher_visible {
+                                if let Some((_, ref lwv)) = launcher_instance {
+                                    let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
+                                }
+                            }
+                        } else {
+                            let js = format_js_resolve(req.id, false, &json!("Edit mode inactive"));
+                            let _ = w.webview.evaluate_script(&js);
+                        }
+                    }
                     _ => {
                         let js = format_js_resolve(
                             req.id,
@@ -2833,8 +3776,17 @@ fn main() {
                         });
                     }
                     "toggleEditMode" => {
-                        let _ = proxy.send_event(UserEvent::ToggleEditMode);
-                        let js = format_launcher_resolve(req.id, true, &json!(!edit_mode));
+                        let desired = req.params.get("active").and_then(|v| v.as_bool());
+                        let hide_launcher = req.params["hide_launcher"].as_bool().unwrap_or(false);
+                        let next_state = desired.unwrap_or(!edit_mode);
+                        if next_state != edit_mode {
+                            let _ = proxy.send_event(UserEvent::ToggleEditMode);
+                        }
+                        if hide_launcher {
+                            launcher_visible = false;
+                            launcher_window.set_visible(false);
+                        }
+                        let js = format_launcher_resolve(req.id, true, &json!(next_state));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "saveWallpaperProfile" => {
@@ -3177,30 +4129,18 @@ fn main() {
                     "setWidgetScale" => {
                         let id = req.params["id"].as_str().unwrap_or("");
                         let raw_scale = req.params["scale"].as_f64().unwrap_or(1.0);
-                        let scale = if raw_scale.is_finite() {
-                            (raw_scale.clamp(0.5, 1.5) * 100.0).round() / 100.0
-                        } else {
-                            1.0
-                        };
+                        let scale = normalize_widget_scale(raw_scale);
                         let res = if is_valid_widget_id(id) {
-                            let dir = widgets_root.join(id);
-                            load_widget_manifest(&dir).and_then(|mut m| {
-                                m.scale = scale;
-                                save_widget_manifest(&dir, &m)?;
-                                if let Some(w) = active_widgets.get_mut(id) {
-                                    w.manifest.scale = scale;
-                                    let (sw, sh) = w.manifest.scaled_size();
-                                    w.window
-                                        .set_inner_size(LogicalSize::new(sw as f64, sh as f64));
-                                    let _ = w.webview.evaluate_script(&scale_apply_js(scale));
-                                    let push = format!(
-                                        "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {}, scale: {} }} }}));",
-                                        w.manifest.x, w.manifest.y, scale
-                                    );
-                                    let _ = w.webview.evaluate_script(&push);
-                                }
-                                Ok(scale)
-                            })
+                            if let Some(w) = active_widgets.get_mut(id) {
+                                apply_active_widget_scale(w, scale, true)
+                            } else {
+                                let dir = widgets_root.join(id);
+                                load_widget_manifest(&dir).and_then(|mut m| {
+                                    m.scale = scale;
+                                    save_widget_manifest(&dir, &m)?;
+                                    Ok(scale)
+                                })
+                            }
                         } else {
                             Err("Invalid widget ID".into())
                         };
@@ -3323,4 +4263,31 @@ fn main() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{edit_mode_apply_js, normalize_widget_scale};
+
+    #[test]
+    fn normalize_widget_scale_clamps_and_rounds() {
+        assert_eq!(normalize_widget_scale(0.1), 0.5);
+        assert_eq!(normalize_widget_scale(2.4), 1.5);
+        assert_eq!(normalize_widget_scale(1.126), 1.13);
+        assert_eq!(normalize_widget_scale(f64::NAN), 1.0);
+        assert_eq!(normalize_widget_scale(f64::INFINITY), 1.0);
+    }
+
+    #[test]
+    fn edit_mode_apply_js_includes_controls_and_teardown() {
+        let on = edit_mode_apply_js(true, "Depth Clock");
+        assert!(on.contains("__df_edit_overlay"));
+        assert!(on.contains("__df_eb_resize"));
+        assert!(on.contains("edit.getState"));
+        assert!(on.contains("depth_mode"));
+
+        let off = edit_mode_apply_js(false, "Depth Clock");
+        assert!(off.contains("const active = false;"));
+        assert!(off.contains("__dfEditKeyHandler"));
+    }
 }
