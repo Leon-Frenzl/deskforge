@@ -2688,11 +2688,11 @@ fn main() {
                         let proc_norm = window_opacity::normalize_process_name(
                             req.params["process"].as_str().unwrap_or(""),
                         );
-                        if proc_norm.is_empty() || proc_norm == "deskforge.exe" {
+                        if proc_norm.is_empty() || window_opacity::is_excluded_process(&proc_norm) {
                             let js = format_launcher_resolve(
                                 req.id,
                                 false,
-                                &json!("Ungültiger Prozessname (z. B. code.exe)"),
+                                &json!("Browser und DeskForge sind von Fenster-Transparenz ausgenommen."),
                             );
                             let _ = launcher_webview.evaluate_script(&js);
                         } else {

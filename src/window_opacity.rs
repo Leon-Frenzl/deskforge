@@ -65,13 +65,33 @@ pub fn opacity_percent_to_alpha(pct: u8) -> u8 {
     ((clamped * 255 + 50) / 100).min(255) as u8
 }
 
+/// Browsers are explicitly excluded from window translucency so web content & media stay 100% opaque.
+pub fn is_excluded_process(proc_lower: &str) -> bool {
+    matches!(
+        proc_lower,
+        "deskforge.exe"
+            | "applicationframehost.exe"
+            | "chrome.exe"
+            | "msedge.exe"
+            | "brave.exe"
+            | "firefox.exe"
+            | "zen.exe"
+            | "opera.exe"
+            | "vivaldi.exe"
+            | "floorp.exe"
+            | "librewolf.exe"
+            | "waterfox.exe"
+            | "arc.exe"
+    )
+}
+
 /// Updates the active rule set and immediately reconciles all open windows.
 pub fn update_rules(enabled: bool, rules: Vec<WindowOpacityRule>) {
     let normalized: Vec<WindowOpacityRule> = rules
         .into_iter()
         .filter_map(|mut r| {
             r.process = normalize_process_name(&r.process);
-            if r.process.is_empty() || r.process == "deskforge.exe" {
+            if r.process.is_empty() || is_excluded_process(&r.process) {
                 return None;
             }
             r.active_opacity = r.active_opacity.clamp(40, 100);
@@ -143,35 +163,6 @@ fn is_system_shell_class(cls: &str) -> bool {
             | "XamlExplorerHostIslandWindow"
             | "NativeHWNDHost"
     )
-}
-
-#[cfg(windows)]
-fn is_window_fullscreen(hwnd: windows::Win32::Foundation::HWND) -> bool {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
-
-    unsafe {
-        let mut r = RECT::default();
-        if GetWindowRect(hwnd, &mut r).is_err() {
-            return false;
-        }
-        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if hmon.is_invalid() {
-            return false;
-        }
-        let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
-            return false;
-        }
-        let mr = mi.rcMonitor;
-        r.left <= mr.left && r.top <= mr.top && r.right >= mr.right && r.bottom >= mr.bottom
-    }
 }
 
 #[cfg(windows)]
@@ -271,10 +262,6 @@ pub fn apply_pass_now() {
             let Some(rule) = ctx.rules.get(&proc_name) else {
                 return BOOL(1);
             };
-            // Never dim fullscreen games or fullscreen videos
-            if is_window_fullscreen(hwnd) {
-                return BOOL(1);
-            }
             let hwnd_raw = hwnd.0 as isize;
             let pct = if hwnd_raw == ctx.fg_hwnd {
                 rule.active_opacity
@@ -333,6 +320,19 @@ pub fn apply_pass_now() {
                 let had_layered = (ex & (WS_EX_LAYERED.0 as i32)) != 0;
                 if !had_layered {
                     let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, ex | (WS_EX_LAYERED.0 as i32));
+                    let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_FRAMECHANGED,
+                    );
                 }
                 if SetLayeredWindowAttributes(hwnd, COLORREF(0), target_alpha, LWA_ALPHA).is_ok() {
                     tracked.insert(
@@ -416,7 +416,7 @@ pub fn list_running_app_processes() -> Vec<RunningAppProcess> {
             let Some(proc_name) = query_process_exe_lower(pid) else {
                 return BOOL(1);
             };
-            if proc_name == "deskforge.exe" || proc_name == "applicationframehost.exe" {
+            if is_excluded_process(&proc_name) {
                 return BOOL(1);
             }
             if ctx.seen.insert(proc_name.clone()) {

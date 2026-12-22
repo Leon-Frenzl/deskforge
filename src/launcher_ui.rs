@@ -440,7 +440,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
             <div>
               <div style="font-weight:600; font-size:12.5px;">Per-App Fenster-Transparenz (Hyprland-Stil)</div>
-              <div class="hint">Legt pro App die Deckkraft (Aktiv &amp; Inaktiv in %) fest. Vollbild-Spiele bleiben automatisch bei 100 %; beim Beenden wird alles zurückgesetzt.</div>
+              <div class="hint">Legt pro App die Deckkraft (Aktiv &amp; Inaktiv in %) live fest — auch im Vollbild/Maximiert. Browser bleiben automatisch bei 100 %.</div>
             </div>
             <div style="display:flex; gap:8px; align-items:center;">
               <button class="btn sm" onclick="loadDesign()">Apps neu laden</button>
@@ -865,13 +865,13 @@ function renderWindowOpacityPanel(rules, running) {
           <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);">
             <span style="min-width:68px;">Aktiv: <b id="opA_${p.replace(/[^a-z0-9]/g,'_')}">${r.active_opacity}%</b></span>
             <input type="range" min="40" max="100" value="${r.active_opacity}" style="flex:1;accent-color:var(--accent);"
-              oninput="document.getElementById('opA_${p.replace(/[^a-z0-9]/g,'_')}').textContent=this.value+'%'"
+              oninput="document.getElementById('opA_${p.replace(/[^a-z0-9]/g,'_')}').textContent=this.value+'%'; liveSaveOpacityRule('${p}', Number(this.value), ${r.inactive_opacity}, ${r.enabled})"
               onchange="saveOpacityRule('${p}', Number(this.value), ${r.inactive_opacity}, ${r.enabled})" />
           </label>
           <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);">
             <span style="min-width:76px;">Inaktiv: <b id="opI_${p.replace(/[^a-z0-9]/g,'_')}">${r.inactive_opacity}%</b></span>
             <input type="range" min="40" max="100" value="${r.inactive_opacity}" style="flex:1;accent-color:var(--accent);"
-              oninput="document.getElementById('opI_${p.replace(/[^a-z0-9]/g,'_')}').textContent=this.value+'%'"
+              oninput="document.getElementById('opI_${p.replace(/[^a-z0-9]/g,'_')}').textContent=this.value+'%'; liveSaveOpacityRule('${p}', ${r.active_opacity}, Number(this.value), ${r.enabled})"
               onchange="saveOpacityRule('${p}', ${r.active_opacity}, Number(this.value), ${r.enabled})" />
           </label>
         </div>
@@ -906,7 +906,16 @@ async function addWindowOpacityRuleFromInput() {
   }
 }
 
+let __opTimer = null;
+function liveSaveOpacityRule(proc, active, inactive, enabled) {
+  clearTimeout(__opTimer);
+  __opTimer = setTimeout(() => {
+    call('upsertWindowOpacityRule', { process: proc, active_opacity: active, inactive_opacity: inactive, enabled }).catch(() => {});
+  }, 45);
+}
+
 async function saveOpacityRule(proc, active, inactive, enabled) {
+  clearTimeout(__opTimer);
   await call('upsertWindowOpacityRule', { process: proc, active_opacity: active, inactive_opacity: inactive, enabled });
   await loadDesign();
 }
