@@ -352,6 +352,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
         </div>
         <span class="brand-name">DeskForge</span>
         <span class="kbd">Ctrl+Alt+W</span>
+        <button id="updateBadge" class="btn sm" style="display:none;color:var(--green);border-color:rgba(52,211,153,0.38);padding:3px 9px;" onclick="openUpdateUrl()"></button>
       </div>
 
       <div class="nav-pills">
@@ -419,9 +420,49 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       <!-- WIDGETS VIEW -->
       <div id="view-widgets" class="view">
         <div class="section-head">
-          <span class="hint">Ordner <code>widgets/</code> wird automatisch live synchronisiert.</span>
-          <button class="btn sm" onclick="refreshWidgets()">Aktualisieren</button>
+          <span class="hint">Ordner <code>widgets/</code> wird live synchronisiert · SDK: <code>/sdk/base.css</code></span>
+          <div style="display:flex;gap:6px;">
+            <button class="btn sm" style="color:var(--accent-2);border-color:rgba(91,140,255,0.4);" onclick="toggleCreateDrawer()">+ Neues Widget</button>
+            <button class="btn sm" onclick="importWidgetPkg()">Import (.dfwidget)</button>
+            <button class="btn sm" onclick="refreshWidgets()">Aktualisieren</button>
+          </div>
         </div>
+
+        <!-- Create New Widget Drawer -->
+        <div id="createWidgetDrawer" class="widget-settings" style="margin-top:0;margin-bottom:10px;">
+          <div class="ws-head">
+            <span>Neues Widget erstellen</span>
+            <button class="btn sm" onclick="toggleCreateDrawer(false)">Schließen</button>
+          </div>
+          <div class="ws-grid">
+            <div class="ws-field">
+              <div class="ws-label"><span>Name</span></div>
+              <input id="cwName" type="text" placeholder="z. B. Meine Notizen" style="background:rgba(0,0,0,0.35);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12.5px;font-family:inherit;outline:none;" />
+            </div>
+            <div class="ws-field">
+              <div class="ws-label"><span>Vorlage</span></div>
+              <select id="cwTemplate" style="background:rgba(0,0,0,0.35);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12.5px;font-family:inherit;outline:none;">
+                <option value="note">Minimal-Notiz (Storage)</option>
+                <option value="metric">Live System-Metrik (CPU/RAM)</option>
+                <option value="api">Web-API / Live-Ticker (HTTP)</option>
+                <option value="blank">Blank Canvas (SDK-Vorlage)</option>
+              </select>
+            </div>
+            <div class="ws-field">
+              <div class="ws-label"><span>Größe</span></div>
+              <div class="seg" id="cwSizeSeg">
+                <button data-size="sm" onclick="pickCreateSize('sm')">S (260×120)</button>
+                <button data-size="md" class="active" onclick="pickCreateSize('md')">M (360×180)</button>
+                <button data-size="lg" onclick="pickCreateSize('lg')">L (480×240)</button>
+              </div>
+            </div>
+            <div class="ws-field" style="justify-content:flex-end;align-items:flex-end;">
+              <button class="btn sm" style="background:var(--accent);color:#fff;border-color:transparent;padding:7px 14px;font-weight:600;" onclick="submitCreateWidget()">Erstellen &amp; Ordner öffnen</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="widgetStatus" class="banner ok" style="margin-top:0;margin-bottom:10px;"></div>
         <div id="widgetList" class="widget-list"></div>
 
         <!-- Universal Widget Settings Drawer -->
@@ -628,6 +669,8 @@ async function refreshWidgets() {
       </div>
       <div class="w-actions">
         ${monBtns}
+        <button class="btn sm" title="Widget-Ordner öffnen" onclick='openWidgetFolder(${JSON.stringify(w.id)})'>Ordner</button>
+        <button class="btn sm" title="Als .dfwidget exportieren" onclick='exportWidgetPkg(${JSON.stringify(w.id)})'>Export</button>
         <button class="btn sm" onclick='openWidgetSettings(${JSON.stringify(w.id)}, ${JSON.stringify(w.name)}, ${scalePct})'>Anpassen</button>
         <button class="btn sm" onclick='toggleWidget(${JSON.stringify(w.id)}, ${!w.enabled})'>${w.enabled ? 'Ausblenden' : 'Aktivieren'}</button>
         <button class="btn sm" onclick='reloadWidget(${JSON.stringify(w.id)})'>Reload</button>
@@ -730,6 +773,83 @@ async function deleteWidget(id) {
   refreshWidgets();
 }
 
+let createSize = 'md';
+let latestUpdateUrl = '';
+
+function flashWidgetStatus(msg) {
+  const el = document.getElementById('widgetStatus');
+  el.textContent = msg;
+  el.className = 'banner show ok';
+  clearTimeout(window.__widgetStatusTimer);
+  window.__widgetStatusTimer = setTimeout(() => { el.className = 'banner ok'; }, 3200);
+}
+
+function toggleCreateDrawer(force) {
+  const el = document.getElementById('createWidgetDrawer');
+  const show = typeof force === 'boolean' ? force : !el.classList.contains('show');
+  el.classList.toggle('show', show);
+  if (show) document.getElementById('cwName').focus();
+}
+
+function pickCreateSize(sz) {
+  createSize = sz;
+  document.querySelectorAll('#cwSizeSeg button').forEach(b => b.classList.toggle('active', b.dataset.size === sz));
+}
+
+async function submitCreateWidget() {
+  const name = document.getElementById('cwName').value.trim() || 'Mein Widget';
+  const template = document.getElementById('cwTemplate').value;
+  try {
+    const m = await call('createWidget', { name, template, size: createSize, open_folder: true });
+    document.getElementById('cwName').value = '';
+    toggleCreateDrawer(false);
+    await refreshWidgets();
+    flashWidgetStatus(`Widget „${m.name}“ (${m.id}) erstellt und live gestartet.`);
+  } catch (e) {
+    flashWidgetStatus(`Fehler: ${e.message || e}`);
+  }
+}
+
+async function openWidgetFolder(id) {
+  await call('openWidgetFolder', { id }).catch(() => {});
+}
+
+async function exportWidgetPkg(id) {
+  try {
+    const res = await call('exportWidget', { id });
+    flashWidgetStatus(`Exportiert: ${res.path}`);
+  } catch (e) {
+    flashWidgetStatus(`Export fehlgeschlagen: ${e.message || e}`);
+  }
+}
+
+async function importWidgetPkg() {
+  try {
+    const res = await call('importWidget');
+    if (res && res.cancelled) return;
+    await refreshWidgets();
+    flashWidgetStatus(`Widget „${res.name}“ (${res.id}) sicher importiert & aktiviert.`);
+  } catch (e) {
+    flashWidgetStatus(`Import fehlgeschlagen: ${e.message || e}`);
+  }
+}
+
+function openUpdateUrl() {
+  if (latestUpdateUrl) call('openUrl', { url: latestUpdateUrl }).catch(() => {});
+}
+
+async function checkUpdateOnce() {
+  try {
+    const u = await call('checkUpdate');
+    if (u && u.available && u.tag && u.url) {
+      latestUpdateUrl = u.url;
+      const b = document.getElementById('updateBadge');
+      b.textContent = `Update ${u.tag}`;
+      b.style.display = 'inline-flex';
+    }
+  } catch (e) {}
+}
+
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
@@ -740,6 +860,7 @@ window.addEventListener('keydown', (e) => {
 
 loadDesign().catch(() => {});
 refreshWidgets().catch(() => {});
+checkUpdateOnce();
 </script>
 </body>
 </html>
