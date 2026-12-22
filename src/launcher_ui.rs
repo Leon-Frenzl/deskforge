@@ -720,7 +720,7 @@ function renderSyncAdapters(adapters) {
     return;
   }
   box.innerHTML = adapters.map(a => {
-    const canReset = ['windows_accent', 'vscode', 'obsidian', 'browser'].includes(a.id);
+    const canReset = ['windows_accent', 'vscode', 'obsidian', 'browser', 'yazi'].includes(a.id);
     const resetBtn = canReset
       ? `<button class="btn sm" onclick="resetSyncAdapter('${escapeHtml(a.id)}')" title="Originalwerte wiederherstellen & Adapter pausieren">Reset</button>`
       : '';

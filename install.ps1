@@ -222,7 +222,7 @@ function Configure-WindowsTerminalRice {
 
 $doRice = $FullRice.IsPresent
 if (-not $doRice -and -not $SkipRicePrompt.IsPresent) {
-    $ansRice = Read-Host "Kompletten Ricing-Stack mitinstallieren (Windows Terminal Acrylic, JetBrainsMono Nerd Font, Starship Prompt & Fastfetch)? [J/n]"
+    $ansRice = Read-Host "Kompletten Ricing-Stack mitinstallieren (Windows Terminal Acrylic, JetBrainsMono Nerd Font, Starship, Fastfetch & Yazi)? [J/n]"
     $doRice = [string]::IsNullOrWhiteSpace($ansRice) -or $ansRice -match '^(j|y)'
 }
 if ($doRice) {
@@ -239,6 +239,30 @@ if ($doRice) {
     }
     $null = Install-GitHubZipBinary -CmdName "starship" -ExeName "starship.exe" -ZipUrl "https://github.com/starship/starship/releases/latest/download/starship-x86_64-pc-windows-msvc.zip" -BinDir $binDir -Label "Starship Prompt"
     $null = Install-GitHubZipBinary -CmdName "fastfetch" -ExeName "fastfetch.exe" -ZipUrl "https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-windows-amd64.zip" -BinDir $binDir -Label "Fastfetch"
+    if (-not ((Get-Command "yazi" -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $binDir "yazi.exe")))) {
+        Write-Host "  [+] Lade Yazi (Terminal File Manager) direkt von GitHub..." -ForegroundColor Cyan
+        $tmpYazi = Join-Path $env:TEMP ("deskforge-yazi-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force -Path $tmpYazi | Out-Null
+        New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+        try {
+            $yzip = Join-Path $tmpYazi "yazi.zip"
+            Invoke-WebRequest -Uri "https://github.com/sxyazi/yazi/releases/latest/download/yazi-x86_64-pc-windows-msvc.zip" -OutFile $yzip -UseBasicParsing -TimeoutSec 60
+            Expand-Archive -Path $yzip -DestinationPath $tmpYazi -Force
+            $yaziExe = Get-ChildItem $tmpYazi -Recurse -Filter "yazi.exe" | Select-Object -First 1
+            $yaExe = Get-ChildItem $tmpYazi -Recurse -Filter "ya.exe" | Select-Object -First 1
+            if ($yaziExe) { Copy-Item $yaziExe.FullName (Join-Path $binDir "yazi.exe") -Force }
+            if ($yaExe) { Copy-Item $yaExe.FullName (Join-Path $binDir "ya.exe") -Force }
+            Add-UserPathDir $binDir
+            Write-Host "  [OK] Yazi installiert nach $binDir\yazi.exe." -ForegroundColor Green
+        } catch {
+            Write-Host "  [!] Yazi Download fehlgeschlagen: $($_.Exception.Message)" -ForegroundColor Yellow
+        } finally {
+            Remove-Item $tmpYazi -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } else {
+        Add-UserPathDir $binDir
+        Write-Host "  [OK] Yazi ist bereits installiert." -ForegroundColor DarkGray
+    }
 
     # Install Clink for cmd.exe (brings Starship prompt + unified commands to Command Prompt)
     $clinkDir = Join-Path $dst "clink"

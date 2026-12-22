@@ -110,6 +110,8 @@ pub struct SyncConfig {
     pub terminal: bool,
     #[serde(default = "default_true")]
     pub browser: bool,
+    #[serde(default = "default_true")]
+    pub yazi: bool,
 }
 
 impl Default for SyncConfig {
@@ -120,6 +122,7 @@ impl Default for SyncConfig {
             obsidian: true,
             terminal: true,
             browser: true,
+            yazi: true,
         }
     }
 }

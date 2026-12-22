@@ -28,3 +28,22 @@ function gs { git status -sb @args }
 function gl { git log --oneline -15 @args }
 function gd { git diff @args }
 function gp { git push @args }
+function y {
+    if (-not (Get-Command yazi -ErrorAction SilentlyContinue)) {
+        Write-Host "yazi nicht gefunden." -ForegroundColor Yellow
+        return
+    }
+    $tmp = [System.IO.Path]::GetTempFileName()
+    try {
+        & yazi @args --cwd-file="$tmp"
+        $cwd = Get-Content -Path $tmp -Encoding UTF8 -Raw -ErrorAction SilentlyContinue
+        if ($cwd) {
+            $cwd = $cwd.Trim()
+            if ($cwd -ne "" -and $cwd -ne $PWD.Path -and (Test-Path -LiteralPath $cwd)) {
+                Set-Location -LiteralPath $cwd
+            }
+        }
+    } finally {
+        Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+    }
+}

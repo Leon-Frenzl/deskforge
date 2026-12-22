@@ -34,6 +34,7 @@ pub enum LaunchTarget {
     SystemTaskMgr,
     SystemSettings,
     SystemExplorer,
+    SystemYazi,
     SystemTerminal,
     InternalToggleTaskbar,
     InternalOpenDeskForge,
@@ -362,6 +363,18 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             low_priority: false,
             icon_data_url: None,
             target: LaunchTarget::SystemExplorer,
+        },
+        AppEntry {
+            id: "sys:yazi".into(),
+            name: "Yazi (Dateimanager)".into(),
+            subtitle: "DeskForge · Wallpaper-Theme Terminal-Dateimanager".into(),
+            kind: "system".into(),
+            keywords: "yazi files dateien ordner explorer manager terminal".into(),
+            confirm: false,
+            uses: 0,
+            low_priority: false,
+            icon_data_url: None,
+            target: LaunchTarget::SystemYazi,
         },
         AppEntry {
             id: "sys:terminal".into(),
@@ -745,6 +758,19 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
         }
         LaunchTarget::SystemExplorer => {
             shell_open_str("explorer.exe")?;
+            Ok(LaunchOutcome::Launched)
+        }
+        LaunchTarget::SystemYazi => {
+            let yazi_exe = std::env::var_os("LOCALAPPDATA")
+                .map(|la| PathBuf::from(la).join("DeskForge").join("bin").join("yazi.exe"))
+                .filter(|p| p.is_file())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "yazi".to_string());
+            if spawn_detached("wt.exe", &["-p", "DeskForge Obsidian", &yazi_exe]).is_err()
+                && spawn_detached("wt.exe", &[&yazi_exe]).is_err()
+            {
+                shell_open_str(&yazi_exe)?;
+            }
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::SystemTerminal => {

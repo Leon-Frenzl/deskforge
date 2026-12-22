@@ -3574,6 +3574,7 @@ fn main() {
                                 "obsidian" => c.sync.obsidian = enabled,
                                 "terminal" => c.sync.terminal = enabled,
                                 "browser" => c.sync.browser = enabled,
+                                "yazi" => c.sync.yazi = enabled,
                                 _ => {}
                             }
                             let _ = c.save(&app_root);
@@ -3596,6 +3597,7 @@ fn main() {
                                 "vscode" => c.sync.vscode = false,
                                 "obsidian" => c.sync.obsidian = false,
                                 "browser" => c.sync.browser = false,
+                                "yazi" => c.sync.yazi = false,
                                 _ => {}
                             }
                             let _ = c.save(&app_root);

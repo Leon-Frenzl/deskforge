@@ -16,6 +16,10 @@ local cmd_map = {
     gl    = function(rest) return rest ~= "" and ("git log --oneline -15 " .. rest) or "git log --oneline -15" end,
     gd    = function(rest) return rest ~= "" and ("git diff " .. rest) or "git diff" end,
     gp    = function(rest) return rest ~= "" and ("git push " .. rest) or "git push" end,
+    y     = function(rest)
+        local args = (rest and rest ~= "") and (" " .. rest) or ""
+        return 'set "_df_ycwd=%TEMP%\\yazi-cwd.%RANDOM%" & yazi' .. args .. ' --cwd-file="%_df_ycwd%" & (for /f "usebackq delims=" %i in ("%_df_ycwd%") do @if not "%i"=="" cd /d "%i") & del /q "%_df_ycwd%" 2>nul'
+    end,
 }
 
 -- Standard PowerShell verbs (Verb-Noun cmdlets) automatically forwarded to PowerShell

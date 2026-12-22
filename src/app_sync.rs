@@ -817,6 +817,242 @@ pub fn reset_obsidian_all() -> Result<usize, String> {
 }
 
 // ---------------------------------------------------------------------------
+// 3b. Yazi Terminal File Manager Adapter (Adaptive Light/Dark theme.toml)
+// ---------------------------------------------------------------------------
+
+const YAZI_MANAGED_HEADER: &str = "# DeskForge managed Yazi theme";
+
+pub fn yazi_config_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("yazi").join("config"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("yazi"))
+    }
+}
+
+pub fn is_yazi_installed(app_root: &Path) -> bool {
+    if app_root.join("bin").join("yazi.exe").is_file() {
+        return true;
+    }
+    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
+        if PathBuf::from(la).join("DeskForge").join("bin").join("yazi.exe").is_file() {
+            return true;
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.join("yazi.exe").is_file() || dir.join("yazi").is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn build_yazi_theme_toml(theme: &ThemePalette) -> String {
+    let light = is_light_palette(theme);
+    let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
+    let accent_lum = 0.2126 * (ar as f64 / 255.0)
+        + 0.7152 * (ag as f64 / 255.0)
+        + 0.0722 * (ab as f64 / 255.0);
+    let accent_fg = if accent_lum > 0.45 { "#0d0f14" } else { "#f8fafc" };
+
+    let bg = if light {
+        format!("#{:02x}{:02x}{:02x}", sr.max(242), sg.max(242), sb.max(245))
+    } else {
+        format!("#{:02x}{:02x}{:02x}", sr.min(18), sg.min(19), sb.min(23))
+    };
+    let bg_alt = if light {
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            sr.saturating_sub(14).max(226),
+            sg.saturating_sub(14).max(226),
+            sb.saturating_sub(12).max(230)
+        )
+    } else {
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            sr.saturating_add(16).min(36),
+            sg.saturating_add(16).min(38),
+            sb.saturating_add(18).min(44)
+        )
+    };
+    let border = if light { "#cfd4dc" } else { "#2c313c" };
+    let fg = if light { "#16181f" } else { "#eef1f6" };
+    let muted = if light { "#646c7a" } else { "#7e8696" };
+    let accent = theme.accent.trim();
+    let accent_2 = theme.accent_2.trim();
+    let ok_col = if light { "#1f7a4c" } else { "#73c991" };
+    let warn_col = if light { "#b4690e" } else { "#e5c07b" };
+    let err_col = if light { "#c93c37" } else { "#e06c75" };
+
+    format!(
+        r#"{header} ({id}) — automatically synced with active wallpaper
+[mgr]
+cwd = {{ fg = "{accent}", bold = true }}
+find_keyword = {{ fg = "{accent_fg}", bg = "{accent}", bold = true }}
+find_position = {{ fg = "{accent_2}", bg = "reset", bold = true }}
+marker_copied = {{ fg = "{ok_col}", bg = "{ok_col}" }}
+marker_cut = {{ fg = "{err_col}", bg = "{err_col}" }}
+marker_marked = {{ fg = "{accent_2}", bg = "{accent_2}" }}
+marker_selected = {{ fg = "{accent}", bg = "{accent}" }}
+count_copied = {{ fg = "{accent_fg}", bg = "{ok_col}" }}
+count_cut = {{ fg = "{accent_fg}", bg = "{err_col}" }}
+count_selected = {{ fg = "{accent_fg}", bg = "{accent}" }}
+border_symbol = "│"
+border_style = {{ fg = "{border}" }}
+
+[indicator]
+parent = {{ bg = "{bg_alt}" }}
+current = {{ fg = "{accent_fg}", bg = "{accent}", bold = true }}
+preview = {{ underline = true }}
+
+[tabs]
+active = {{ fg = "{accent_fg}", bg = "{accent}", bold = true }}
+inactive = {{ fg = "{muted}", bg = "{bg_alt}" }}
+sep_inner = {{ open = " ", close = " " }}
+sep_outer = {{ open = "", close = "" }}
+
+[mode]
+normal_main = {{ fg = "{accent_fg}", bg = "{accent}", bold = true }}
+normal_alt = {{ fg = "{accent}", bg = "{bg_alt}" }}
+select_main = {{ fg = "{accent_fg}", bg = "{accent_2}", bold = true }}
+select_alt = {{ fg = "{accent_2}", bg = "{bg_alt}" }}
+unset_main = {{ fg = "{accent_fg}", bg = "{err_col}", bold = true }}
+unset_alt = {{ fg = "{err_col}", bg = "{bg_alt}" }}
+
+[status]
+overall = {{ fg = "{fg}", bg = "{bg}" }}
+sep_left = {{ open = "", close = "" }}
+sep_right = {{ open = "", close = "" }}
+perm_sep = {{ fg = "{muted}" }}
+perm_type = {{ fg = "{accent}" }}
+perm_read = {{ fg = "{warn_col}" }}
+perm_write = {{ fg = "{err_col}" }}
+perm_exec = {{ fg = "{ok_col}" }}
+progress_label = {{ fg = "{fg}", bold = true }}
+progress_normal = {{ fg = "{accent}", bg = "{bg_alt}" }}
+progress_error = {{ fg = "{err_col}", bg = "{bg_alt}" }}
+
+[input]
+border = {{ fg = "{accent}" }}
+title = {{ fg = "{fg}", bold = true }}
+value = {{ fg = "{fg}" }}
+selected = {{ reversed = true }}
+
+[pick]
+border = {{ fg = "{accent}" }}
+active = {{ fg = "{accent}", bold = true }}
+inactive = {{ fg = "{fg}" }}
+
+[which]
+cols = 3
+mask = {{ bg = "{bg}" }}
+cand = {{ fg = "{accent}", bold = true }}
+rest = {{ fg = "{muted}" }}
+desc = {{ fg = "{fg}" }}
+separator = " · "
+separator_style = {{ fg = "{muted}" }}
+
+[confirm]
+border = {{ fg = "{accent}" }}
+title = {{ fg = "{accent}", bold = true }}
+body = {{ fg = "{fg}" }}
+list = {{ fg = "{muted}" }}
+btn_yes = {{ fg = "{accent_fg}", bg = "{accent}", bold = true }}
+btn_no = {{ fg = "{fg}", bg = "{bg_alt}" }}
+
+[help]
+on = {{ fg = "{accent}", bold = true }}
+run = {{ fg = "{accent_2}" }}
+desc = {{ fg = "{fg}" }}
+hovered = {{ fg = "{accent_fg}", bg = "{accent}", bold = true }}
+footer = {{ fg = "{muted}", bg = "{bg_alt}" }}
+
+[filetype]
+rules = [
+  {{ url = "*/", fg = "{accent}", bold = true }},
+  {{ mime = "image/*", fg = "{accent_2}" }},
+  {{ mime = "{{audio,video}}/*", fg = "{warn_col}" }},
+  {{ mime = "application/{{zip,rar,7z*,tar,gzip,xz,zstd,bzip*,lzma,compress,archive,cpio,arj,xar,ms-cab*}}", fg = "{err_col}" }},
+  {{ mime = "application/{{pdf,doc,rtf}}", fg = "{ok_col}" }},
+  {{ url = "*", fg = "{fg}" }},
+]
+"#,
+        header = YAZI_MANAGED_HEADER,
+        id = theme.id,
+    )
+}
+
+pub fn apply_yazi_theme_at(
+    app_root: &Path,
+    cfg_dir: &Path,
+    theme: &ThemePalette,
+) -> Result<(), String> {
+    let theme_path = cfg_dir.join("theme.toml");
+    let bak_path = backups_dir(app_root).join("yazi-theme.toml");
+
+    if !bak_path.exists() && theme_path.is_file() {
+        if let Ok(existing) = fs::read_to_string(&theme_path) {
+            if !existing.starts_with(YAZI_MANAGED_HEADER) {
+                let _ = atomic_write_string(&bak_path, &existing);
+            }
+        }
+    }
+
+    let toml_out = build_yazi_theme_toml(theme);
+    atomic_write_string(&theme_path, &toml_out)?;
+
+    // Create a clean minimal starter yazi.toml only if user has none yet
+    let yazi_cfg_path = cfg_dir.join("yazi.toml");
+    if !yazi_cfg_path.exists() {
+        let starter = r#"# DeskForge starter config for Yazi
+[mgr]
+ratio = [1, 3, 4]
+sort_by = "natural"
+sort_dir_first = true
+linemode = "size"
+show_hidden = false
+show_symlink = true
+"#;
+        let _ = atomic_write_string(&yazi_cfg_path, starter);
+    }
+    Ok(())
+}
+
+pub fn apply_yazi_theme(app_root: &Path, theme: &ThemePalette) -> Result<(), String> {
+    let Some(cfg_dir) = yazi_config_dir() else {
+        return Err("Yazi-Konfigurationspfad nicht gefunden".into());
+    };
+    apply_yazi_theme_at(app_root, &cfg_dir, theme)
+}
+
+pub fn reset_yazi_theme_at(app_root: &Path, cfg_dir: &Path) -> Result<(), String> {
+    let theme_path = cfg_dir.join("theme.toml");
+    let bak_path = backups_dir(app_root).join("yazi-theme.toml");
+    if bak_path.is_file() {
+        let raw = fs::read_to_string(&bak_path)
+            .map_err(|e| format!("Yazi-Backup lesen fehlgeschlagen: {}", e))?;
+        atomic_write_string(&theme_path, &raw)?;
+        let _ = fs::remove_file(&bak_path);
+    } else if theme_path.is_file() {
+        let _ = fs::remove_file(&theme_path);
+    }
+    Ok(())
+}
+
+pub fn reset_yazi_theme(app_root: &Path) -> Result<(), String> {
+    let Some(cfg_dir) = yazi_config_dir() else {
+        return Err("Yazi-Konfigurationspfad nicht gefunden".into());
+    };
+    reset_yazi_theme_at(app_root, &cfg_dir)
+}
+
+// ---------------------------------------------------------------------------
 // 4. Unified Orchestrator & Status Report for Studio UI
 // ---------------------------------------------------------------------------
 
@@ -834,6 +1070,9 @@ pub fn sync_enabled_adapters(
     }
     if sync_cfg.obsidian {
         let _ = apply_obsidian_all(theme, font_family);
+    }
+    if sync_cfg.yazi {
+        let _ = apply_yazi_theme(app_root, theme);
     }
 }
 
@@ -921,6 +1160,24 @@ pub fn adapter_statuses(app_root: &Path, sync_cfg: &SyncConfig) -> Vec<AdapterSt
         },
     });
 
+    // 6. Yazi Terminal File Manager
+    let yazi_ok = is_yazi_installed(app_root);
+    let yazi_has_theme = yazi_config_dir()
+        .map(|d| d.join("theme.toml").is_file())
+        .unwrap_or(false);
+    out.push(AdapterStatus {
+        id: "yazi".into(),
+        name: "Yazi (Dateimanager)".into(),
+        installed: yazi_ok,
+        enabled: sync_cfg.yazi,
+        has_backup: bak.join("yazi-theme.toml").is_file() || yazi_has_theme,
+        detail: if yazi_ok {
+            "Wallpaper Light/Dark theme.toml · Start per `y` oder Spotlight".into()
+        } else {
+            "Nicht installiert (install.ps1 oder `yazi` in PATH)".into()
+        },
+    });
+
     out
 }
 
@@ -945,6 +1202,10 @@ pub fn reset_adapter_by_id(app_root: &Path, id: &str) -> Result<String, String> 
         "browser" => {
             crate::browser_sync::clear_chromium_policies();
             Ok("Chromium BrowserThemeColor-Policies zurückgesetzt.".into())
+        }
+        "yazi" => {
+            reset_yazi_theme(app_root)?;
+            Ok("Yazi theme.toml zurückgesetzt.".into())
         }
         _ => Err(format!("Reset für Adapter '{}' nicht unterstützt.", id)),
     }
@@ -1064,6 +1325,52 @@ mod tests {
         let snips2 = app2["enabledCssSnippets"].as_array().unwrap();
         assert_eq!(snips2.len(), 1);
         assert_eq!(snips2[0], "custom-user");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn yazi_adapter_generates_valid_light_and_dark_theme_and_resets() {
+        let dir = std::env::temp_dir().join(format!(
+            "deskforge-yazi-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let app_root = dir.join("app");
+        let yazi_cfg = dir.join("yazi-cfg");
+        fs::create_dir_all(&yazi_cfg).unwrap();
+        fs::write(yazi_cfg.join("theme.toml"), "# User custom theme\n").unwrap();
+
+        let nord = resolve_theme("nord");
+        apply_yazi_theme_at(&app_root, &yazi_cfg, &nord).expect("apply dark");
+        let raw_dark = fs::read_to_string(yazi_cfg.join("theme.toml")).unwrap();
+        let parsed_dark: toml::Value = toml::from_str(&raw_dark).expect("valid Yazi TOML");
+        assert!(parsed_dark.get("mgr").is_some());
+        assert!(parsed_dark.get("indicator").is_some());
+        assert!(parsed_dark.get("tabs").is_some());
+        assert!(parsed_dark.get("mode").is_some());
+        assert!(parsed_dark.get("filetype").is_some());
+        assert!(raw_dark.contains("#88c0d0"));
+        assert!(yazi_cfg.join("yazi.toml").is_file());
+
+        // White background -> light Yazi palette
+        let white_img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            32,
+            32,
+            image::Rgba([250, 250, 252, 255]),
+        ));
+        let light_theme = extract_theme_from_image(&white_img);
+        apply_yazi_theme_at(&app_root, &yazi_cfg, &light_theme).expect("apply light");
+        let raw_light = fs::read_to_string(yazi_cfg.join("theme.toml")).unwrap();
+        let _: toml::Value = toml::from_str(&raw_light).expect("valid light Yazi TOML");
+        assert!(raw_light.contains("#16181f"));
+
+        // Reset restores original custom user theme
+        reset_yazi_theme_at(&app_root, &yazi_cfg).expect("reset");
+        let restored = fs::read_to_string(yazi_cfg.join("theme.toml")).unwrap();
+        assert_eq!(restored, "# User custom theme\n");
 
         let _ = fs::remove_dir_all(&dir);
     }
