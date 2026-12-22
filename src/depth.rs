@@ -77,6 +77,15 @@ impl DepthService {
         }
     }
 
+    /// Drops uncompressed full-monitor RGBA bitmaps (~60-70 MB) once the user is done
+    /// adjusting the depth clock; subsequent requests reload fast from the PNG disk cache.
+    pub fn release_in_memory_caches(&mut self) {
+        self.wp_cache = None;
+        self.ai_saliency_cache = None;
+        self.mask_cache = None;
+        crate::win_desktop::trim_working_set();
+    }
+
     fn disk_cache_paths(&self, wp_key: &str, sw: u32, sh: u32) -> (PathBuf, PathBuf) {
         let mut h = DefaultHasher::new();
         "depth_v1".hash(&mut h);
