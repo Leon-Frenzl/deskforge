@@ -16,7 +16,7 @@ mod win_desktop;
 use crate::apps::{AppIndex, LaunchOutcome, SharedAppIndex};
 
 use crate::audio::{AudioService, SharedAudioService};
-use crate::depth::{DepthService, SharedDepthService};
+use crate::depth::{DepthMaskSnapshot, DepthMaskStore, DepthService, SharedDepthService};
 use crate::bridge::{
     IpcRequest, SharedSystemCollector, SystemCollector, WIDGET_BRIDGE_JS, execute_gpu_stats,
     execute_http_get, execute_shell_command, format_js_resolve, read_storage_map,
@@ -26,7 +26,7 @@ use crate::config::{
     AppConfig, WidgetManifest, discover_widgets, is_valid_widget_id, load_widget_manifest,
     save_widget_manifest,
 };
-use crate::media::{MediaService, SharedMediaService};
+use crate::media::{MediaService, MediaSnapshot, SharedMediaService};
 use crate::theme::{ThemePalette, all_themes, resolve_theme, theme_apply_js};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -35,7 +35,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -52,11 +53,36 @@ use wry::WebViewBuilderExtWindows;
 #[cfg(windows)]
 const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-features=SitePerProcess --disable-background-networking --disable-component-update --disable-extensions --disable-sync --js-flags=--max-old-space-size=48";
 
+fn depth_mask_store() -> &'static DepthMaskStore {
+    static STORE: OnceLock<DepthMaskStore> = OnceLock::new();
+    STORE.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
 fn serve_deskforge_protocol(
     widgets_root: &Path,
     req: wry::http::Request<Vec<u8>>,
 ) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     let path = req.uri().path();
+    if let Some(widget_id) = path.strip_prefix("/depth-mask/") {
+        if is_valid_widget_id(widget_id) {
+            if let Ok(store) = depth_mask_store().lock() {
+                if let Some(bytes) = store.get(widget_id) {
+                    return wry::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "image/png")
+                        .header("Cache-Control", "no-store")
+                        .body(std::borrow::Cow::Owned(bytes.clone()))
+                        .unwrap();
+                }
+            }
+        }
+        return wry::http::Response::builder()
+            .status(404)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(std::borrow::Cow::Borrowed(b"Mask not found".as_slice()))
+            .unwrap();
+    }
+
     let html_bytes: Option<Vec<u8>> = if path == "/spotlight/index.html" {
         Some(spotlight_ui::SPOTLIGHT_HTML.as_bytes().to_vec())
     } else if path == "/launcher/index.html" {
@@ -112,6 +138,8 @@ enum UserEvent {
     TogglePeek,
     DragEnded(isize),
     MonitorOcclusionChanged(HashMap<usize, bool>),
+    WallpaperChanged,
+    MediaChanged(MediaSnapshot),
     Quit,
     WidgetIpc {
         widget_id: String,
@@ -568,7 +596,12 @@ fn main() {
     // Shared app config, system stats, media (SMTC), audio FFT (WASAPI loopback), depth mask, and app index
     let app_config = Arc::new(Mutex::new(AppConfig::load(&app_root)));
     let sys_collector: SharedSystemCollector = Arc::new(Mutex::new(SystemCollector::new()));
-    let media_service: SharedMediaService = MediaService::start();
+    let media_service: SharedMediaService = {
+        let proxy_media = proxy.clone();
+        MediaService::start_with_notify(move |snap| {
+            let _ = proxy_media.send_event(UserEvent::MediaChanged(snap));
+        })
+    };
     let audio_service: SharedAudioService = AudioService::start();
     let depth_service: SharedDepthService = Arc::new(Mutex::new(DepthService::new(&app_root)));
     let app_index: SharedAppIndex = Arc::new(Mutex::new(AppIndex::load(&app_root)));
@@ -751,19 +784,17 @@ fn main() {
     let mut reload_nonce: u64 = 1;
     let mut monitor_occluded: HashMap<usize, bool> = HashMap::new();
 
-    // Lightweight background occlusion watcher: auto-pauses widgets & audio FFT on covered monitors
+    // Event-driven occlusion hook (SetWinEventHook) + zero-CPU wallpaper watcher (RegNotifyChangeKeyValue)
     {
         let proxy_occ = proxy.clone();
-        std::thread::spawn(move || {
-            let mut last: HashMap<usize, bool> = HashMap::new();
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(900));
-                let cur = win_desktop::monitor_occlusion_map();
-                if cur != last {
-                    last = cur.clone();
-                    let _ = proxy_occ.send_event(UserEvent::MonitorOcclusionChanged(cur));
-                }
-            }
+        win_desktop::start_occlusion_hook(move |occ| {
+            let _ = proxy_occ.send_event(UserEvent::MonitorOcclusionChanged(occ));
+        });
+    }
+    {
+        let proxy_wp = proxy.clone();
+        win_desktop::start_wallpaper_watcher(move || {
+            let _ = proxy_wp.send_event(UserEvent::WallpaperChanged);
         });
     }
 
@@ -814,6 +845,7 @@ fn main() {
                             v = if visible { "true" } else { "false" }
                         );
                         let _ = w.webview.evaluate_script(&js);
+                        let _ = w.webview.set_visible(visible);
                     }
                 }
                 monitor_occluded = next_occ;
@@ -828,6 +860,67 @@ fn main() {
                     })
                     .unwrap_or(false);
                 audio_service.set_paused(!media_visible);
+            }
+            Event::UserEvent(UserEvent::WallpaperChanged) => {
+                let theme_id = app_config.lock().unwrap().theme.clone();
+                let palette = resolve_theme(&theme_id);
+                theme::sync_chrome_theme(&app_root, &palette);
+                #[cfg(windows)]
+                win_desktop::set_glass_blur_tone(
+                    spotlight_window.hwnd(),
+                    theme::is_light_palette(&palette),
+                );
+                let _ = spotlight_webview.evaluate_script(&theme_apply_js(&palette));
+                let mut wp_cache: HashMap<usize, Option<image::RgbaImage>> = HashMap::new();
+                for (wid, w) in active_widgets.iter() {
+                    let pos = w
+                        .window
+                        .outer_position()
+                        .unwrap_or(PhysicalPosition::new(w.manifest.x, w.manifest.y));
+                    let size = w.window.inner_size();
+                    #[cfg(windows)]
+                    let mon = win_desktop::monitor_for_hwnd(w.hwnd);
+                    #[cfg(not(windows))]
+                    let mon = win_desktop::monitor_for_rect(
+                        pos.x,
+                        pos.y,
+                        size.width.max(1),
+                        size.height.max(1),
+                    );
+                    let eff = resolve_widget_palette(
+                        &palette,
+                        wid,
+                        pos.x,
+                        pos.y,
+                        size.width.max(w.manifest.width),
+                        size.height.max(w.manifest.height),
+                        &mon,
+                        &mut wp_cache,
+                    );
+                    let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
+                    if wid == "clock-glass" {
+                        let _ = w.webview.evaluate_script(
+                            "window.dispatchEvent(new CustomEvent('deskforge:wallpaper-changed'));",
+                        );
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::MediaChanged(snap)) => {
+                if let Some(w) = active_widgets.get("media-visualizer") {
+                    #[cfg(windows)]
+                    let mon_idx = win_desktop::monitor_for_hwnd(w.hwnd).index;
+                    #[cfg(not(windows))]
+                    let mon_idx = w.manifest.monitor.unwrap_or(0);
+                    if !*monitor_occluded.get(&mon_idx).unwrap_or(&false) {
+                        if let Ok(encoded) = serde_json::to_string(&snap) {
+                            let push = format!(
+                                "window.dispatchEvent(new CustomEvent('deskforge:media', {{ detail: {} }}));",
+                                encoded
+                            );
+                            let _ = w.webview.evaluate_script(&push);
+                        }
+                    }
+                }
             }
             Event::UserEvent(UserEvent::ToggleTaskbar) => {
                 let new_hidden = {
@@ -1183,7 +1276,8 @@ fn main() {
                         let wid = widget_id.clone();
                         let req_id = req.id;
                         std::thread::spawn(move || {
-                            let res = svc.lock().unwrap().get_mask_crop(
+                            static MASK_NONCE: AtomicU64 = AtomicU64::new(1);
+                            let res = svc.lock().unwrap().get_mask_crop_png(
                                 &dir,
                                 pos.x,
                                 pos.y,
@@ -1194,7 +1288,24 @@ fn main() {
                                 sensitivity,
                             );
                             let (ok, payload) = match res {
-                                Ok(snap) => (true, serde_json::to_value(snap).unwrap_or(Value::Null)),
+                                Ok((png_bytes, source, cw, ch)) => {
+                                    if let Ok(mut store) = depth_mask_store().lock() {
+                                        store.insert(wid.clone(), png_bytes);
+                                    }
+                                    let nonce = MASK_NONCE.fetch_add(1, Ordering::Relaxed);
+                                    let snap = DepthMaskSnapshot {
+                                        mask_url: deskforge_url(&format!(
+                                            "/depth-mask/{}?v={}",
+                                            wid, nonce
+                                        )),
+                                        source,
+                                        x: pos.x,
+                                        y: pos.y,
+                                        width: cw,
+                                        height: ch,
+                                    };
+                                    (true, serde_json::to_value(snap).unwrap_or(Value::Null))
+                                }
                                 Err(e) => (false, json!(e)),
                             };
                             let _ = proxy_bg.send_event(UserEvent::WidgetReply {

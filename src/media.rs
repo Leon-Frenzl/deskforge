@@ -30,7 +30,10 @@ pub struct MediaService {
 pub type SharedMediaService = Arc<MediaService>;
 
 impl MediaService {
-    pub fn start() -> SharedMediaService {
+    pub fn start_with_notify<F>(on_change: F) -> SharedMediaService
+    where
+        F: Fn(MediaSnapshot) + Send + Sync + 'static,
+    {
         let latest = Arc::new(Mutex::new(MediaSnapshot::default()));
         let (cmd_tx, cmd_rx) = mpsc::channel::<MediaCommand>();
 
@@ -38,12 +41,12 @@ impl MediaService {
         {
             let latest_bg = latest.clone();
             std::thread::spawn(move || {
-                run_smtc_loop(latest_bg, cmd_rx);
+                run_smtc_loop(latest_bg, cmd_rx, on_change);
             });
         }
         #[cfg(not(windows))]
         {
-            let _ = cmd_rx;
+            let _ = (cmd_rx, on_change);
         }
 
         Arc::new(Self { latest, cmd_tx })
@@ -177,7 +180,13 @@ fn execute_media_command(
 }
 
 #[cfg(windows)]
-fn run_smtc_loop(latest: Arc<Mutex<MediaSnapshot>>, cmd_rx: mpsc::Receiver<MediaCommand>) {
+fn run_smtc_loop<F>(
+    latest: Arc<Mutex<MediaSnapshot>>,
+    cmd_rx: mpsc::Receiver<MediaCommand>,
+    on_change: F,
+) where
+    F: Fn(MediaSnapshot) + Send + Sync + 'static,
+{
     use base64::Engine;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
     use windows::Media::Control::{
@@ -198,6 +207,9 @@ fn run_smtc_loop(latest: Arc<Mutex<MediaSnapshot>>, cmd_rx: mpsc::Receiver<Media
     let mut last_track_key = String::new();
     let mut last_raw_pos = 0.0f64;
     let mut last_pos_instant = Instant::now();
+    let mut last_pushed_sig = String::new();
+    let mut last_pushed_pos = 0.0f64;
+    let mut last_pushed_at = Instant::now();
 
     loop {
         if manager.is_none() {
@@ -368,11 +380,37 @@ fn run_smtc_loop(latest: Arc<Mutex<MediaSnapshot>>, cmd_rx: mpsc::Receiver<Media
             MediaSnapshot::default()
         };
 
+        let is_playing = snap.status == "Playing";
+        let sig = format!(
+            "{}|{}|{}|{}|{}|{}",
+            snap.has_session,
+            snap.status,
+            snap.title,
+            snap.artist,
+            snap.album,
+            snap.thumbnail_data_url.as_ref().map(|s| s.len()).unwrap_or(0)
+        );
+        let expected_pos = if is_playing {
+            last_pushed_pos + last_pushed_at.elapsed().as_secs_f64()
+        } else {
+            last_pushed_pos
+        };
+        let pos_jumped = (snap.position_secs - expected_pos).abs() > 2.5;
+        let changed = sig != last_pushed_sig || pos_jumped;
+
         if let Ok(mut guard) = latest.lock() {
-            *guard = snap;
+            *guard = snap.clone();
         }
 
-        if let Ok(cmd) = cmd_rx.recv_timeout(Duration::from_millis(500)) {
+        if changed {
+            last_pushed_sig = sig;
+            last_pushed_pos = snap.position_secs;
+            last_pushed_at = Instant::now();
+            on_change(snap);
+        }
+
+        let wait_ms = if is_playing { 600 } else { 1500 };
+        if let Ok(cmd) = cmd_rx.recv_timeout(Duration::from_millis(wait_ms)) {
             execute_media_command(&manager, cmd);
         }
     }

@@ -240,34 +240,42 @@
         : '—';
     }
 
+    function applyMedia(m) {
+      if (!m || typeof m !== 'object') return;
+      mediaState = { ...m, fetchedAt: performance.now() };
+      const isPlaying = m.status === 'Playing';
+      document.getElementById('title').textContent = m.has_session ? (m.title || 'Unbekannter Titel') : 'Stille';
+      document.getElementById('artist').textContent = m.has_session
+        ? ([m.artist, m.album].filter(Boolean).join(' · ') || 'Wiedergabe')
+        : 'Kein Medium aktiv';
+
+      document.getElementById('playIcon').innerHTML = isPlaying
+        ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
+        : '<path d="M8 5v14l11-7z"/>';
+
+      renderProgress();
+
+      const img = document.getElementById('cover');
+      const fb = document.getElementById('artFallback');
+      if (m.thumbnail_data_url) {
+        if (img.src !== m.thumbnail_data_url) img.src = m.thumbnail_data_url;
+        img.classList.add('visible');
+        fb.style.display = 'none';
+      } else {
+        img.classList.remove('visible');
+        fb.style.display = 'block';
+      }
+    }
+
     async function pollMedia() {
       try {
-        const m = await window.deskforge.getMedia();
-        mediaState = { ...m, fetchedAt: performance.now() };
-        const isPlaying = m.status === 'Playing';
-        document.getElementById('title').textContent = m.has_session ? (m.title || 'Unbekannter Titel') : 'Stille';
-        document.getElementById('artist').textContent = m.has_session
-          ? ([m.artist, m.album].filter(Boolean).join(' · ') || 'Wiedergabe')
-          : 'Kein Medium aktiv';
-
-        document.getElementById('playIcon').innerHTML = isPlaying
-          ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
-          : '<path d="M8 5v14l11-7z"/>';
-
-        renderProgress();
-
-        const img = document.getElementById('cover');
-        const fb = document.getElementById('artFallback');
-        if (m.thumbnail_data_url) {
-          if (img.src !== m.thumbnail_data_url) img.src = m.thumbnail_data_url;
-          img.classList.add('visible');
-          fb.style.display = 'none';
-        } else {
-          img.classList.remove('visible');
-          fb.style.display = 'block';
-        }
+        applyMedia(await window.deskforge.getMedia());
       } catch (e) {}
     }
+
+    window.addEventListener('deskforge:media', (e) => {
+      if (isVisible && e.detail) applyMedia(e.detail);
+    });
 
     let isVisible = true;
     let rafHandle = null;
@@ -387,7 +395,6 @@
     drawIdleBars();
     pollMedia();
     pollAudio();
-    setInterval(() => { if (isVisible) pollMedia(); }, 1500);
     setInterval(() => { if (isVisible && mediaState.status === 'Playing') renderProgress(); }, 500);
   </script>
 </body>
