@@ -376,6 +376,23 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
         <div class="group-title">Globales Desktop-Theme (live für alle Widgets)</div>
         <div id="themeGrid" class="theme-grid"></div>
 
+        <div class="group-title">Wallpaper-Profile (lokal in <code>profiles/</code>)</div>
+        <div class="grid-row" style="margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
+          <div style="min-width: 220px; flex: 1;">
+            <div style="font-weight:600; font-size:12.5px;">Setup an aktuelles Wallpaper knüpfen</div>
+            <div class="hint" id="wpProfileHint">Speichert Theme, Font, alle Widget-Positionen &amp; Einstellungen lokal für dieses Wallpaper.</div>
+          </div>
+          <div class="seg" id="autoProfileSeg">
+            <button data-auto="true" onclick="setAutoProfiles(true)">Auto-Laden: An</button>
+            <button data-auto="false" onclick="setAutoProfiles(false)">Aus</button>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <input id="wpProfileName" type="text" placeholder="Profilname (z. B. White Oni, Orange Sunset…)" style="flex:1;background:rgba(0,0,0,0.38);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;font-family:inherit;outline:none;" />
+          <button class="btn primary" onclick="saveWpProfile()">Für dieses Wallpaper speichern</button>
+        </div>
+        <div id="wpProfileList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;"></div>
+
         <div class="group-title">1-Klick Layout-Presets</div>
         <div id="layoutGrid" class="layout-grid"></div>
 
@@ -400,6 +417,21 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
             <button data-grid="0" onclick="setGrid(0)">Aus</button>
             <button data-grid="16" onclick="setGrid(16)">16 px</button>
             <button data-grid="24" onclick="setGrid(24)">24 px</button>
+          </div>
+        </div>
+
+        <div class="group-title">Edit-Modus &amp; Schutz vor versehentlichem Verschieben</div>
+        <div class="grid-row" style="margin-bottom: 14px; gap: 10px;">
+          <div>
+            <div style="font-weight:600; font-size:12.5px;">Globaler Edit-Modus (<code>Ctrl+Alt+E</code>)</div>
+            <div class="hint">Zeigt gestrichelte Rahmen &amp; magnetisches Einrasten an Nachbar-Widgets.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn sm" id="btnEditMode" onclick="toggleEditMode()">Edit-Modus: Aus</button>
+            <div class="seg" id="lockOutsideSeg">
+              <button data-locked="false" onclick="setLockOutsideEdit(false)">Frei</button>
+              <button data-locked="true" onclick="setLockOutsideEdit(true)">Nur im Edit</button>
+            </div>
           </div>
         </div>
 
@@ -581,9 +613,64 @@ async function loadDesign() {
     </button>
   `).join('');
 
+  document.querySelectorAll('#autoProfileSeg button').forEach(b => {
+    b.classList.toggle('active', (b.dataset.auto === 'true') === (state.auto_wallpaper_profiles !== false));
+  });
+
+  const curWp = state.current_wallpaper_id || '';
+  const profs = Array.isArray(state.wallpaper_profiles) ? state.wallpaper_profiles : [];
+  const activeProf = profs.find(p => p.wallpaper_id === curWp);
+  const wpHint = document.getElementById('wpProfileHint');
+  if (wpHint) {
+    if (activeProf) {
+      wpHint.innerHTML = `Aktives Wallpaper (<code>${escapeHtml(curWp.slice(0, 8))}</code>) verknüpft mit <b>${escapeHtml(activeProf.label)}</b>.`;
+    } else if (curWp) {
+      wpHint.innerHTML = `Aktives Wallpaper (<code>${escapeHtml(curWp.slice(0, 8))}</code>) hat noch kein gespeichertes Profil.`;
+    }
+  }
+  const wpInput = document.getElementById('wpProfileName');
+  if (wpInput && activeProf && !wpInput.value) {
+    wpInput.placeholder = `Überschreiben: ${activeProf.label}`;
+  }
+  const wpList = document.getElementById('wpProfileList');
+  if (wpList) {
+    if (!profs.length) {
+      wpList.innerHTML = '<div class="hint">Noch keine Wallpaper-Profile gespeichert.</div>';
+    } else {
+      wpList.innerHTML = profs.map(p => {
+        const isCur = p.wallpaper_id === curWp;
+        const thumb = p.thumbnail_data_url
+          ? `<img src="${p.thumbnail_data_url}" style="width:52px;height:30px;object-fit:cover;border-radius:5px;border:1px solid var(--border);flex-shrink:0;" alt="" />`
+          : '';
+        return `<div class="grid-row" style="padding:8px 10px;gap:10px;${isCur ? 'border-color:rgba(91,140,255,0.55);' : ''}">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            ${thumb}
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:12px;">${escapeHtml(p.label)} ${isCur ? '<span style="color:var(--accent-2);font-size:10px;margin-left:6px;">● AKTIV</span>' : ''}</div>
+              <div class="hint">ID <code>${escapeHtml(p.wallpaper_id.slice(0, 8))}</code> · Theme: ${escapeHtml(p.theme)} · ${p.enabled_count}/${p.widget_count} Widgets</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn sm" onclick='applyWpProfile(${JSON.stringify(p.wallpaper_id)})'>${p.has_wallpaper ? 'Wechseln' : 'Anwenden'}</button>
+            <button class="btn sm danger" onclick='deleteWpProfile(${JSON.stringify(p.wallpaper_id)}, ${JSON.stringify(p.label)})'>Löschen</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+
   document.querySelectorAll('#gridSeg button').forEach(b => {
     b.classList.toggle('active', Number(b.dataset.grid) === Number(state.grid_snap));
   });
+
+  document.querySelectorAll('#lockOutsideSeg button').forEach(b => {
+    b.classList.toggle('active', (b.dataset.locked === 'true') === !!state.lock_outside_edit);
+  });
+  const btnEdit = document.getElementById('btnEditMode');
+  if (btnEdit) {
+    btnEdit.textContent = state.edit_mode ? 'Edit-Modus: AN' : 'Edit-Modus: Aus';
+    btnEdit.classList.toggle('primary', !!state.edit_mode);
+  }
 
   document.querySelectorAll('#taskbarSeg button').forEach(b => {
     b.classList.toggle('active', (b.dataset.hidden === 'true') === !!state.hide_taskbar);
@@ -640,6 +727,54 @@ async function setFontFamily(font) {
   await call('setFontFamily', { font });
   await loadDesign();
   flashDesign(font ? `Nerd Font „${font}“ live auf alle Widgets angewendet.` : 'Widget-Standard-Schriften wiederhergestellt.');
+}
+
+async function setAutoProfiles(enabled) {
+  await call('setAutoWallpaperProfiles', { enabled });
+  await loadDesign();
+  flashDesign(enabled ? 'Wallpaper-Profile werden beim Wallpaper-Wechsel automatisch geladen.' : 'Automatisches Laden von Wallpaper-Profilen deaktiviert.');
+}
+
+async function saveWpProfile() {
+  const input = document.getElementById('wpProfileName');
+  const label = input ? input.value.trim() : '';
+  try {
+    const res = await call('saveWallpaperProfile', { label });
+    if (input) input.value = '';
+    await loadDesign();
+    flashDesign(`Profil „${res.label}“ (${res.widget_count} Widgets) lokal mit dem aktuellen Wallpaper verknüpft.`);
+  } catch (e) {
+    flashDesign(`Fehler: ${e.message || e}`);
+  }
+}
+
+async function applyWpProfile(id) {
+  try {
+    const res = await call('applyWallpaperProfile', { id });
+    await loadDesign();
+    await refreshWidgets();
+    flashDesign(`Profil „${res.label}“ angewendet.`);
+  } catch (e) {
+    flashDesign(`Fehler: ${e.message || e}`);
+  }
+}
+
+async function deleteWpProfile(id, label) {
+  await call('deleteWallpaperProfile', { id });
+  await loadDesign();
+  flashDesign(`Profil „${label}“ gelöscht.`);
+}
+
+async function toggleEditMode() {
+  const active = await call('toggleEditMode');
+  await loadDesign();
+  flashDesign(active ? 'Edit-Modus aktiv — alle Widgets sind verschiebbar (Ctrl+Alt+E zum Beenden).' : 'Edit-Modus beendet.');
+}
+
+async function setLockOutsideEdit(locked) {
+  await call('setLockOutsideEdit', { locked });
+  await loadDesign();
+  flashDesign(locked ? 'Widgets sind außerhalb des Edit-Modus gegen versehentliches Verschieben gesperrt.' : 'Widgets können wieder frei verschoben werden.');
 }
 
 async function refreshWidgets() {
@@ -841,7 +976,7 @@ async function openUpdateUrl() {
     b.disabled = true;
     b.textContent = 'Lädt Update…';
     try {
-      await call('installUpdate', { asset_url: latestUpdate.asset_url, tag: latestUpdate.tag });
+      await call('installUpdate', { asset_url: latestUpdate.asset_url, tag: latestUpdate.tag, sha256: latestUpdate.asset_sha256 || '' });
       b.textContent = 'Startet neu…';
     } catch (e) {
       b.disabled = false;

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="/sdk/base.css" />
+<style>
+  :root {
+    --df-fg: #f4f6fa;
+    --df-fg-muted: rgba(244, 246, 250, 0.58);
+    --df-accent: #e2e8f0;
+    --df-line: rgba(255, 255, 255, 0.16);
+    --df-shadow: rgba(0, 0, 0, 0.45);
+  }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden; user-select: none;
+    color: var(--df-fg);
+    font-family: var(--df-font, "Space Mono", "JetBrains Mono", Consolas, monospace);
+    text-shadow: 0 1px 6px var(--df-shadow);
+  }
+  .pill {
+    width: 100%; height: 100%; padding: 0 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--df-line);
+  }
+  .left {
+    display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;
+  }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--df-accent); flex-shrink: 0;
+  }
+  .app {
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .cnt {
+    font-size: 9.5px; color: var(--df-fg-muted); flex-shrink: 0;
+  }
+  .right {
+    display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+  }
+  .act {
+    background: transparent; border: 1px solid var(--df-line);
+    color: var(--df-fg-muted); border-radius: 5px;
+    padding: 2px 7px; font: 700 9px/1.4 inherit; letter-spacing: 0.7px;
+    text-transform: uppercase; cursor: pointer;
+    transition: color 0.14s ease, border-color 0.14s ease;
+  }
+  .act:hover, .act.on {
+    color: var(--df-accent); border-color: var(--df-accent);
+  }
+  .time {
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px;
+    margin-left: 4px;
+  }
+</style>
+</head>
+<body>
+  <div class="pill" data-deskforge-drag>
+    <div class="left">
+      <span class="dot"></span>
+      <span class="app" id="appLbl">Desktop</span>
+      <span class="cnt" id="cntLbl"></span>
+    </div>
+    <div class="right">
+      <button class="act" onclick="act('spotlight')" title="App-Launcher &amp; Fenster (Win)">Apps</button>
+      <button class="act" onclick="act('peek')" title="Desktop-Peek (Alt+D)">Peek</button>
+      <button class="act" id="btnEdit" onclick="act('edit')" title="Edit-Modus (Ctrl+Alt+E)">Edit</button>
+      <span class="time" id="timeLbl">--:--</span>
+    </div>
+  </div>
+  <script>
+    function act(name) {
+      window.deskforge && window.deskforge.triggerAction(name).catch(() => {});
+    }
+    function tickTime() {
+      const d = new Date();
+      document.getElementById('timeLbl').textContent =
+        String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+    async function pollWin() {
+      if (window.deskforge && !window.deskforge.isVisible()) return;
+      try {
+        const w = await window.deskforge.getActiveWindow();
+        if (!w) return;
+        const label = w.process ? `${w.process} — ${w.title}` : (w.title || 'Desktop');
+        document.getElementById('appLbl').textContent = label.slice(0, 42);
+        document.getElementById('cntLbl').textContent = w.open_windows > 0 ? `[${w.open_windows}]` : '';
+        document.getElementById('btnEdit').classList.toggle('on', !!w.edit_mode);
+      } catch {}
+    }
+    tickTime();
+    pollWin();
+    setInterval(tickTime, 1000);
+    setInterval(pollWin, 1200);
+  </script>
+</body>
+</html>

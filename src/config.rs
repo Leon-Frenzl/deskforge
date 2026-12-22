@@ -90,6 +90,12 @@ pub struct AppConfig {
     /// Optional global font family (e.g. "JetBrainsMono NF") applied uniformly to all widgets
     #[serde(default)]
     pub font_family: String,
+    /// Automatically load saved local wallpaper profiles when the Windows wallpaper changes
+    #[serde(default = "default_true")]
+    pub auto_wallpaper_profiles: bool,
+    /// When true, widgets can only be dragged while Global Edit Mode (Ctrl+Alt+E) is active
+    #[serde(default)]
+    pub lock_outside_edit: bool,
 }
 
 fn default_theme_id() -> String {
@@ -106,6 +112,8 @@ impl Default for AppConfig {
             grid_snap: default_grid_snap(),
             hide_taskbar: false,
             font_family: String::new(),
+            auto_wallpaper_profiles: true,
+            lock_outside_edit: false,
         }
     }
 }

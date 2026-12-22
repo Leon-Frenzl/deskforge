@@ -441,10 +441,12 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     <svg class="prompt-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="11" cy="11" r="7.5"/><line x1="20.5" y1="20.5" x2="16.4" y2="16.4"/>
     </svg>
-    <input id="query" type="text" placeholder="App, Rechnung (24*12), URL oder g Suche…" autocomplete="off" spellcheck="false" />
+    <input id="query" type="text" placeholder="App, Fenster (w), Clip (cb), Wallpaper (wp), Rechnung…" autocomplete="off" spellcheck="false" />
     <div class="filter-pills">
       <button class="fpill active" data-filter="all" onclick="setFilter('all')">All</button>
+      <button class="fpill" data-filter="window" onclick="setFilter('window')">Win</button>
       <button class="fpill" data-filter="app" onclick="setFilter('app')">Apps</button>
+      <button class="fpill" data-filter="clip" onclick="setFilter('clip')">Clip</button>
       <button class="fpill" data-filter="power" onclick="setFilter('power')">Sys</button>
     </div>
   </div>
@@ -483,6 +485,9 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
 let nextId = 1;
 const pending = new Map();
 let allItems = [];
+let openWindows = [];
+let clipItems = [];
+let wpProfiles = [];
 let renderList = []; // flat selectable items
 let renderRows = []; // mix of { type: 'section', label } and { type: 'item', item, idx }
 let selectedIdx = 0;
@@ -664,6 +669,15 @@ function iconMarkup(item) {
   if (item.kind === 'web') {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
   }
+  if (item.kind === 'window') {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/></svg>';
+  }
+  if (item.kind === 'clip') {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>';
+  }
+  if (item.kind === 'wallpaper') {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
+  }
   switch (item.id) {
     case 'sys:shutdown':
       return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>';
@@ -731,7 +745,45 @@ function updateResults() {
   renderList = [];
   renderRows = [];
 
+  const pushSection = (label, list) => {
+    if (!list.length) return;
+    renderRows.push({ type: 'section', label });
+    for (const item of list) {
+      renderRows.push({ type: 'item', item, idx: renderList.length });
+      renderList.push(item);
+    }
+  };
+
+  // Explicit prefix shortcuts: w <q> (Windows), cb <q> (Clipboard), wp <q> (Wallpaper Profiles)
+  if (activeFilter === 'window' || q === 'w' || q.startsWith('w ')) {
+    const sub = q.startsWith('w ') ? q.slice(2).trim() : (q === 'w' ? '' : q);
+    const list = openWindows.filter(w => !sub || w.name.toLowerCase().includes(sub) || w.keywords.toLowerCase().includes(sub));
+    pushSection('Offene Fenster', list.slice(0, 24));
+    selectedIdx = Math.min(selectedIdx, Math.max(0, renderList.length - 1));
+    render();
+    return;
+  }
+  if (activeFilter === 'clip' || q === 'cb' || q.startsWith('cb ')) {
+    const sub = q.startsWith('cb ') ? q.slice(3).trim() : (q === 'cb' ? '' : q);
+    const list = clipItems.filter(c => !sub || c.name.toLowerCase().includes(sub) || (c.clipText || '').toLowerCase().includes(sub));
+    pushSection('Zwischenablage (In-Memory)', list.slice(0, 24));
+    selectedIdx = Math.min(selectedIdx, Math.max(0, renderList.length - 1));
+    render();
+    return;
+  }
+  if (q === 'wp' || q.startsWith('wp ')) {
+    const sub = q.startsWith('wp ') ? q.slice(3).trim() : '';
+    const list = wpProfiles.filter(p => !sub || p.name.toLowerCase().includes(sub) || p.subtitle.toLowerCase().includes(sub));
+    pushSection('Wallpaper-Profile', list.slice(0, 20));
+    selectedIdx = Math.min(selectedIdx, Math.max(0, renderList.length - 1));
+    render();
+    return;
+  }
+
   if (!q) {
+    if (activeFilter === 'all' && openWindows.length) {
+      pushSection('Offene Fenster', openWindows.slice(0, 4));
+    }
     // Curated view when query is empty (no Administrative Tools spam)
     const pool = allItems.filter(item => {
       if (activeFilter === 'app' && item.kind !== 'app') return false;
@@ -742,34 +794,16 @@ function updateResults() {
 
     const recent = pool.filter(i => (i.uses || 0) > 0).slice(0, 6);
     const recentIds = new Set(recent.map(i => i.id));
-    if (recent.length) {
-      renderRows.push({ type: 'section', label: 'Zuletzt genutzt' });
-      for (const item of recent) {
-        renderRows.push({ type: 'item', item, idx: renderList.length });
-        renderList.push(item);
-      }
-    }
+    pushSection('Zuletzt genutzt', recent);
 
     if (activeFilter !== 'app') {
       const quickSys = pool.filter(i => i.kind !== 'app' && !recentIds.has(i.id));
-      if (quickSys.length) {
-        renderRows.push({ type: 'section', label: activeFilter === 'power' ? 'Power & System' : 'Quick Actions' });
-        for (const item of quickSys.slice(0, activeFilter === 'power' ? 12 : 5)) {
-          renderRows.push({ type: 'item', item, idx: renderList.length });
-          renderList.push(item);
-        }
-      }
+      pushSection(activeFilter === 'power' ? 'Power & System' : 'Quick Actions', quickSys.slice(0, activeFilter === 'power' ? 12 : 5));
     }
 
     if (activeFilter !== 'power') {
       const apps = pool.filter(i => i.kind === 'app' && !recentIds.has(i.id));
-      if (apps.length) {
-        renderRows.push({ type: 'section', label: 'Apps' });
-        for (const item of apps.slice(0, 20)) {
-          renderRows.push({ type: 'item', item, idx: renderList.length });
-          renderList.push(item);
-        }
-      }
+      pushSection('Apps', apps.slice(0, 20));
     }
   } else {
     const smart = buildSmartItems(raw);
@@ -779,11 +813,14 @@ function updateResults() {
     }
 
     const scored = [];
-    for (const item of allItems) {
+    const searchPool = activeFilter === 'all'
+      ? [...openWindows, ...wpProfiles, ...allItems]
+      : allItems;
+    for (const item of searchPool) {
       if (activeFilter === 'app' && item.kind !== 'app') continue;
       if (activeFilter === 'power' && item.kind === 'app') continue;
       const sc = scoreEntry(item, q);
-      if (sc > 0) scored.push({ item, sc });
+      if (sc > 0) scored.push({ item, sc: sc + (item.kind === 'window' ? 400 : 0) });
     }
     scored.sort((a, b) => b.sc - a.sc || a.item.name.localeCompare(b.item.name));
     for (const { item } of scored.slice(0, 28)) {
@@ -815,9 +852,11 @@ function render() {
       : item.subtitle;
     const tag = confirmId === item.id
       ? 'CONFIRM'
-      : (item.kind === 'calc' ? '↵ COPY'
+      : (item.kind === 'calc' || item.kind === 'clip' ? '↵ COPY'
         : (item.kind === 'web' ? '↵ WEB'
-          : (i === selectedIdx ? '↵ OPEN' : (item.kind === 'power' ? 'PWR' : (item.kind === 'system' ? 'SYS' : 'APP')))));
+          : (item.kind === 'window' ? '↵ FOCUS'
+            : (item.kind === 'wallpaper' ? '↵ SWITCH'
+              : (i === selectedIdx ? '↵ OPEN' : (item.kind === 'power' ? 'PWR' : (item.kind === 'system' ? 'SYS' : 'APP')))))));
     const titleHtml = (item.kind === 'calc' || item.kind === 'web')
       ? escapeHtml(item.name)
       : highlightName(item.name, q);
@@ -875,6 +914,20 @@ function flashHint(text) {
 
 async function triggerEntry(item) {
   if (!item) return;
+  if (item.kind === 'window' && item.hwnd) {
+    await call('focusWindow', { hwnd: item.hwnd }).catch(() => {});
+    return;
+  }
+  if (item.kind === 'clip' && item.clipText !== undefined) {
+    await call('copyClipboard', { text: item.clipText }).catch(() => {});
+    flashHint('IN ZWISCHENABLAGE KOPIERT');
+    setTimeout(() => call('hideSpotlight').catch(() => {}), 220);
+    return;
+  }
+  if (item.kind === 'wallpaper' && item.wallpaperId) {
+    await call('switchWallpaperProfile', { id: item.wallpaperId }).catch(() => {});
+    return;
+  }
   if (item.kind === 'calc' && item.calcValue !== undefined) {
     try { await navigator.clipboard.writeText(item.calcValue); } catch {}
     flashHint('KOPIERT: ' + item.calcValue);
@@ -971,7 +1024,7 @@ document.addEventListener('keydown', (e) => {
     triggerEntry(renderList[selectedIdx]);
   } else if (e.key === 'Tab') {
     e.preventDefault();
-    const order = ['all', 'app', 'power'];
+    const order = ['all', 'window', 'app', 'clip', 'power'];
     const next = order[(order.indexOf(activeFilter) + 1) % order.length];
     setFilter(next);
   }
@@ -992,10 +1045,47 @@ window.openSpotlight = async () => {
   try {
     const data = await call('listApps');
     allItems = Array.isArray(data.items) ? data.items : [];
+    openWindows = Array.isArray(data.windows)
+      ? data.windows.map(w => ({
+          id: 'win:' + w.hwnd,
+          name: w.title,
+          subtitle: (w.process ? w.process.toUpperCase() : 'FENSTER') + (w.minimized ? ' · MINIMIERT' : ' · OFFEN'),
+          kind: 'window',
+          keywords: (w.process || '') + ' fenster window ' + w.title,
+          hwnd: w.hwnd,
+          uses: 0,
+        }))
+      : [];
+    clipItems = Array.isArray(data.clipboard)
+      ? data.clipboard.map(c => ({
+          id: 'clip:' + c.id,
+          name: c.preview,
+          subtitle: `${c.chars} Zeichen · Zwischenablage`,
+          kind: 'clip',
+          keywords: 'clip clipboard ' + c.preview,
+          clipText: c.text,
+          uses: 0,
+        }))
+      : [];
+    wpProfiles = Array.isArray(data.profiles)
+      ? data.profiles.map(p => ({
+          id: 'wp:' + p.wallpaper_id,
+          name: p.label,
+          subtitle: `Wallpaper-Profil · ${p.enabled_count}/${p.widget_count} Widgets · ${p.theme}`,
+          kind: 'wallpaper',
+          keywords: 'wp wallpaper profil ' + p.label + ' ' + p.theme,
+          wallpaperId: p.wallpaper_id,
+          icon_data_url: p.thumbnail_data_url || null,
+          uses: 0,
+        }))
+      : [];
     taskbarHidden = !!data.hide_taskbar;
     updateTaskbarBtn();
   } catch (e) {
     allItems = [];
+    openWindows = [];
+    clipItems = [];
+    wpProfiles = [];
   }
   updateResults();
   setTimeout(() => { input.focus(); input.select(); }, 20);
