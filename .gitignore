@@ -1,6 +1,7 @@
 /target
 /config.local.toml
 /profiles
+/backups
 /models
 /dist
 /icon_cache
@@ -9,5 +10,6 @@
 widgets/*/data.json
 chrome-newtab/wallpaper.jpg
 chrome-newtab/wallpaper.sixel
+chrome-newtab/.wallpaper.src
 deskforge.exe.WebView2/
 .env

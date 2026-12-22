@@ -435,20 +435,20 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </div>
         </div>
 
-        <div class="group-title">Browser-Theme-Sync (Alle Browser)</div>
+        <div class="group-title">System-Wide Theme-Sync (Einzeln schaltbar &amp; 1-Klick-Reset)</div>
         <div class="grid-row" style="margin-bottom: 14px; flex-direction: column; align-items: stretch; gap: 10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
             <div>
-              <div style="font-weight:600; font-size:12.5px;">Standardisierter Multi-Browser-Sync</div>
-              <div class="hint">Passt Chrome/Edge/Brave (Theme-Policy), Firefox/Zen (<code>userChrome.css</code>) &amp; die Live-Startseite (<code>http://127.0.0.1:47321/newtab</code>) ans Wallpaper an.</div>
+              <div style="font-weight:600; font-size:12.5px;">App- &amp; System-Adapter</div>
+              <div class="hint">Passt Windows-Akzentfarbe, VS Code, Obsidian, Terminal &amp; Browser live ans Wallpaper an. Jeder Adapter ist einzeln steuer- und zurücksetzbar.</div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="btn sm" onclick="syncBrowsersNow()">Jetzt syncen</button>
+              <button class="btn sm" onclick="syncAllAppsNow()">Alle syncen</button>
               <button class="btn sm" onclick="openLiveNewTab()">Live-Startseite</button>
               <button class="btn sm" onclick="openBrowserThemeFolder()">Extension-Ordner</button>
             </div>
           </div>
-          <div id="browserSyncList" class="hint" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+          <div id="syncAdapterList" style="display:flex; flex-direction:column; gap:6px;"></div>
         </div>
 
         <div class="group-title">Windows-Taskbar & App-Launcher</div>
@@ -707,26 +707,56 @@ async function loadDesign() {
     sel.value = active;
   }
 
-  renderBrowserSync(state.browser_sync);
+  renderSyncAdapters(state.sync_adapters);
 }
 
-function renderBrowserSync(report) {
-  const box = document.getElementById('browserSyncList');
+function renderSyncAdapters(adapters) {
+  const box = document.getElementById('syncAdapterList');
   if (!box) return;
-  if (!report || !Array.isArray(report.browsers) || !report.browsers.length) {
-    box.innerHTML = '<span>Keine unterstützten Browser erkannt — nutze <code>http://127.0.0.1:47321/newtab</code> in jedem Browser.</span>';
+  if (!Array.isArray(adapters) || !adapters.length) {
+    box.innerHTML = '<span class="hint">Keine Sync-Adapter verfügbar.</span>';
     return;
   }
-  box.innerHTML = report.browsers.map(b =>
-    `<span style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:rgba(255,255,255,0.03);font-size:11px;">` +
-    `<b style="color:var(--text)">${escapeHtml(b.name)}</b> · ${escapeHtml(b.detail)}</span>`
-  ).join('');
+  box.innerHTML = adapters.map(a => {
+    const canReset = ['windows_accent', 'vscode', 'obsidian', 'browser'].includes(a.id);
+    const resetBtn = canReset
+      ? `<button class="btn sm" onclick="resetSyncAdapter('${escapeHtml(a.id)}')" title="Originalwerte wiederherstellen & Adapter pausieren">Reset</button>`
+      : '';
+    const toggleLabel = a.enabled ? 'Aktiv' : 'Aus';
+    const toggleStyle = a.enabled ? 'border-color:var(--accent);color:var(--accent);' : 'opacity:0.65;';
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,0.025);">
+      <div style="min-width:0;flex:1;">
+        <div style="font-size:12px;font-weight:600;color:var(--text);">${escapeHtml(a.name)}</div>
+        <div class="hint" style="margin:0;font-size:11px;">${escapeHtml(a.detail)}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="btn sm" style="${toggleStyle}" onclick="toggleSyncAdapter('${escapeHtml(a.id)}', ${!a.enabled})">${toggleLabel}</button>
+        ${resetBtn}
+      </div>
+    </div>`;
+  }).join('');
 }
 
-async function syncBrowsersNow() {
-  const report = await call('syncBrowsersNow');
-  renderBrowserSync(report);
-  flashDesign(`Browser-Theme gesynct (${(report.browsers || []).length} Browser erkannt · Live-Startseite aktiv).`);
+async function syncAllAppsNow() {
+  const res = await call('syncAllAppsNow');
+  renderSyncAdapters(res.adapters);
+  flashDesign('Alle aktiven System- & App-Adapter wurden live synchronisiert.');
+}
+
+async function toggleSyncAdapter(id, enabled) {
+  const res = await call('setSyncAdapter', { id, enabled });
+  renderSyncAdapters(res.adapters);
+  flashDesign(enabled ? `Adapter „${id}“ aktiviert und synchronisiert.` : `Adapter „${id}“ deaktiviert.`);
+}
+
+async function resetSyncAdapter(id) {
+  try {
+    const res = await call('resetSyncAdapter', { id });
+    renderSyncAdapters(res.adapters);
+    flashDesign(res.message || `Adapter „${id}“ zurückgesetzt.`);
+  } catch (e) {
+    flashDesign(`Reset Hinweis: ${e.message}`);
+  }
 }
 
 async function openLiveNewTab() {
