@@ -61,19 +61,47 @@ $sc.Save()
 #   JetBrainsMono Nerd Font + Windows Terminal (Acrylic + DeskForge Obsidian)
 #   + Starship Prompt + Fastfetch (live-synced with DeskForge wallpaper theme)
 # ---------------------------------------------------------------------------
-function Install-WingetPackageIfMissing {
-    param([string]$CmdName, [string]$WingetId, [string]$Label)
-    if (Get-Command $CmdName -ErrorAction SilentlyContinue) {
+function Add-UserPathDir {
+    param([string]$Dir)
+    $cur = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not $cur) { $cur = "" }
+    $parts = $cur -split ';' | Where-Object { $_ -and $_.Trim() -ne "" }
+    if ($parts -notcontains $Dir) {
+        $newPath = ($parts + @($Dir)) -join ';'
+        [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+    }
+    if (($env:Path -split ';') -notcontains $Dir) {
+        $env:Path = "$Dir;$env:Path"
+    }
+}
+
+function Install-GitHubZipBinary {
+    param([string]$CmdName, [string]$ExeName, [string]$ZipUrl, [string]$BinDir, [string]$Label)
+    if ((Get-Command $CmdName -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $BinDir $ExeName))) {
+        Add-UserPathDir $BinDir
         Write-Host "  [OK] $Label ist bereits installiert." -ForegroundColor DarkGray
         return $true
     }
-    if (-not (Get-Command "winget" -ErrorAction SilentlyContinue)) {
-        Write-Host "  [!] winget nicht gefunden - ueberspringe $Label." -ForegroundColor Yellow
+    Write-Host "  [+] Lade $Label direkt von GitHub (kein Admin/winget noetig)..." -ForegroundColor Cyan
+    $tmp = Join-Path $env:TEMP ("deskforge-tool-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+    try {
+        $zip = Join-Path $tmp "pkg.zip"
+        Invoke-WebRequest -Uri $ZipUrl -OutFile $zip -UseBasicParsing -TimeoutSec 45
+        Expand-Archive -Path $zip -DestinationPath $tmp -Force
+        $found = Get-ChildItem $tmp -Recurse -Filter $ExeName | Select-Object -First 1
+        if (-not $found) { throw "$ExeName im Archiv nicht gefunden" }
+        Copy-Item $found.FullName (Join-Path $BinDir $ExeName) -Force
+        Add-UserPathDir $BinDir
+        Write-Host "  [OK] $Label installiert nach $BinDir\$ExeName." -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Host "  [!] $Label Download fehlgeschlagen: $($_.Exception.Message)" -ForegroundColor Yellow
         return $false
+    } finally {
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Write-Host "  [+] Installiere $Label via winget ($WingetId)..." -ForegroundColor Cyan
-    & winget install --id $WingetId -e --silent --accept-source-agreements --accept-package-agreements | Out-Null
-    return ($LASTEXITCODE -eq 0)
 }
 
 function Install-JetBrainsNerdFont {
@@ -143,6 +171,13 @@ function Configure-WindowsTerminalRice {
             if (-not $d.font) { $d | Add-Member -NotePropertyName "font" -NotePropertyValue ([pscustomobject]@{}) }
             $d.font | Add-Member -NotePropertyName "face" -NotePropertyValue "JetBrainsMono Nerd Font" -Force
             $d.font | Add-Member -NotePropertyName "size" -NotePropertyValue 11 -Force
+            $json | Add-Member -NotePropertyName "useAcrylicInTabRow" -NotePropertyValue $true -Force
+
+            # Make Windows Terminal the default host for PowerShell, CMD & Git CMD
+            $startupKey = "HKCU:\Console\%%Startup"
+            if (-not (Test-Path $startupKey)) { New-Item -Path $startupKey -Force | Out-Null }
+            Set-ItemProperty -Path $startupKey -Name "DelegationConsole" -Value "{2EACA947-7F5F-4CFA-BA87-8676EEF3BEF3}"
+            Set-ItemProperty -Path $startupKey -Name "DelegationTerminal" -Value "{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}"
 
             if (-not $json.schemes) { $json | Add-Member -NotePropertyName "schemes" -NotePropertyValue @() }
             $hasDf = $false
@@ -192,10 +227,18 @@ if (-not $doRice -and -not $SkipRicePrompt.IsPresent) {
 }
 if ($doRice) {
     Write-Host "Richte DeskForge Ricing-Stack ein..." -ForegroundColor Cyan
+    $binDir = Join-Path $dst "bin"
     Install-JetBrainsNerdFont
-    $null = Install-WingetPackageIfMissing -CmdName "wt.exe" -WingetId "Microsoft.WindowsTerminal" -Label "Windows Terminal"
-    $null = Install-WingetPackageIfMissing -CmdName "starship" -WingetId "Starship.Starship" -Label "Starship Prompt"
-    $null = Install-WingetPackageIfMissing -CmdName "fastfetch" -WingetId "Fastfetch-cli.Fastfetch" -Label "Fastfetch"
+    if (-not (Get-Command "wt.exe" -ErrorAction SilentlyContinue)) {
+        if (Get-Command "winget" -ErrorAction SilentlyContinue) {
+            Write-Host "  [+] Installiere Windows Terminal via winget..." -ForegroundColor Cyan
+            & winget install --id Microsoft.WindowsTerminal -e --source winget --silent --accept-source-agreements --accept-package-agreements | Out-Null
+        }
+    } else {
+        Write-Host "  [OK] Windows Terminal ist bereits installiert." -ForegroundColor DarkGray
+    }
+    $null = Install-GitHubZipBinary -CmdName "starship" -ExeName "starship.exe" -ZipUrl "https://github.com/starship/starship/releases/latest/download/starship-x86_64-pc-windows-msvc.zip" -BinDir $binDir -Label "Starship Prompt"
+    $null = Install-GitHubZipBinary -CmdName "fastfetch" -ExeName "fastfetch.exe" -ZipUrl "https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-windows-amd64.zip" -BinDir $binDir -Label "Fastfetch"
 
     # Deploy bundled Starship & Fastfetch configs if not already customized by user
     $cfgDir = Join-Path $env:USERPROFILE ".config"
@@ -216,6 +259,14 @@ if ($doRice) {
         Copy-Item $ffSrc $ffDst -Force
         Write-Host "  [OK] Fastfetch-Config angelegt: $ffDst" -ForegroundColor Green
     }
+
+    # Allow local PowerShell profile execution for Starship prompt
+    try {
+        $pol = Get-ExecutionPolicy -Scope CurrentUser
+        if ($pol -eq "Restricted" -or $pol -eq "Undefined") {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force
+        }
+    } catch {}
 
     # Wire Starship into Windows PowerShell & PowerShell 7 profiles
     $profileTargets = @(
