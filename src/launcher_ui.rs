@@ -774,7 +774,7 @@ async function deleteWidget(id) {
 }
 
 let createSize = 'md';
-let latestUpdateUrl = '';
+let latestUpdate = null;
 
 function flashWidgetStatus(msg) {
   const el = document.getElementById('widgetStatus');
@@ -834,17 +834,33 @@ async function importWidgetPkg() {
   }
 }
 
-function openUpdateUrl() {
-  if (latestUpdateUrl) call('openUrl', { url: latestUpdateUrl }).catch(() => {});
+async function openUpdateUrl() {
+  if (!latestUpdate) return;
+  const b = document.getElementById('updateBadge');
+  if (latestUpdate.asset_url) {
+    b.disabled = true;
+    b.textContent = 'Lädt Update…';
+    try {
+      await call('installUpdate', { asset_url: latestUpdate.asset_url, tag: latestUpdate.tag });
+      b.textContent = 'Startet neu…';
+    } catch (e) {
+      b.disabled = false;
+      b.textContent = `Update ${latestUpdate.tag}`;
+      flashDesign(`Update-Fehler: ${e.message || e}`);
+    }
+  } else if (latestUpdate.url) {
+    call('openUrl', { url: latestUpdate.url }).catch(() => {});
+  }
 }
 
 async function checkUpdateOnce() {
   try {
     const u = await call('checkUpdate');
-    if (u && u.available && u.tag && u.url) {
-      latestUpdateUrl = u.url;
+    if (u && u.available && u.tag) {
+      latestUpdate = u;
       const b = document.getElementById('updateBadge');
-      b.textContent = `Update ${u.tag}`;
+      b.textContent = u.asset_url ? `Update ${u.tag} installieren` : `Update ${u.tag}`;
+      b.title = u.asset_url ? '1-Klick Auto-Update (lädt, ersetzt & startet DeskForge neu)' : 'GitHub Release öffnen';
       b.style.display = 'inline-flex';
     }
   } catch (e) {}

@@ -1783,10 +1783,11 @@ fn main() {
                         std::thread::spawn(move || {
                             let current = env!("CARGO_PKG_VERSION");
                             let payload = match widget_sdk::check_latest_github_release(current) {
-                                Some((tag, url)) => json!({
+                                Some(info) => json!({
                                     "available": true,
-                                    "tag": tag,
-                                    "url": url,
+                                    "tag": info.tag,
+                                    "url": info.html_url,
+                                    "asset_url": info.asset_url,
                                     "current": current,
                                 }),
                                 None => json!({
@@ -1799,6 +1800,33 @@ fn main() {
                                 ok: true,
                                 payload,
                             });
+                        });
+                    }
+                    "installUpdate" => {
+                        let asset_url = req.params["asset_url"].as_str().unwrap_or("").to_string();
+                        let tag = req.params["tag"].as_str().unwrap_or("").to_string();
+                        let root = app_root.clone();
+                        let proxy_bg = proxy.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            match widget_sdk::download_and_stage_update(&root, &asset_url, &tag) {
+                                Ok(()) => {
+                                    let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                        req_id,
+                                        ok: true,
+                                        payload: json!({ "installing": true }),
+                                    });
+                                    std::thread::sleep(std::time::Duration::from_millis(350));
+                                    let _ = proxy_bg.send_event(UserEvent::Quit);
+                                }
+                                Err(e) => {
+                                    let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                        req_id,
+                                        ok: false,
+                                        payload: json!(e),
+                                    });
+                                }
+                            }
                         });
                     }
                     "openUrl" => {
