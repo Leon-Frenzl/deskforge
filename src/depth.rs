@@ -1,5 +1,4 @@
 use crate::win_desktop::{MonitorRect, get_wallpaper_for_monitor};
-use base64::Engine;
 use image::imageops::FilterType;
 use image::{GenericImageView, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
 use ort::environment::Environment;
@@ -20,13 +19,15 @@ const MODEL_INPUT_SIZE: u32 = 1024;
 
 #[derive(Debug, Serialize)]
 pub struct DepthMaskSnapshot {
-    pub mask_data_url: String,
+    pub mask_url: String,
     pub source: String,
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
 }
+
+pub type DepthMaskStore = Arc<Mutex<std::collections::HashMap<String, Vec<u8>>>>;
 
 struct CachedWallpaper {
     path: PathBuf,
@@ -159,7 +160,7 @@ impl DepthService {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn get_mask_crop(
+    pub fn get_mask_crop_png(
         &mut self,
         widget_dir: &Path,
         x: i32,
@@ -169,7 +170,7 @@ impl DepthService {
         monitor: &MonitorRect,
         mode: &str,
         sensitivity: u32,
-    ) -> Result<DepthMaskSnapshot, String> {
+    ) -> Result<(Vec<u8>, String, u32, u32), String> {
         let sw = monitor.width.max(1);
         let sh = monitor.height.max(1);
         // Convert virtual desktop coordinates into monitor-local pixel coordinates
@@ -333,16 +334,8 @@ impl DepthService {
         let mut png_bytes = Vec::new();
         crop.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
             .map_err(|e| e.to_string())?;
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
 
-        Ok(DepthMaskSnapshot {
-            mask_data_url: format!("data:image/png;base64,{}", b64),
-            source,
-            x,
-            y,
-            width: cw,
-            height: ch,
-        })
+        Ok((png_bytes, source, cw, ch))
     }
 
     fn ensure_model_downloaded(&self) -> Result<PathBuf, String> {

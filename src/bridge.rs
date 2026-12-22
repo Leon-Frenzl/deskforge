@@ -102,7 +102,7 @@ pub struct IpcRequest {
     pub params: Value,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DiskSnapshot {
     pub name: String,
     pub mount: String,
@@ -129,51 +129,15 @@ pub struct SystemCollector {
     networks: Networks,
     disks: Disks,
     last_refresh: Instant,
+    last_disk_refresh: Instant,
+    cached_disks: Vec<DiskSnapshot>,
     last_net_rx_kbps: f64,
     last_net_tx_kbps: f64,
 }
 
 impl SystemCollector {
-    pub fn new() -> Self {
-        let mut sys = System::new_all();
-        sys.refresh_all();
-        let networks = Networks::new_with_refreshed_list();
-        let disks = Disks::new_with_refreshed_list();
-        Self {
-            sys,
-            networks,
-            disks,
-            last_refresh: Instant::now(),
-            last_net_rx_kbps: 0.0,
-            last_net_tx_kbps: 0.0,
-        }
-    }
-
-    pub fn snapshot(&mut self) -> SystemStatsSnapshot {
-        let elapsed = self.last_refresh.elapsed().as_secs_f64();
-        if elapsed >= 0.5 {
-            self.sys.refresh_cpu_usage();
-            self.sys.refresh_memory();
-            self.networks.refresh(true);
-            self.disks.refresh(true);
-
-            let rx_bytes: u64 = self.networks.values().map(|n| n.received()).sum();
-            let tx_bytes: u64 = self.networks.values().map(|n| n.transmitted()).sum();
-            self.last_net_rx_kbps = (rx_bytes as f64 / 1024.0) / elapsed.max(0.1);
-            self.last_net_tx_kbps = (tx_bytes as f64 / 1024.0) / elapsed.max(0.1);
-            self.last_refresh = Instant::now();
-        }
-
-        let mem_total = self.sys.total_memory() / (1024 * 1024);
-        let mem_used = self.sys.used_memory() / (1024 * 1024);
-        let mem_pct = if mem_total > 0 {
-            (mem_used as f32 / mem_total as f32) * 100.0
-        } else {
-            0.0
-        };
-
-        let disks = self
-            .disks
+    fn collect_disks(disks: &Disks) -> Vec<DiskSnapshot> {
+        disks
             .list()
             .iter()
             .map(|d| {
@@ -186,7 +150,56 @@ impl SystemCollector {
                     total_gb: (total * 10.0).round() / 10.0,
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    pub fn new() -> Self {
+        let mut sys = System::new_all();
+        sys.refresh_all();
+        let networks = Networks::new_with_refreshed_list();
+        let disks = Disks::new_with_refreshed_list();
+        let cached_disks = Self::collect_disks(&disks);
+        let now = Instant::now();
+        Self {
+            sys,
+            networks,
+            disks,
+            last_refresh: now,
+            last_disk_refresh: now,
+            cached_disks,
+            last_net_rx_kbps: 0.0,
+            last_net_tx_kbps: 0.0,
+        }
+    }
+
+    pub fn snapshot(&mut self) -> SystemStatsSnapshot {
+        let elapsed = self.last_refresh.elapsed().as_secs_f64();
+        if elapsed >= 0.5 {
+            self.sys.refresh_cpu_usage();
+            self.sys.refresh_memory();
+            self.networks.refresh(true);
+
+            let rx_bytes: u64 = self.networks.values().map(|n| n.received()).sum();
+            let tx_bytes: u64 = self.networks.values().map(|n| n.transmitted()).sum();
+            self.last_net_rx_kbps = (rx_bytes as f64 / 1024.0) / elapsed.max(0.1);
+            self.last_net_tx_kbps = (tx_bytes as f64 / 1024.0) / elapsed.max(0.1);
+            self.last_refresh = Instant::now();
+        }
+
+        // Refresh disks only every 30 seconds instead of every 1.5s to avoid storage IOCTL churn
+        if self.last_disk_refresh.elapsed() >= Duration::from_secs(30) {
+            self.disks.refresh(true);
+            self.cached_disks = Self::collect_disks(&self.disks);
+            self.last_disk_refresh = Instant::now();
+        }
+
+        let mem_total = self.sys.total_memory() / (1024 * 1024);
+        let mem_used = self.sys.used_memory() / (1024 * 1024);
+        let mem_pct = if mem_total > 0 {
+            (mem_used as f32 / mem_total as f32) * 100.0
+        } else {
+            0.0
+        };
 
         SystemStatsSnapshot {
             cpu_percent: (self.sys.global_cpu_usage() * 10.0).round() / 10.0,
@@ -198,7 +211,7 @@ impl SystemCollector {
             os_name: System::long_os_version().unwrap_or_else(|| "Windows".to_string()),
             net_rx_kbps: (self.last_net_rx_kbps * 10.0).round() / 10.0,
             net_tx_kbps: (self.last_net_tx_kbps * 10.0).round() / 10.0,
-            disks,
+            disks: self.cached_disks.clone(),
         }
     }
 }

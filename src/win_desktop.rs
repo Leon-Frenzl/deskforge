@@ -1334,3 +1334,204 @@ pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
 pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
     std::collections::HashMap::new()
 }
+
+/// Event-driven monitor occlusion watcher using Win32 `SetWinEventHook` (foreground, minimize,
+/// move/size end) with a gentle 4s fallback timer for borderless fullscreen transitions.
+/// Consumes ~0% CPU while the user stays inside an application.
+#[cfg(windows)]
+pub fn start_occlusion_hook<F>(on_change: F)
+where
+    F: Fn(std::collections::HashMap<usize, bool>) + Send + Sync + 'static,
+{
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetMessageW, KillTimer, MSG, SetTimer, TranslateMessage, WM_TIMER,
+    };
+
+    const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+    const EVENT_SYSTEM_MOVESIZEEND: u32 = 0x000B;
+    const EVENT_SYSTEM_MINIMIZESTART: u32 = 0x0016;
+    const EVENT_SYSTEM_MINIMIZEEND: u32 = 0x0017;
+    const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+    const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
+    const TIMER_DEBOUNCE: usize = 1;
+    const TIMER_FALLBACK: usize = 2;
+
+    type WinEventProc = unsafe extern "system" fn(
+        h_win_event_hook: isize,
+        event: u32,
+        hwnd: HWND,
+        id_object: i32,
+        id_child: i32,
+        id_event_thread: u32,
+        dwms_event_time: u32,
+    );
+
+    unsafe extern "system" {
+        fn SetWinEventHook(
+            event_min: u32,
+            event_max: u32,
+            hmod_win_event_proc: isize,
+            pfn_win_event_proc: WinEventProc,
+            id_process: u32,
+            id_thread: u32,
+            dw_flags: u32,
+        ) -> isize;
+    }
+
+    static DIRTY: AtomicBool = AtomicBool::new(false);
+    static LAST_OCC: OnceLock<std::sync::Mutex<HashMap<usize, bool>>> = OnceLock::new();
+    let _ = LAST_OCC.set(std::sync::Mutex::new(HashMap::new()));
+
+    unsafe extern "system" fn win_event_cb(
+        _hook: isize,
+        _event: u32,
+        _hwnd: HWND,
+        _id_object: i32,
+        _id_child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        if !DIRTY.swap(true, Ordering::Relaxed) {
+            unsafe {
+                let _ = SetTimer(HWND::default(), TIMER_DEBOUNCE, 140, None);
+            }
+        }
+    }
+
+    std::thread::spawn(move || unsafe {
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        let _h1 = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            0,
+            win_event_cb,
+            0,
+            0,
+            flags,
+        );
+        let _h2 = SetWinEventHook(
+            EVENT_SYSTEM_MOVESIZEEND,
+            EVENT_SYSTEM_MOVESIZEEND,
+            0,
+            win_event_cb,
+            0,
+            0,
+            flags,
+        );
+        let _h3 = SetWinEventHook(
+            EVENT_SYSTEM_MINIMIZESTART,
+            EVENT_SYSTEM_MINIMIZEEND,
+            0,
+            win_event_cb,
+            0,
+            0,
+            flags,
+        );
+        // Gentle 4s safety-net for borderless fullscreen games that resize without foreground change
+        let _ = SetTimer(HWND::default(), TIMER_FALLBACK, 4000, None);
+
+        let check_and_emit = |cb: &F| {
+            let cur = monitor_occlusion_map();
+            if let Some(slot) = LAST_OCC.get() {
+                if let Ok(mut guard) = slot.lock() {
+                    if *guard != cur {
+                        *guard = cur.clone();
+                        drop(guard);
+                        cb(cur);
+                    }
+                }
+            }
+        };
+
+        // Initial snapshot
+        check_and_emit(&on_change);
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_TIMER {
+                if msg.wParam.0 == TIMER_DEBOUNCE {
+                    let _ = KillTimer(HWND::default(), TIMER_DEBOUNCE);
+                    DIRTY.store(false, Ordering::Relaxed);
+                    check_and_emit(&on_change);
+                } else if msg.wParam.0 == TIMER_FALLBACK {
+                    check_and_emit(&on_change);
+                }
+            } else {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_occlusion_hook<F>(_on_change: F)
+where
+    F: Fn(std::collections::HashMap<usize, bool>) + Send + Sync + 'static,
+{
+}
+
+/// Zero-CPU kernel-blocked watcher on `HKCU\Control Panel\Desktop` via `RegNotifyChangeKeyValue`.
+/// Fires `on_change` automatically whenever the user changes their Windows wallpaper.
+#[cfg(windows)]
+pub fn start_wallpaper_watcher<F>(on_change: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RegCloseKey,
+        RegNotifyChangeKeyValue, RegOpenKeyExW,
+    };
+
+    fn current_wallpaper_fingerprint() -> String {
+        let mut out = String::new();
+        for mon in list_monitors() {
+            if let Ok(p) = get_wallpaper_for_monitor(&mon) {
+                let mtime = std::fs::metadata(&p)
+                    .ok()
+                    .and_then(|m| m.modified().ok());
+                out.push_str(&format!("{}:{}:{:?}|", mon.index, p.display(), mtime));
+            }
+        }
+        out
+    }
+
+    std::thread::spawn(move || {
+        let mut last_fp = current_wallpaper_fingerprint();
+        let mut hkey = HKEY::default();
+        let subkey = w!("Control Panel\\Desktop");
+        unsafe {
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_NOTIFY, &mut hkey).is_err() {
+                return;
+            }
+        }
+        loop {
+            let wait_res = unsafe {
+                RegNotifyChangeKeyValue(hkey, false, REG_NOTIFY_CHANGE_LAST_SET, None, false)
+            };
+            if wait_res.is_err() {
+                break;
+            }
+            // Brief settle for Windows to finish writing TranscodedWallpaper
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            let next_fp = current_wallpaper_fingerprint();
+            if !next_fp.is_empty() && next_fp != last_fp {
+                last_fp = next_fp;
+                on_change();
+            }
+        }
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn start_wallpaper_watcher<F>(_on_change: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+}

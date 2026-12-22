@@ -141,7 +141,7 @@
         const res = await window.deskforge.getDepthMask(sensitivity, depthMode);
         if (reqId !== maskReqId) return;
         const img = document.getElementById('fgMask');
-        img.src = res.mask_data_url;
+        img.src = res.mask_url || res.mask_data_url;
         img.classList.add('visible');
       } catch (e) {
         if (reqId !== maskReqId) return;
@@ -188,17 +188,40 @@
       maskTimer = setTimeout(() => refreshMask(0), 60);
     });
 
+    // Live wallpaper change -> re-compute depth cutout automatically
+    window.addEventListener('deskforge:wallpaper-changed', () => {
+      clearTimeout(maskTimer);
+      maskTimer = setTimeout(() => refreshMask(0), 120);
+    });
+
     let isVisible = true;
+    let minuteTimer = null;
+    function scheduleMinuteTick() {
+      clearTimeout(minuteTimer);
+      if (!isVisible) return;
+      const now = new Date();
+      const delay = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 30;
+      minuteTimer = setTimeout(() => {
+        updateClock();
+        scheduleMinuteTick();
+      }, Math.max(250, delay));
+    }
+
     window.addEventListener('deskforge:visibility', (e) => {
       const next = !(e.detail && e.detail.visible === false);
       if (next !== isVisible) {
         isVisible = next;
-        if (isVisible) updateClock();
+        if (isVisible) {
+          updateClock();
+          scheduleMinuteTick();
+        } else {
+          clearTimeout(minuteTimer);
+        }
       }
     });
 
     updateClock();
-    setInterval(() => { if (isVisible) updateClock(); }, 1000);
+    scheduleMinuteTick();
 
     (async () => {
       try {
