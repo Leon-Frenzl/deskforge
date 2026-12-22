@@ -2407,7 +2407,16 @@ fn main() {
                     }
                     "launchApp" => {
                         let id = req.params["id"].as_str().unwrap_or("");
-                        let res = app_index.lock().unwrap().launch(id);
+                        let as_admin = req.params["as_admin"].as_bool().unwrap_or(false);
+                        if as_admin {
+                            // Hide always-on-top Spotlight immediately so the UAC prompt sits cleanly on top
+                            spotlight_visible = false;
+                            win_desktop::set_spotlight_open_state(false);
+                            spotlight_window.set_visible(false);
+                            #[cfg(windows)]
+                            win_desktop::hide_window_now(spotlight_window.hwnd());
+                        }
+                        let res = app_index.lock().unwrap().launch(id, as_admin);
                         match res {
                             Ok(LaunchOutcome::Launched) => {
                                 let _ = proxy.send_event(UserEvent::CloseSpotlight);

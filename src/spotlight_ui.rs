@@ -297,6 +297,33 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     background: rgba(255, 255, 255, 0.13);
     border-color: var(--df-accent);
   }
+  .adm-btn {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    font-family: "Space Mono", Consolas, monospace;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    text-transform: uppercase;
+    color: var(--df-fg-muted);
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--df-line);
+    border-radius: 5px;
+    padding: 3px 6px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .row.selected .adm-btn, .row:hover .adm-btn {
+    display: inline-flex;
+  }
+  .adm-btn:hover {
+    color: var(--df-accent);
+    border-color: var(--df-accent);
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .adm-btn svg { width: 10px; height: 10px; flex-shrink: 0; }
   .tag {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 9px;
@@ -509,7 +536,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
         <span id="lblTaskbar">Bar</span>
       </button>
     </div>
-    <div class="kbd-hint" id="kbdHint">↑↓ · ↵ · TAB · ESC</div>
+    <div class="kbd-hint" id="kbdHint">↑↓ · ↵ · CTRL+↵ ADMIN · ESC</div>
   </div>
 </div>
 
@@ -962,6 +989,12 @@ function updateResults() {
   render();
 }
 
+function canRunAdmin(item) {
+  if (!item) return false;
+  if (item.kind === 'app') return true;
+  return ['sys:terminal', 'sys:yazi', 'sys:taskmgr', 'sys:explorer'].includes(item.id);
+}
+
 function render() {
   const box = document.getElementById('results');
   const q = document.getElementById('query').value.trim().toLowerCase();
@@ -998,13 +1031,17 @@ function render() {
     const grpPill = item._variantCount
       ? `<button type="button" class="grp-pill${item._expanded ? ' open' : ''}" onclick='toggleGroup(event, ${JSON.stringify(item._groupKey)})' title="Varianten ein-/ausklappen (→ / ←)">+${item._variantCount} ${item._expanded ? '▾' : '▸'}</button>`
       : '';
-    return `<div class="row kind-${item.kind}${sel}${conf}${varCls}" data-idx="${i}" onmouseenter="hoverIdx(${i})" onclick="triggerIdx(${i})">
+    const admBtn = canRunAdmin(item)
+      ? `<button type="button" class="adm-btn" onclick="triggerAdminIdx(event, ${i})" title="Als Administrator starten (Ctrl+↵ / Ctrl+Shift+↵)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Admin</span></button>`
+      : '';
+    return `<div class="row kind-${item.kind}${sel}${conf}${varCls}" data-idx="${i}" onmouseenter="hoverIdx(${i})" onclick="triggerIdx(${i}, event)">
       <div class="ico${hasImg}">${iconMarkup(item)}</div>
       <div class="meta">
         <div class="title">${titleHtml}</div>
         <div class="sub">${escapeHtml(sub)}</div>
       </div>
       ${grpPill}
+      ${admBtn}
       <span class="tag">${tag}</span>
     </div>`;
   }).join('');
@@ -1047,10 +1084,10 @@ function flashHint(text) {
   if (!el) return;
   el.textContent = text;
   clearTimeout(window.__hintTimer);
-  window.__hintTimer = setTimeout(() => { el.textContent = '↑↓ · ↵ · TAB · ESC'; }, 1400);
+  window.__hintTimer = setTimeout(() => { el.textContent = '↑↓ · ↵ · CTRL+↵ ADMIN · ESC'; }, 1400);
 }
 
-async function triggerEntry(item) {
+async function triggerEntry(item, asAdmin = false) {
   if (!item) return;
   if (item.kind === 'window' && item.hwnd) {
     await call('focusWindow', { hwnd: item.hwnd }).catch(() => {});
@@ -1098,7 +1135,7 @@ async function triggerEntry(item) {
   confirmId = null;
   resetFooterConfirm();
   try {
-    const res = await call('launchApp', { id: item.id });
+    const res = await call('launchApp', { id: item.id, as_admin: !!(asAdmin && canRunAdmin(item)) });
     if (res && typeof res.hide_taskbar === 'boolean') {
       taskbarHidden = res.hide_taskbar;
       updateTaskbarBtn();
@@ -1109,9 +1146,19 @@ async function triggerEntry(item) {
   }
 }
 
-function triggerIdx(i) {
+function triggerIdx(i, ev) {
   selectedIdx = i;
-  triggerEntry(renderList[i]);
+  const wantAdmin = !!(ev && ev.ctrlKey);
+  triggerEntry(renderList[i], wantAdmin);
+}
+
+function triggerAdminIdx(ev, i) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  selectedIdx = i;
+  triggerEntry(renderList[i], true);
 }
 
 async function quickAction(id, needsConfirm, btnEl) {
@@ -1195,7 +1242,7 @@ document.addEventListener('keydown', (e) => {
     }
   } else if (e.key === 'Enter') {
     e.preventDefault();
-    triggerEntry(renderList[selectedIdx]);
+    triggerEntry(renderList[selectedIdx], !!(e.ctrlKey || (e.ctrlKey && e.shiftKey)));
   } else if (e.key === 'Tab') {
     e.preventDefault();
     const order = ['all', 'window', 'audio', 'clip', 'power'];

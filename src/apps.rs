@@ -609,12 +609,12 @@ impl AppIndex {
         &self.entries
     }
 
-    pub fn launch(&mut self, id: &str) -> Result<LaunchOutcome, String> {
+    pub fn launch(&mut self, id: &str, as_admin: bool) -> Result<LaunchOutcome, String> {
         let Some(entry) = self.entries.iter().find(|e| e.id == id).cloned() else {
             return Err(format!("Unbekannter Eintrag '{}'", id));
         };
 
-        let outcome = execute_target(&entry.target)?;
+        let outcome = execute_target(&entry.target, as_admin)?;
 
         if entry.kind != "power" {
             let count = self.usage.entry(entry.id.clone()).or_insert(0);
@@ -824,6 +824,142 @@ fn extract_shell_icon_png(_path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
+fn encode_wide_null(s: &str) -> Vec<u16> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn resolve_lnk_shortcut(lnk_path: &Path) -> Option<(String, String, String)> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        IPersistFile, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::core::{Interface, PCWSTR};
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let persist: IPersistFile = link.cast().ok()?;
+        let wide_lnk = encode_wide_null(&lnk_path.to_string_lossy());
+        persist.Load(PCWSTR(wide_lnk.as_ptr()), STGM_READ).ok()?;
+
+        let mut target_buf = [0u16; 1024];
+        link.GetPath(&mut target_buf, std::ptr::null_mut(), 0).ok()?;
+        let t_len = target_buf.iter().position(|&c| c == 0).unwrap_or(target_buf.len());
+        let target = String::from_utf16_lossy(&target_buf[..t_len]).trim().to_string();
+        if target.is_empty() {
+            return None;
+        }
+
+        let mut args_buf = [0u16; 2048];
+        let args = if link.GetArguments(&mut args_buf).is_ok() {
+            let a_len = args_buf.iter().position(|&c| c == 0).unwrap_or(args_buf.len());
+            String::from_utf16_lossy(&args_buf[..a_len]).trim().to_string()
+        } else {
+            String::new()
+        };
+
+        let mut dir_buf = [0u16; 1024];
+        let cwd = if link.GetWorkingDirectory(&mut dir_buf).is_ok() {
+            let d_len = dir_buf.iter().position(|&c| c == 0).unwrap_or(dir_buf.len());
+            String::from_utf16_lossy(&dir_buf[..d_len]).trim().to_string()
+        } else {
+            String::new()
+        };
+
+        Some((target, args, cwd))
+    }
+}
+
+#[cfg(windows)]
+fn shell_run_as_admin(file: &str, args: Option<&str>, cwd: Option<&str>) -> Result<(), String> {
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{PCWSTR, w};
+
+    // Resolve `.lnk` shortcuts via IShellLinkW first because `HKCR\lnkfile` has no direct `runas` verb
+    let ext_is_lnk = Path::new(file)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+
+    if ext_is_lnk {
+        if let Some((mut target, mut lnk_args, lnk_cwd)) = resolve_lnk_shortcut(Path::new(file)) {
+            if target.to_ascii_lowercase().ends_with(".msc") {
+                lnk_args = if lnk_args.is_empty() {
+                    format!("\"{}\"", target)
+                } else {
+                    format!("\"{}\" {}", target, lnk_args)
+                };
+                target = "mmc.exe".to_string();
+            }
+            let w_file = encode_wide_null(&target);
+            let w_args = (!lnk_args.is_empty()).then(|| encode_wide_null(&lnk_args));
+            let w_cwd = (!lnk_cwd.is_empty()).then(|| encode_wide_null(&lnk_cwd));
+            let res = unsafe {
+                ShellExecuteW(
+                    None,
+                    w!("runas"),
+                    PCWSTR(w_file.as_ptr()),
+                    w_args.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+                    w_cwd.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+                    SW_SHOWNORMAL,
+                )
+            };
+            let code = res.0 as isize;
+            if code > 32 || code == 5 {
+                // code == 5 (SE_ERR_ACCESSDENIED) means user declined UAC prompt — treat cleanly
+                return Ok(());
+            }
+        }
+
+        // Fallback for UWP / special shell shortcuts: invoke context-menu `runas` via IDList
+        let w_lnk = encode_wide_null(file);
+        let mut sei = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST,
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(w_lnk.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let ok = unsafe { ShellExecuteExW(&mut sei).is_ok() };
+        return if ok {
+            Ok(())
+        } else {
+            Err(format!("Konnte '{}' nicht als Administrator starten", file))
+        };
+    }
+
+    let w_file = encode_wide_null(file);
+    let w_args = args.filter(|s| !s.is_empty()).map(encode_wide_null);
+    let w_cwd = cwd.filter(|s| !s.is_empty()).map(encode_wide_null);
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            w!("runas"),
+            PCWSTR(w_file.as_ptr()),
+            w_args.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+            w_cwd.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = res.0 as isize;
+    if code <= 32 && code != 5 {
+        return Err(format!(
+            "Konnte '{}' nicht als Administrator starten (Code {})",
+            file, code
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn shell_open_str(target: &str) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -872,10 +1008,17 @@ fn spawn_detached(program: &str, args: &[&str]) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
+fn execute_target(target: &LaunchTarget, as_admin: bool) -> Result<LaunchOutcome, String> {
     match target {
         LaunchTarget::ShellOpen(path) => {
-            shell_open_str(&path.to_string_lossy())?;
+            let p = path.to_string_lossy().to_string();
+            if as_admin {
+                std::thread::spawn(move || {
+                    let _ = shell_run_as_admin(&p, None, None);
+                });
+            } else {
+                shell_open_str(&p)?;
+            }
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::PowerShutdown => {
@@ -902,7 +1045,13 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::SystemTaskMgr => {
-            shell_open_str("taskmgr.exe")?;
+            if as_admin {
+                std::thread::spawn(|| {
+                    let _ = shell_run_as_admin("taskmgr.exe", None, None);
+                });
+            } else {
+                shell_open_str("taskmgr.exe")?;
+            }
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::SystemSettings => {
@@ -910,7 +1059,13 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::SystemExplorer => {
-            shell_open_str("explorer.exe")?;
+            if as_admin {
+                std::thread::spawn(|| {
+                    let _ = shell_run_as_admin("explorer.exe", None, None);
+                });
+            } else {
+                shell_open_str("explorer.exe")?;
+            }
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::SystemYazi => {
@@ -919,7 +1074,14 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
                 .filter(|p| p.is_file())
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| "yazi".to_string());
-            if spawn_detached("wt.exe", &["--title", "Yazi", &yazi_exe]).is_err()
+            if as_admin {
+                std::thread::spawn(move || {
+                    let args = format!("--title \"Yazi (Admin)\" \"{}\"", yazi_exe);
+                    if shell_run_as_admin("wt.exe", Some(&args), None).is_err() {
+                        let _ = shell_run_as_admin(&yazi_exe, None, None);
+                    }
+                });
+            } else if spawn_detached("wt.exe", &["--title", "Yazi", &yazi_exe]).is_err()
                 && spawn_detached("wt.exe", &[&yazi_exe]).is_err()
             {
                 shell_open_str(&yazi_exe)?;
@@ -927,7 +1089,14 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::SystemTerminal => {
-            if shell_open_str("wt.exe").is_err() {
+            if as_admin {
+                std::thread::spawn(|| {
+                    if shell_run_as_admin("wt.exe", None, None).is_err() {
+                        let _ = shell_run_as_admin("pwsh.exe", None, None)
+                            .or_else(|_| shell_run_as_admin("powershell.exe", None, None));
+                    }
+                });
+            } else if shell_open_str("wt.exe").is_err() {
                 shell_open_str("pwsh.exe").or_else(|_| shell_open_str("powershell.exe"))?;
             }
             Ok(LaunchOutcome::Launched)
@@ -940,7 +1109,7 @@ fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
 }
 
 #[cfg(not(windows))]
-fn execute_target(target: &LaunchTarget) -> Result<LaunchOutcome, String> {
+fn execute_target(target: &LaunchTarget, _as_admin: bool) -> Result<LaunchOutcome, String> {
     match target {
         LaunchTarget::InternalToggleTaskbar => Ok(LaunchOutcome::ToggleTaskbar),
         LaunchTarget::InternalOpenDeskForge => Ok(LaunchOutcome::OpenDeskForge),
@@ -1015,5 +1184,17 @@ mod tests {
     fn rejects_invalid_external_targets() {
         assert!(open_external_target("javascript:alert(1)").is_err());
         assert!(open_external_target("cmd.exe").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_windows_lnk_shortcut_cleanly() {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let lnk = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\DeskForge.lnk");
+            if lnk.is_file() {
+                let (target, _args, _cwd) = resolve_lnk_shortcut(&lnk).expect("resolve DeskForge.lnk");
+                assert!(target.to_ascii_lowercase().ends_with("deskforge.exe"));
+            }
+        }
     }
 }
