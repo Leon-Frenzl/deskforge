@@ -127,10 +127,11 @@
     font-size: 10px;
     color: var(--df-fg-muted);
   }
-  canvas#tempCurve {
+  svg#tempCurveSvg {
     width: 100%;
     height: 46px;
     display: block;
+    overflow: visible;
   }
 
   .sun-row {
@@ -175,7 +176,16 @@
             <span>12H</span>
             <span id="minMax">--° / --°</span>
           </div>
-          <canvas id="tempCurve" width="170" height="46"></canvas>
+          <svg id="tempCurveSvg" viewBox="0 0 180 46" shape-rendering="geometricPrecision">
+            <defs>
+              <linearGradient id="tempGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--df-accent)" stop-opacity="0.24" />
+                <stop offset="100%" stop-color="var(--df-accent)" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+            <path id="tempArea" d="" fill="url(#tempGrad)" />
+            <path id="tempLine" d="" fill="none" stroke="var(--df-accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
         </div>
       </div>
 
@@ -249,22 +259,19 @@
     }
 
     function drawCurve(temps) {
-      const c = document.getElementById('tempCurve');
-      const ctx = c.getContext('2d');
-      const rect = c.getBoundingClientRect();
-      const cw = Math.max(60, Math.round(rect.width || c.clientWidth || 170));
-      const ch = Math.max(24, Math.round(rect.height || c.clientHeight || 46));
-      const zoom = parseFloat(document.documentElement.style.zoom) || 1;
-      const dpr = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * Math.max(1, zoom)));
-      const bw = Math.round(cw * dpr);
-      const bh = Math.round(ch * dpr);
-      if (c.width !== bw || c.height !== bh) {
-        c.width = bw;
-        c.height = bh;
+      const svg = document.getElementById('tempCurveSvg');
+      const line = document.getElementById('tempLine');
+      const area = document.getElementById('tempArea');
+      if (!svg || !line || !area) return;
+      if (temps.length < 2) {
+        line.setAttribute('d', '');
+        area.setAttribute('d', '');
+        return;
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cw, ch);
-      if (temps.length < 2) return;
+
+      const cw = Math.max(60, Math.round(svg.clientWidth || 180));
+      const ch = Math.max(24, Math.round(svg.clientHeight || 46));
+      svg.setAttribute('viewBox', `0 0 ${cw} ${ch}`);
 
       const min = Math.min(...temps), max = Math.max(...temps);
       const span = Math.max(2, max - min);
@@ -277,29 +284,17 @@
         y: ch - padY - ((t - min) / span) * (ch - padY * 2),
       }));
 
-      const grad = ctx.createLinearGradient(0, 0, 0, ch);
-      grad.addColorStop(0, withAlpha(accent, 0.24));
-      grad.addColorStop(1, withAlpha(accent, 0.0));
-
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
+      let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
       for (let i = 1; i < pts.length; i++) {
         const xc = (pts[i - 1].x + pts[i].x) / 2;
         const yc = (pts[i - 1].y + pts[i].y) / 2;
-        ctx.quadraticCurveTo(pts[i - 1].x, pts[i - 1].y, xc, yc);
+        d += ` Q ${pts[i - 1].x.toFixed(2)} ${pts[i - 1].y.toFixed(2)} ${xc.toFixed(2)} ${yc.toFixed(2)}`;
       }
-      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.6;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.stroke();
+      const last = pts[pts.length - 1];
+      d += ` L ${last.x.toFixed(2)} ${last.y.toFixed(2)}`;
 
-      ctx.lineTo(pts[pts.length - 1].x, ch);
-      ctx.lineTo(pts[0].x, ch);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
+      line.setAttribute('d', d);
+      area.setAttribute('d', `${d} L ${last.x.toFixed(2)} ${ch} L ${pts[0].x.toFixed(2)} ${ch} Z`);
     }
 
     function updateSunArc(sunriseIso, sunsetIso) {

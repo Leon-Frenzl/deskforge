@@ -184,9 +184,29 @@
   <script>
     const canvas = document.getElementById('viz');
     const ctx = canvas.getContext('2d');
+    let vizW = 372, vizH = 38;
     let accent = '#e8ecf2';
     let latestAudio = { active: false, rms: 0, bands: new Array(32).fill(0) };
     let displayBands = new Array(32).fill(0);
+
+    function syncVizSize() {
+      const cw = Math.max(80, Math.round(canvas.clientWidth || 372));
+      const ch = Math.max(18, Math.round(canvas.clientHeight || 38));
+      const zoom = parseFloat(document.documentElement.style.zoom) || 1;
+      const dpr = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * Math.max(1, zoom)));
+      const bw = Math.round(cw * dpr);
+      const bh = Math.round(ch * dpr);
+      vizW = cw;
+      vizH = ch;
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw;
+        canvas.height = bh;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', () => { syncVizSize(); if (!latestAudio.active) drawIdleBars(); });
+    window.addEventListener('deskforge:moved', () => setTimeout(() => { syncVizSize(); if (!latestAudio.active) drawIdleBars(); }, 35));
+    syncVizSize();
 
     function syncTheme() {
       const cs = getComputedStyle(document.documentElement);
@@ -280,7 +300,8 @@
     let audioPending = false;
 
     function drawIdleBars() {
-      const w = canvas.width, h = canvas.height;
+      syncVizSize();
+      const w = vizW, h = vizH;
       ctx.clearRect(0, 0, w, h);
       const n = 32;
       const barW = 3;
@@ -315,7 +336,8 @@
       rafHandle = null;
       if (!isVisible) return;
 
-      const w = canvas.width, h = canvas.height;
+      syncVizSize();
+      const w = vizW, h = vizH;
       ctx.clearRect(0, 0, w, h);
 
       const n = 32;
