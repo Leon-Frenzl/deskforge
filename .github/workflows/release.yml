@@ -15,6 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout official starter widgets from kagami-widgets
+        uses: actions/checkout@v4
+        with:
+          repository: Leon-Frenzl/kagami-widgets
+          path: starter-widgets-repo
+          sparse-checkout: widgets
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -49,10 +56,19 @@ jobs:
             }
           }
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "widgets") | Out-Null
-          Get-ChildItem "widgets" -Directory | ForEach-Object {
-            $wd = Join-Path (Join-Path $stage "widgets") $_.Name
-            New-Item -ItemType Directory -Force -Path $wd | Out-Null
-            Get-ChildItem $_.FullName -File | Where-Object { $_.Name -ne "data.json" } | ForEach-Object { Copy-Item $_.FullName $wd -Force }
+          $starterIds = @(
+            "battery-hud", "calendar-hud", "cava-hud", "clock-glass",
+            "focus-hud", "github-heatmap", "gpu-hud", "haiku-hud",
+            "media-visualizer", "status-pill", "system-monitor", "weather-hud"
+          )
+          $srcWidgetsRoot = Join-Path "starter-widgets-repo" "widgets"
+          foreach ($wid in $starterIds) {
+            $srcWd = Join-Path $srcWidgetsRoot $wid
+            if (Test-Path $srcWd) {
+              $wd = Join-Path (Join-Path $stage "widgets") $wid
+              New-Item -ItemType Directory -Force -Path $wd | Out-Null
+              Get-ChildItem $srcWd -File | Where-Object { $_.Name -notin @("data.json", "meta.json") } | ForEach-Object { Copy-Item $_.FullName $wd -Force }
+            }
           }
           foreach ($f in @("install.ps1", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg", "README.md", "WIDGET_SDK.md", "LICENSE", "SECURITY.md", "TRADEMARK.md")) {
             if (Test-Path $f) { Copy-Item $f $stage -Force }
