@@ -36,9 +36,9 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith("v")) { $tag = "v0.0.0-dev" }
-          $stage = Join-Path $env:RUNNER_TEMP "deskforge-stage"
+          $stage = Join-Path $env:RUNNER_TEMP "kagami-stage"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target\release\deskforge.exe" $stage -Force
+          Copy-Item "target\release\kagami.exe" $stage -Force
           Get-ChildItem "target\release" -Filter "*.dll" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | ForEach-Object { Copy-Item $_.FullName $stage -Force }
           $stageDml = Join-Path $stage "DirectML.dll"
           if (-not (Test-Path $stageDml) -or ((Get-Item $stageDml).Length -eq 0)) {
@@ -60,7 +60,7 @@ jobs:
           foreach ($d in @("chrome-theme", "chrome-newtab", "rice")) {
             if (Test-Path $d) { Copy-Item $d $stage -Recurse -Force }
           }
-          $zip = "deskforge-$tag-windows-x64.zip"
+          $zip = "kagami-$tag-windows-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
           "$hash  $zip" | Out-File -Encoding ascii "SHA256SUMS.txt"
@@ -70,6 +70,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            deskforge-*-windows-x64.zip
+            kagami-*-windows-x64.zip
             SHA256SUMS.txt
           generate_release_notes: true

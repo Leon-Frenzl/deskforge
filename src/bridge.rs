@@ -15,14 +15,14 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// JavaScript initialization script injected into every widget WebView.
-/// Exposes `window.deskforge` and enables `Alt+Drag` or `[data-deskforge-drag]` movement.
+/// Exposes `window.kagami` and enables `Alt+Drag` or `[data-kagami-drag]` movement.
 pub const WIDGET_BRIDGE_JS: &str = r#"
 (() => {
-  if (window.deskforge) return;
+  if (window.kagami) return;
   let nextId = 1;
   const pending = new Map();
 
-  window.__deskforgeResolve = (id, ok, payload) => {
+  window.__kagamiResolve = (id, ok, payload) => {
     const entry = pending.get(id);
     if (!entry) return;
     pending.delete(id);
@@ -38,9 +38,9 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
     });
   }
 
-  window.__deskforgeVisible = true;
-  window.deskforge = {
-    isVisible: () => window.__deskforgeVisible !== false,
+  window.__kagamiVisible = true;
+  window.kagami = {
+    isVisible: () => window.__kagamiVisible !== false,
     getSystemStats: () => call('getSystemStats'),
     getGpuStats: () => call('getGpuStats'),
     getPowerDevices: () => call('getPowerDevices'),
@@ -74,35 +74,36 @@ pub const WIDGET_BRIDGE_JS: &str = r#"
       hide: () => call('editHide'),
     },
   };
+  window.deskforge = window.kagami;
 
-  // Make every widget draggable via Alt+LeftClick anywhere or [data-deskforge-drag] handle
+  // Make every widget draggable via Alt+LeftClick anywhere or [data-kagami-drag] handle
   window.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    const isHandle = e.target && e.target.closest && e.target.closest('[data-deskforge-drag]');
+    const isHandle = e.target && e.target.closest && e.target.closest('[data-kagami-drag], [data-deskforge-drag]');
     if (e.altKey || isHandle) {
-      if (e.target.closest('button, input, textarea, select, a, [data-df-no-drag]')) return;
+      if (e.target.closest('button, input, textarea, select, a, [data-kg-no-drag], [data-df-no-drag]')) return;
       e.preventDefault();
-      window.deskforge.startDrag().catch(() => {});
+      window.kagami.startDrag().catch(() => {});
     }
   });
 
   // Crisp font rendering on transparent WebView2 surfaces
   window.addEventListener('DOMContentLoaded', () => {
     document.documentElement.style.webkitFontSmoothing = 'antialiased';
-    window.deskforge.getTheme().then((t) => {
+    window.kagami.getTheme().then((t) => {
       if (!t || typeof t !== 'object') return;
       const r = document.documentElement.style;
-      if (t.fg) r.setProperty('--df-fg', t.fg);
-      if (t.fg_muted) r.setProperty('--df-fg-muted', t.fg_muted);
-      if (t.accent) r.setProperty('--df-accent', t.accent);
-      if (t.accent_2) r.setProperty('--df-accent-2', t.accent_2);
-      if (t.accent_glow) r.setProperty('--df-accent-glow', t.accent_glow);
-      if (t.line) r.setProperty('--df-line', t.line);
-      if (t.shadow) r.setProperty('--df-shadow', t.shadow);
-      if (t.surface) r.setProperty('--df-surface', t.surface);
-      if (t.surface_2) r.setProperty('--df-surface-2', t.surface_2);
-      if (t.border) r.setProperty('--df-border', t.border);
-      window.dispatchEvent(new CustomEvent('deskforge:theme', { detail: t }));
+      if (t.fg) r.setProperty('--kg-fg', t.fg);
+      if (t.fg_muted) r.setProperty('--kg-fg-muted', t.fg_muted);
+      if (t.accent) r.setProperty('--kg-accent', t.accent);
+      if (t.accent_2) r.setProperty('--kg-accent-2', t.accent_2);
+      if (t.accent_glow) r.setProperty('--kg-accent-glow', t.accent_glow);
+      if (t.line) r.setProperty('--kg-line', t.line);
+      if (t.shadow) r.setProperty('--kg-shadow', t.shadow);
+      if (t.surface) r.setProperty('--kg-surface', t.surface);
+      if (t.surface_2) r.setProperty('--kg-surface-2', t.surface_2);
+      if (t.border) r.setProperty('--kg-border', t.border);
+      window.dispatchEvent(new CustomEvent('kagami:theme', { detail: t }));
     }).catch(() => {});
   });
 })();
@@ -268,7 +269,7 @@ pub fn execute_http_get(url: &str, perms: &WidgetPermissions) -> Result<Value, S
 
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent("DeskForge/0.1")
+        .user_agent("Kagami/0.1")
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -576,7 +577,7 @@ pub fn execute_gpu_stats() -> Result<Value, String> {
 pub fn format_js_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
     let encoded = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
     format!(
-        "window.__deskforgeResolve && window.__deskforgeResolve({}, {}, {});",
+        "window.__kagamiResolve && window.__kagamiResolve({}, {}, {});",
         req_id,
         if ok { "true" } else { "false" },
         encoded

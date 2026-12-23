@@ -4,10 +4,10 @@
 <meta charset="utf-8" />
 <style>
   :root {
-    --df-fg: #f4f6fa;
-    --df-fg-muted: rgba(244, 246, 250, 0.56);
-    --df-accent: #e8ecf2;
-    --df-line: rgba(255, 255, 255, 0.14);
+    --kg-fg: #f4f6fa;
+    --kg-fg-muted: rgba(244, 246, 250, 0.56);
+    --kg-accent: #e8ecf2;
+    --kg-line: rgba(255, 255, 255, 0.14);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -26,7 +26,7 @@
     flex-direction: column;
     justify-content: center;
     gap: 12px;
-    color: var(--df-fg);
+    color: var(--kg-fg);
   }
 
   .head {
@@ -37,7 +37,7 @@
   .month-btn {
     background: transparent;
     border: none;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-family: inherit;
     font-size: 11.5px;
     font-weight: 700;
@@ -53,14 +53,14 @@
   }
   .kw {
     font-size: 10px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     letter-spacing: 1.4px;
     cursor: grab;
   }
   .nav-btn {
     background: transparent;
     border: none;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     font-family: inherit;
     font-size: 12px;
     cursor: pointer;
@@ -69,7 +69,7 @@
     transition: opacity 0.15s ease, color 0.15s ease;
   }
   .card:hover .nav-btn { opacity: 1; }
-  .nav-btn:hover { color: var(--df-fg); }
+  .nav-btn:hover { color: var(--kg-fg); }
 
   .grid {
     display: grid;
@@ -80,7 +80,7 @@
   .dow {
     font-size: 9.5px;
     letter-spacing: 1px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     padding-bottom: 4px;
   }
   .day {
@@ -88,19 +88,19 @@
     height: 24px;
     display: grid;
     place-items: center;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     border-radius: 99px;
   }
   .day.out {
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     opacity: 0.35;
   }
   .day.wknd {
     opacity: 0.72;
   }
   .day.today {
-    background: var(--df-accent);
-    color: var(--df-accent-fg, #101216);
+    background: var(--kg-accent);
+    color: var(--kg-accent-fg, #101216);
     font-weight: 700;
   }
 </style>
@@ -111,11 +111,11 @@
       <button class="month-btn" id="monthLbl" title="Zurück zu Heute" onclick="goToday()">DEZEMBER 2026</button>
       <div class="nav">
         <button class="nav-btn" onclick="shiftMonth(-1)">‹</button>
-        <span class="kw" id="kwLbl" data-deskforge-drag>KW 51</span>
+        <span class="kw" id="kwLbl" data-kagami-drag>KW 51</span>
         <button class="nav-btn" onclick="shiftMonth(1)">›</button>
       </div>
     </div>
-    <div class="grid" id="calGrid" data-deskforge-drag></div>
+    <div class="grid" id="calGrid" data-kagami-drag></div>
   </div>
 
   <script>

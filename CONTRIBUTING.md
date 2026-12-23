@@ -1,6 +1,6 @@
-# Contributing to DeskForge
+# Contributing to Kagami
 
-Thank you for contributing to DeskForge.
+Thank you for contributing to Kagami.
 
 ## Local Setup
 
@@ -21,8 +21,8 @@ cargo audit --file Cargo.lock
 
 ## Widget Development
 
-DeskForge uses a standardized HTML/CSS/JS Widget SDK with automatic wallpaper theme tokens (`/sdk/base.css`).
-Read [WIDGET_SDK.md](WIDGET_SDK.md) to build and package `.dfwidget` widgets.
+Kagami uses a standardized HTML/CSS/JS Widget SDK with automatic wallpaper theme tokens (`/sdk/base.css`).
+Read [WIDGET_SDK.md](WIDGET_SDK.md) to build and package `.kgwidget` widgets.
 
 ## Pull Request Rules
 

@@ -25,7 +25,7 @@ const MAX_CONFIG_BYTES: usize = 512 * 1024; // 512 KB
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RiceBundleManifest {
     pub bundle_version: u32,
-    pub deskforge_version: String,
+    pub kagami_version: String,
     pub name: String,
     pub created_at: u64,
     pub theme: String,
@@ -88,7 +88,7 @@ pub struct ImportResult {
 fn sanitize_bundle_name(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return "DeskForge Rice".to_string();
+        return "Kagami Rice".to_string();
     }
     trimmed
         .chars()
@@ -108,9 +108,9 @@ pub fn default_export_filename(name: &str) -> String {
     }
     let clean = slug.trim_matches('-');
     if clean.is_empty() {
-        "deskforge-setup.deskforge-rice".to_string()
+        "kagami-setup.kagami-rice".to_string()
     } else {
-        format!("{}.deskforge-rice", clean)
+        format!("{}.kagami-rice", clean)
     }
 }
 
@@ -129,8 +129,8 @@ fn default_user_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Exports the active DeskForge setup (wallpaper + widget positions/data + theme + font +
-/// sync settings + Starship & Fastfetch dotfiles) into a self-contained `.deskforge-rice` archive.
+/// Exports the active Kagami setup (wallpaper + widget positions/data + theme + font +
+/// sync settings + Starship & Fastfetch dotfiles) into a self-contained `.kagami-rice` archive.
 pub fn export_bundle_to_path(
     app_root: &Path,
     widgets_root: &Path,
@@ -184,7 +184,7 @@ pub fn export_bundle_to_path(
 
     let manifest = RiceBundleManifest {
         bundle_version: BUNDLE_VERSION,
-        deskforge_version: env!("CARGO_PKG_VERSION").to_string(),
+        kagami_version: env!("CARGO_PKG_VERSION").to_string(),
         name: name.clone(),
         created_at: now,
         theme: cfg.theme.clone(),
@@ -206,7 +206,7 @@ pub fn export_bundle_to_path(
         fs::create_dir_all(parent).map_err(|e| format!("Zielordner nicht erstellbar: {}", e))?;
     }
 
-    let tmp_path = dst_path.with_extension("deskforge-rice.df-tmp");
+    let tmp_path = dst_path.with_extension("kagami-rice.df-tmp");
     {
         let file = File::create(&tmp_path)
             .map_err(|e| format!("Export-Datei konnte nicht erstellt werden: {}", e))?;
@@ -284,7 +284,7 @@ fn backup_and_write_dotfile(target: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let bak = target.with_extension("deskforge.bak");
+    let bak = target.with_extension("kagami.bak");
     if target.is_file() && !bak.exists() {
         let _ = fs::copy(target, &bak);
     }
@@ -296,10 +296,10 @@ fn backup_and_write_dotfile(target: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-/// Imports a `.deskforge-rice` bundle safely (strict filename allowlist, Zip-Slip & Zip-Bomb
+/// Imports a `.kagami-rice` bundle safely (strict filename allowlist, Zip-Slip & Zip-Bomb
 /// protection, zero shell-permission escalation) and applies wallpaper, profile, widgets,
 /// config, and optional Starship/Fastfetch dotfiles live.
-// [SECURITY-HYPOTHESIS] CWE-22 / CWE-409: Untrusted `.deskforge-rice` archive shared online
+// [SECURITY-HYPOTHESIS] CWE-22 / CWE-409: Untrusted `.kagami-rice` archive shared online
 // could contain path-traversal entries (`../`), decompression bombs, or malicious JSON.
 // [SECURITY-VERIFIED] Strict 4-file allowlist, `enclosed_name()` check, hard byte limits
 // (`read_bounded_entry`), `image::decode` validation before saving wallpaper, and zero changes
@@ -315,7 +315,7 @@ pub fn import_bundle_from_path(
     let file = File::open(src_path)
         .map_err(|e| format!("Bundle konnte nicht geöffnet werden: {}", e))?;
     let mut archive = ZipArchive::new(file)
-        .map_err(|e| format!("Ungültiges .deskforge-rice Archiv: {}", e))?;
+        .map_err(|e| format!("Ungültiges .kagami-rice Archiv: {}", e))?;
 
     if archive.len() > MAX_ARCHIVE_ENTRIES {
         return Err("Archiv enthält zu viele Einträge".into());
@@ -442,7 +442,7 @@ pub fn import_bundle_from_path(
 
     let pushes = apply_profile_to_disk(app_root, widgets_root, cfg, &profile)?;
 
-    // 3. Restore Starship & Fastfetch dotfiles (with `.deskforge.bak` safety backup)
+    // 3. Restore Starship & Fastfetch dotfiles (with `.kagami.bak` safety backup)
     let home = user_home_override
         .map(PathBuf::from)
         .or_else(default_user_home);
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn roundtrip_export_and_import_restores_widgets_wallpaper_and_dotfiles() {
         let base = std::env::temp_dir().join(format!(
-            "deskforge-rice-test-{}",
+            "kagami-rice-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -566,7 +566,7 @@ mod tests {
             ..Default::default()
         };
 
-        let bundle_file = base.join("my-rice.deskforge-rice");
+        let bundle_file = base.join("my-rice.kagami-rice");
         let exp = export_bundle_to_path(
             &src_app,
             &src_widgets,
@@ -617,14 +617,14 @@ mod tests {
     #[test]
     fn import_blocks_zip_slip_entries() {
         let base = std::env::temp_dir().join(format!(
-            "deskforge-zipslip-{}",
+            "kagami-zipslip-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
         fs::create_dir_all(&base).unwrap();
-        let bad_zip = base.join("evil.deskforge-rice");
+        let bad_zip = base.join("evil.kagami-rice");
         {
             let f = File::create(&bad_zip).unwrap();
             let mut z = ZipWriter::new(f);

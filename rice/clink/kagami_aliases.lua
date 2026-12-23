@@ -1,4 +1,4 @@
--- DeskForge unified commands + PowerShell cmdlet passthrough for cmd.exe via Clink
+-- Kagami unified commands + PowerShell cmdlet passthrough for cmd.exe via Clink
 local function has_tool(name)
     local p = io.popen("where " .. name .. " >nul 2>nul && echo 1")
     if not p then return false end

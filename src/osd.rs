@@ -1,4 +1,4 @@
-/// SwayOSD-style floating glass overlay HTML/CSS/JS rendered inside DeskForge's
+/// SwayOSD-style floating glass overlay HTML/CSS/JS rendered inside Kagami's
 /// click-through, no-activate, Acrylic-blurred OSD WebView window.
 pub const OSD_HTML: &str = r#"<!doctype html>
 <html lang="de">
@@ -6,11 +6,11 @@ pub const OSD_HTML: &str = r#"<!doctype html>
 <meta charset="utf-8" />
 <style>
   :root {
-    --df-fg: #f4f6fa;
-    --df-fg-muted: rgba(244, 246, 250, 0.62);
-    --df-accent: #c59659;
-    --df-accent-glow: rgba(197, 150, 89, 0.42);
-    --df-line: rgba(255, 255, 255, 0.14);
+    --kg-fg: #f4f6fa;
+    --kg-fg-muted: rgba(244, 246, 250, 0.62);
+    --kg-accent: #c59659;
+    --kg-accent-glow: rgba(197, 150, 89, 0.42);
+    --kg-line: rgba(255, 255, 255, 0.14);
     --mono: "JetBrainsMono NF", "JetBrainsMono Nerd Font", "Cascadia Code", Consolas, monospace;
     --sans: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   }
@@ -40,7 +40,7 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     background: linear-gradient(180deg, rgba(16, 17, 21, 0.72) 0%, rgba(11, 12, 16, 0.64) 100%);
     border: 1px solid rgba(255, 255, 255, 0.13);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
-    color: var(--df-fg);
+    color: var(--kg-fg);
     opacity: 0;
     transform: translateY(6px) scale(0.97);
     transition: opacity 0.16s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
@@ -57,15 +57,15 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--df-accent);
-    filter: drop-shadow(0 0 8px var(--df-accent-glow));
+    color: var(--kg-accent);
+    filter: drop-shadow(0 0 8px var(--kg-accent-glow));
   }
   .ico svg {
     width: 20px;
     height: 20px;
   }
   .pill.muted .ico {
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     filter: none;
   }
 
@@ -88,7 +88,7 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     font-weight: 600;
     letter-spacing: 0.14em;
     text-transform: uppercase;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -99,11 +99,11 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     font-weight: 700;
     letter-spacing: 0.02em;
     font-variant-numeric: tabular-nums;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     white-space: nowrap;
   }
   .pill.muted .val {
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
   }
 
   .track {
@@ -120,8 +120,8 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     height: 100%;
     width: 0%;
     border-radius: 99px;
-    background: var(--df-accent);
-    box-shadow: 0 0 10px var(--df-accent-glow);
+    background: var(--kg-accent);
+    box-shadow: 0 0 10px var(--kg-accent-glow);
     transition: width 0.08s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .pill.muted .fill {
@@ -179,7 +179,7 @@ const ICONS = {
 };
 
 function syncLightMode(theme) {
-  const fg = (theme && theme.fg) || getComputedStyle(document.documentElement).getPropertyValue('--df-fg').trim();
+  const fg = (theme && theme.fg) || getComputedStyle(document.documentElement).getPropertyValue('--kg-fg').trim();
   const hex = fg.replace('#', '');
   if (hex.length === 6) {
     const r = parseInt(hex.slice(0, 2), 16) / 255;
@@ -190,8 +190,8 @@ function syncLightMode(theme) {
   }
 }
 
-window.addEventListener('deskforge:theme', (e) => syncLightMode(e.detail));
-syncLightMode(window.__deskforgeTheme);
+window.addEventListener('kagami:theme', (e) => syncLightMode(e.detail));
+syncLightMode(window.__kagamiTheme);
 
 window.showOsd = (payload) => {
   const pill = document.getElementById('pill');

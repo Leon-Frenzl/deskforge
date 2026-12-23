@@ -11,5 +11,5 @@ widgets/*/data.json
 chrome-newtab/wallpaper.jpg
 chrome-newtab/wallpaper.sixel
 chrome-newtab/.wallpaper.src
-deskforge.exe.WebView2/
+kagami.exe.WebView2/
 .env

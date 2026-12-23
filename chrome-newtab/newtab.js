@@ -20,7 +20,7 @@ const QUOTES = [
   'Quiet tools create room for deep work.',
 ];
 
-// 1. Live DeskForge wallpaper & theme sync
+// 1. Live Kagami wallpaper & theme sync
 let lastThemeVersion = 0;
 
 function detectLightTheme(t) {
@@ -36,19 +36,19 @@ function detectLightTheme(t) {
 }
 
 function applyLiveTheme(themeOverride) {
-  const t = themeOverride || window.DESKFORGE_LIVE_THEME;
+  const t = themeOverride || window.KAGAMI_LIVE_THEME;
   if (!t || !t.fg) return;
   const r = document.documentElement.style;
-  if (t.fg) r.setProperty('--df-fg', t.fg);
-  if (t.fg_muted) r.setProperty('--df-fg-muted', t.fg_muted);
-  if (t.accent) r.setProperty('--df-accent', t.accent);
-  if (t.accent_glow) r.setProperty('--df-accent-glow', t.accent_glow);
-  if (t.line) r.setProperty('--df-line', t.line);
-  if (t.bg_hex) r.setProperty('--df-bg', t.bg_hex);
+  if (t.fg) r.setProperty('--kg-fg', t.fg);
+  if (t.fg_muted) r.setProperty('--kg-fg-muted', t.fg_muted);
+  if (t.accent) r.setProperty('--kg-accent', t.accent);
+  if (t.accent_glow) r.setProperty('--kg-accent-glow', t.accent_glow);
+  if (t.line) r.setProperty('--kg-line', t.line);
+  if (t.bg_hex) r.setProperty('--kg-bg', t.bg_hex);
   if (Array.isArray(t.accent_rgb) && t.accent_rgb.length === 3) {
-    r.setProperty('--df-accent-r', String(t.accent_rgb[0]));
-    r.setProperty('--df-accent-g', String(t.accent_rgb[1]));
-    r.setProperty('--df-accent-b', String(t.accent_rgb[2]));
+    r.setProperty('--kg-accent-r', String(t.accent_rgb[0]));
+    r.setProperty('--kg-accent-g', String(t.accent_rgb[1]));
+    r.setProperty('--kg-accent-b', String(t.accent_rgb[2]));
   }
   if (t.font_family && t.font_family.trim() && !/^(system|default)$/i.test(t.font_family.trim())) {
     const cleanFont = t.font_family.replace(/["'\\]/g, '');
@@ -71,7 +71,7 @@ function applyLiveTheme(themeOverride) {
   }
 }
 
-async function pollLiveDeskForgeTheme() {
+async function pollLiveKagamiTheme() {
   if (document.visibilityState !== 'visible') return;
   const endpoint = window.location.protocol.startsWith('http')
     ? '/theme.json'
@@ -85,7 +85,7 @@ async function pollLiveDeskForgeTheme() {
       applyLiveTheme(t);
     }
   } catch {
-    // DeskForge local server offline — keep static theme.js
+    // Kagami local server offline — keep static theme.js
   }
 }
 
@@ -437,8 +437,8 @@ document.addEventListener('keydown', (e) => {
 
 // Init
 applyLiveTheme();
-pollLiveDeskForgeTheme();
-setInterval(pollLiveDeskForgeTheme, 4000);
+pollLiveKagamiTheme();
+setInterval(pollLiveKagamiTheme, 4000);
 applyBgMode(localStorage.getItem(KEY_BG) || 'wallpaper');
 initSecBar();
 updateClock();

@@ -134,7 +134,7 @@ fn write_log_line_at(log_path: &Path, line: &str, max_bytes: u64) {
 }
 
 pub fn log_file_path(app_root: &Path) -> PathBuf {
-    app_root.join("logs").join("deskforge.log")
+    app_root.join("logs").join("kagami.log")
 }
 
 pub fn log_event(lvl: &str, code: &str, src: &str, msg: &str, attrs: &[(&str, &str)]) {
@@ -146,7 +146,7 @@ pub fn log_event(lvl: &str, code: &str, src: &str, msg: &str, attrs: &[(&str, &s
 }
 
 /// Initializes structured file logging and installs a global panic hook that records
-/// crashes to `<app_root>/logs/deskforge.log` before terminating.
+/// crashes to `<app_root>/logs/kagami.log` before terminating.
 pub fn init_logging_and_panic_hook(app_root: PathBuf) {
     let _ = LOG_ROOT.set(app_root.clone());
     let ver = env!("CARGO_PKG_VERSION");
@@ -154,7 +154,7 @@ pub fn init_logging_and_panic_hook(app_root: PathBuf) {
         "INFO",
         "APP_START",
         "core.main",
-        "DeskForge started",
+        "Kagami started",
         &[("version", ver), ("os", std::env::consts::OS), ("arch", std::env::consts::ARCH)],
     );
 
@@ -185,9 +185,9 @@ pub fn init_logging_and_panic_hook(app_root: PathBuf) {
     }));
 }
 
-/// Exports a privacy-safe diagnostic archive (`exports/deskforge-diag.zip`) containing
+/// Exports a privacy-safe diagnostic archive (`exports/kagami-diag.zip`) containing
 /// version, monitor geometry, sync adapter states, widget metadata (never `data.json`),
-/// and the tail of `logs/deskforge.log`.
+/// and the tail of `logs/kagami.log`.
 // [SECURITY-HYPOTHESIS] CWE-200 (Exposure of Sensitive Information):
 // Diagnostic archives shared on public GitHub issues could leak user widget storage (`data.json`),
 // environment variables, or local tokens if raw config/widget directories were bundled.
@@ -200,7 +200,7 @@ pub fn export_diagnostics_bundle(
 ) -> Result<PathBuf, String> {
     let exports_dir = app_root.join("exports");
     fs::create_dir_all(&exports_dir).map_err(|e| e.to_string())?;
-    let out_path = exports_dir.join("deskforge-diag.zip");
+    let out_path = exports_dir.join("kagami-diag.zip");
 
     let monitors: Vec<serde_json::Value> = win_desktop::list_monitors()
         .into_iter()
@@ -258,7 +258,7 @@ pub fn export_diagnostics_bundle(
     });
     let report_json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
 
-    let tmp_zip = exports_dir.join("deskforge-diag.zip.tmp");
+    let tmp_zip = exports_dir.join("kagami-diag.zip.tmp");
     let file = fs::File::create(&tmp_zip).map_err(|e| e.to_string())?;
     let mut zw = ZipWriter::new(file);
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -275,7 +275,7 @@ pub fn export_diagnostics_bundle(
         } else {
             &raw[..]
         };
-        zw.start_file("deskforge.log", opts)
+        zw.start_file("kagami.log", opts)
             .map_err(|e| e.to_string())?;
         zw.write_all(slice).map_err(|e| e.to_string())?;
     }
@@ -319,7 +319,7 @@ mod tests {
     fn rotates_log_file_when_exceeding_max_bytes() {
         let tmp = std::env::temp_dir().join(format!("df-log-rot-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        let lp = tmp.join("deskforge.log");
+        let lp = tmp.join("kagami.log");
         write_log_line_at(&lp, &"a".repeat(200), 128);
         write_log_line_at(&lp, "second-line\n", 128);
         assert!(lp.with_extension("log.1").is_file());
@@ -366,7 +366,7 @@ mod tests {
             assert!(!content.contains("TOP_SECRET_PII"));
         }
         assert!(names.contains(&"system-report.json".to_string()));
-        assert!(names.contains(&"deskforge.log".to_string()));
+        assert!(names.contains(&"kagami.log".to_string()));
         assert!(!names.iter().any(|n| n.contains("data.json")));
 
         let _ = fs::remove_dir_all(&tmp);

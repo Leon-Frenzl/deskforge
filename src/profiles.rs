@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn roundtrip_capture_save_apply_and_delete() {
         let base = std::env::temp_dir().join(format!(
-            "deskforge_profile_test_{}",
+            "kagami_profile_test_{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

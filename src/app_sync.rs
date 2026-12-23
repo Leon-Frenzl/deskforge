@@ -572,7 +572,7 @@ pub fn apply_vscode_to_file(
         if let Ok(pretty) = serde_json::to_string_pretty(&bak) {
             let _ = atomic_write_string(backup_path, &pretty);
         }
-        let raw_bak = settings_path.with_extension("json.deskforge.bak");
+        let raw_bak = settings_path.with_extension("json.kagami.bak");
         if settings_path.is_file() && !raw_bak.exists() {
             let _ = fs::copy(settings_path, raw_bak);
         }
@@ -657,10 +657,10 @@ pub fn reset_vscode_all(app_root: &Path) -> Result<usize, String> {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Obsidian Adapter (Vault snippets/deskforge-theme.css + appearance.json)
+// 3. Obsidian Adapter (Vault snippets/kagami-theme.css + appearance.json)
 // ---------------------------------------------------------------------------
 
-const OBSIDIAN_SNIPPET_NAME: &str = "deskforge-theme";
+const OBSIDIAN_SNIPPET_NAME: &str = "kagami-theme";
 
 fn discover_obsidian_vaults() -> Vec<PathBuf> {
     let Ok(appdata) = std::env::var("APPDATA") else {
@@ -722,7 +722,7 @@ pub fn build_obsidian_css(theme: &ThemePalette, font_family: &str) -> String {
         )
     };
     format!(
-        r#"/* Auto-generated live by DeskForge — safe to disable via Settings -> Appearance -> CSS Snippets */
+        r#"/* Auto-generated live by Kagami — safe to disable via Settings -> Appearance -> CSS Snippets */
 .theme-dark, .theme-light {{
   --background-primary: {bg_pri};
   --background-secondary: {bg_sec};
@@ -818,7 +818,7 @@ pub fn reset_obsidian_all() -> Result<usize, String> {
 // 3b. Yazi Terminal File Manager Adapter (Adaptive Light/Dark theme.toml)
 // ---------------------------------------------------------------------------
 
-const YAZI_MANAGED_HEADER: &str = "# DeskForge managed Yazi theme";
+const YAZI_MANAGED_HEADER: &str = "# Kagami managed Yazi theme";
 
 pub fn yazi_config_dir() -> Option<PathBuf> {
     #[cfg(windows)]
@@ -836,7 +836,7 @@ pub fn is_yazi_installed(app_root: &Path) -> bool {
         return true;
     }
     if let Some(la) = std::env::var_os("LOCALAPPDATA")
-        && PathBuf::from(la).join("DeskForge").join("bin").join("yazi.exe").is_file() {
+        && PathBuf::from(la).join("Kagami").join("bin").join("yazi.exe").is_file() {
             return true;
         }
     if let Some(path_var) = std::env::var_os("PATH") {
@@ -1023,7 +1023,7 @@ pub fn apply_yazi_theme_at(
     // Create a clean minimal starter yazi.toml only if user has none yet
     let yazi_cfg_path = cfg_dir.join("yazi.toml");
     if !yazi_cfg_path.exists() {
-        let starter = r#"# DeskForge starter config for Yazi
+        let starter = r#"# Kagami starter config for Yazi
 [mgr]
 ratio = [1, 3, 4]
 sort_by = "natural"
@@ -1071,8 +1071,8 @@ pub fn reset_yazi_theme(app_root: &Path) -> Result<(), String> {
 // 7. Discord (Vencord / Vesktop quickCss.css) & Spotify (Spicetify color.ini)
 // ---------------------------------------------------------------------------
 
-const VENCORD_BEGIN: &str = "/* DESKFORGE-THEME-START */";
-const VENCORD_END: &str = "/* DESKFORGE-THEME-END */";
+const VENCORD_BEGIN: &str = "/* KAGAMI-THEME-START */";
+const VENCORD_END: &str = "/* KAGAMI-THEME-END */";
 
 pub fn vencord_css_targets() -> Vec<(&'static str, PathBuf)> {
     let mut out = Vec::new();
@@ -1186,7 +1186,7 @@ pub fn build_spicetify_color_ini(theme: &ThemePalette) -> String {
     let accent = clean(&theme.accent);
     let fg = clean(&theme.fg);
     format!(
-        "[DeskForge]\ntext               = {fg}\nsubtext            = a0a8ba\nmain               = {main_bg}\nsidebar            = {sidebar}\nplayer             = {sidebar}\ncard               = {card}\nshadow             = 000000\nselected-row       = {card}\nbutton             = {accent}\nbutton-active      = {accent}\nbutton-disabled    = 4b5563\ntab-active         = {accent}\nnotification       = {accent}\nnotification-error = f87171\n"
+        "[Kagami]\ntext               = {fg}\nsubtext            = a0a8ba\nmain               = {main_bg}\nsidebar            = {sidebar}\nplayer             = {sidebar}\ncard               = {card}\nshadow             = 000000\nselected-row       = {card}\nbutton             = {accent}\nbutton-active      = {accent}\nbutton-disabled    = 4b5563\ntab-active         = {accent}\nnotification       = {accent}\nnotification-error = f87171\n"
     )
 }
 
@@ -1194,7 +1194,7 @@ pub fn apply_spicetify_theme(theme: &ThemePalette) -> Result<bool, String> {
     let Some(themes_dir) = spicetify_themes_dir() else {
         return Ok(false);
     };
-    let df_dir = themes_dir.join("DeskForge");
+    let df_dir = themes_dir.join("Kagami");
     fs::create_dir_all(&df_dir).map_err(|e| e.to_string())?;
     atomic_write_string(&df_dir.join("color.ini"), &build_spicetify_color_ini(theme))?;
     Ok(true)
@@ -1204,7 +1204,7 @@ pub fn reset_spicetify_theme() -> Result<bool, String> {
     let Some(themes_dir) = spicetify_themes_dir() else {
         return Ok(false);
     };
-    let df_dir = themes_dir.join("DeskForge");
+    let df_dir = themes_dir.join("Kagami");
     if df_dir.is_dir() {
         fs::remove_dir_all(&df_dir).map_err(|e| e.to_string())?;
         return Ok(true);
@@ -1305,7 +1305,7 @@ pub fn adapter_statuses(app_root: &Path, sync_cfg: &SyncConfig) -> Vec<AdapterSt
         installed: true,
         enabled: sync_cfg.terminal,
         has_backup: false,
-        detail: "DeskForge Obsidian Light/Dark + Nerd Font + Prompt".into(),
+        detail: "Kagami Obsidian Light/Dark + Nerd Font + Prompt".into(),
     });
 
     // 5. Browser Stack
@@ -1371,7 +1371,7 @@ pub fn adapter_statuses(app_root: &Path, sync_cfg: &SyncConfig) -> Vec<AdapterSt
     let spice_dir = spicetify_themes_dir();
     let spice_has = spice_dir
         .as_ref()
-        .map(|d| d.join("DeskForge").join("color.ini").is_file())
+        .map(|d| d.join("Kagami").join("color.ini").is_file())
         .unwrap_or(false);
     out.push(AdapterStatus {
         id: "spicetify".into(),
@@ -1380,7 +1380,7 @@ pub fn adapter_statuses(app_root: &Path, sync_cfg: &SyncConfig) -> Vec<AdapterSt
         enabled: sync_cfg.spicetify,
         has_backup: spice_has,
         detail: if spice_dir.is_some() {
-            "Themes/DeskForge/color.ini live synchronisiert".into()
+            "Themes/Kagami/color.ini live synchronisiert".into()
         } else {
             "Spicetify nicht installiert".into()
         },
@@ -1417,11 +1417,11 @@ pub fn reset_adapter_by_id(app_root: &Path, id: &str) -> Result<String, String> 
         }
         "discord" => {
             let n = reset_discord_all()?;
-            Ok(format!("DeskForge CSS-Block in {} Discord-Konfig(s) entfernt.", n))
+            Ok(format!("Kagami CSS-Block in {} Discord-Konfig(s) entfernt.", n))
         }
         "spicetify" => {
             let _ = reset_spicetify_theme()?;
-            Ok("Spicetify DeskForge-Theme entfernt.".into())
+            Ok("Spicetify Kagami-Theme entfernt.".into())
         }
         _ => Err(format!("Reset für Adapter '{}' nicht unterstützt.", id)),
     }
@@ -1464,7 +1464,7 @@ mod tests {
     #[test]
     fn vscode_adapter_applies_and_resets_cleanly() {
         let dir = std::env::temp_dir().join(format!(
-            "deskforge-vsc-test-{}",
+            "kagami-vsc-test-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -1509,7 +1509,7 @@ mod tests {
     #[test]
     fn obsidian_adapter_applies_idempotently_and_resets() {
         let dir = std::env::temp_dir().join(format!(
-            "deskforge-obs-test-{}",
+            "kagami-obs-test-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -1527,7 +1527,7 @@ mod tests {
         apply_obsidian_vault(&dir, &nord, "JetBrainsMono Nerd Font").expect("apply 1");
         apply_obsidian_vault(&dir, &nord, "JetBrainsMono Nerd Font").expect("apply 2");
 
-        let css = fs::read_to_string(obs.join("snippets").join("deskforge-theme.css")).unwrap();
+        let css = fs::read_to_string(obs.join("snippets").join("kagami-theme.css")).unwrap();
         assert!(css.contains("#88c0d0"));
         assert!(css.contains("JetBrainsMono Nerd Font"));
 
@@ -1536,7 +1536,7 @@ mod tests {
         assert_eq!(snips.len(), 2);
 
         reset_obsidian_vault(&dir).expect("reset");
-        assert!(!obs.join("snippets").join("deskforge-theme.css").exists());
+        assert!(!obs.join("snippets").join("kagami-theme.css").exists());
         let app2: Value = serde_json::from_str(&fs::read_to_string(obs.join("appearance.json")).unwrap()).unwrap();
         let snips2 = app2["enabledCssSnippets"].as_array().unwrap();
         assert_eq!(snips2.len(), 1);
@@ -1548,7 +1548,7 @@ mod tests {
     #[test]
     fn yazi_adapter_generates_valid_light_and_dark_theme_and_resets() {
         let dir = std::env::temp_dir().join(format!(
-            "deskforge-yazi-test-{}",
+            "kagami-yazi-test-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -1606,10 +1606,10 @@ mod tests {
     }
 
     #[test]
-    fn spicetify_color_ini_contains_deskforge_section_and_accent() {
+    fn spicetify_color_ini_contains_kagami_section_and_accent() {
         let theme = resolve_theme("nord");
         let ini = build_spicetify_color_ini(&theme);
-        assert!(ini.starts_with("[DeskForge]\n"));
+        assert!(ini.starts_with("[Kagami]\n"));
         assert!(ini.contains(theme.accent.trim_start_matches('#')));
     }
 }

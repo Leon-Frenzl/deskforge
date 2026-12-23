@@ -127,67 +127,67 @@ pub fn build_gecko_css(theme: &ThemePalette, font_family: &str) -> String {
     {
         String::new()
     } else {
-        format!("  --df-font: \"{}\", system-ui, sans-serif;\n", font_family.replace('"', ""))
+        format!("  --kg-font: \"{}\", system-ui, sans-serif;\n", font_family.replace('"', ""))
     };
 
     format!(
-        r#"/* Auto-generated live by DeskForge — do not edit manually */
+        r#"/* Auto-generated live by Kagami — do not edit manually */
 :root {{
-  --df-bg: {bg};
-  --df-toolbar: {toolbar};
-  --df-fg: {fg};
-  --df-accent: {accent};
-  --df-border: {border};
-{font_decl}  --toolbar-bgcolor: var(--df-toolbar) !important;
-  --toolbar-color: var(--df-fg) !important;
-  --lwt-accent-color: var(--df-bg) !important;
-  --lwt-text-color: var(--df-fg) !important;
-  --tab-selected-bgcolor: var(--df-toolbar) !important;
-  --toolbar-field-background-color: var(--df-bg) !important;
-  --toolbar-field-color: var(--df-fg) !important;
-  --toolbar-field-focus-border-color: var(--df-accent) !important;
-  --chrome-content-separator-color: var(--df-border) !important;
-  --newtab-background-color: var(--df-bg) !important;
-  --newtab-text-primary-color: var(--df-fg) !important;
+  --kg-bg: {bg};
+  --kg-toolbar: {toolbar};
+  --kg-fg: {fg};
+  --kg-accent: {accent};
+  --kg-border: {border};
+{font_decl}  --toolbar-bgcolor: var(--kg-toolbar) !important;
+  --toolbar-color: var(--kg-fg) !important;
+  --lwt-accent-color: var(--kg-bg) !important;
+  --lwt-text-color: var(--kg-fg) !important;
+  --tab-selected-bgcolor: var(--kg-toolbar) !important;
+  --toolbar-field-background-color: var(--kg-bg) !important;
+  --toolbar-field-color: var(--kg-fg) !important;
+  --toolbar-field-focus-border-color: var(--kg-accent) !important;
+  --chrome-content-separator-color: var(--kg-border) !important;
+  --newtab-background-color: var(--kg-bg) !important;
+  --newtab-text-primary-color: var(--kg-fg) !important;
 }}
 
 #navigator-toolbox,
 #TabsToolbar,
 #titlebar {{
-  background-color: var(--df-bg) !important;
-  color: var(--df-fg) !important;
+  background-color: var(--kg-bg) !important;
+  color: var(--kg-fg) !important;
 }}
 
 #nav-bar,
 #PersonalToolbar {{
-  background-color: var(--df-toolbar) !important;
-  color: var(--df-fg) !important;
-  border-color: var(--df-border) !important;
+  background-color: var(--kg-toolbar) !important;
+  color: var(--kg-fg) !important;
+  border-color: var(--kg-border) !important;
 }}
 
 .tab-background[selected="true"] {{
-  background-color: var(--df-toolbar) !important;
-  outline: 1px solid var(--df-border) !important;
+  background-color: var(--kg-toolbar) !important;
+  outline: 1px solid var(--kg-border) !important;
 }}
 
 #urlbar-background {{
-  background-color: var(--df-bg) !important;
-  border-color: var(--df-border) !important;
+  background-color: var(--kg-bg) !important;
+  border-color: var(--kg-border) !important;
 }}
 
 #urlbar[focused="true"] > #urlbar-background {{
-  border-color: var(--df-accent) !important;
+  border-color: var(--kg-accent) !important;
 }}
 "#,
         accent = theme.accent
     )
 }
 
-/// Ensures `target_css` contains `@import "deskforge-theme.css";` at the top without
+/// Ensures `target_css` contains `@import "kagami-theme.css";` at the top without
 /// clobbering existing user rules.
 pub fn ensure_gecko_import(existing: &str) -> String {
-    const IMPORT_LINE: &str = "@import \"deskforge-theme.css\";";
-    if existing.contains("deskforge-theme.css") {
+    const IMPORT_LINE: &str = "@import \"kagami-theme.css\";";
+    if existing.contains("kagami-theme.css") {
         return existing.to_string();
     }
     if existing.trim().is_empty() {
@@ -206,10 +206,10 @@ pub fn ensure_gecko_user_js(existing: &str) -> String {
         return existing.to_string();
     }
     if existing.trim().is_empty() {
-        format!("// Enabled by DeskForge for live browser theme sync\n{}\n", PREF_LINE)
+        format!("// Enabled by Kagami for live browser theme sync\n{}\n", PREF_LINE)
     } else {
         format!(
-            "{}\n\n// Enabled by DeskForge for live browser theme sync\n{}\n",
+            "{}\n\n// Enabled by Kagami for live browser theme sync\n{}\n",
             existing.trim_end(),
             PREF_LINE
         )
@@ -254,7 +254,7 @@ fn set_hkcu_policy_string(_subkey: &str, _value_name: &str, _data: &str) -> bool
     false
 }
 
-/// Removes DeskForge's `BrowserThemeColor` policy from Chrome, Edge, and Brave under `HKCU`.
+/// Removes Kagami's `BrowserThemeColor` policy from Chrome, Edge, and Brave under `HKCU`.
 #[cfg(windows)]
 pub fn clear_chromium_policies() {
     use windows::Win32::System::Registry::{
@@ -326,7 +326,7 @@ fn sync_gecko_profiles(theme: &ThemePalette, font_family: &str) -> usize {
         if fs::create_dir_all(&chrome_dir).is_err() {
             continue;
         }
-        let theme_css_path = chrome_dir.join("deskforge-theme.css");
+        let theme_css_path = chrome_dir.join("kagami-theme.css");
         if fs::write(&theme_css_path, &css).is_err() {
             continue;
         }
@@ -349,10 +349,10 @@ fn sync_gecko_profiles(theme: &ThemePalette, font_family: &str) -> usize {
     synced
 }
 
-/// Syncs DeskForge's active theme & font to all detected browsers:
+/// Syncs Kagami's active theme & font to all detected browsers:
 /// - Updates the in-memory live state served at `http://127.0.0.1:47321/theme.json`
 /// - Sets `BrowserThemeColor` in `HKCU\Software\Policies` for installed Chrome / Edge / Brave
-/// - Writes `deskforge-theme.css` (+ imports) into installed Firefox / Zen / Floorp / LibreWolf profiles
+/// - Writes `kagami-theme.css` (+ imports) into installed Firefox / Zen / Floorp / LibreWolf profiles
 pub fn sync_all_browsers(app_root: &Path, theme: &ThemePalette, font_family: &str) -> BrowserSyncReport {
     let (ar, ag, ab) = parse_hex(&theme.accent);
     let light = is_light_palette(theme);
@@ -686,7 +686,7 @@ fn handle_client(mut stream: TcpStream, app_root: &Path) {
                     &mut stream,
                     "200 OK",
                     "application/javascript; charset=utf-8",
-                    b"window.DESKFORGE_LIVE_THEME = null;",
+                    b"window.KAGAMI_LIVE_THEME = null;",
                     cors,
                 );
             }
@@ -718,7 +718,7 @@ fn handle_client(mut stream: TcpStream, app_root: &Path) {
     }
 }
 
-/// Starts the loopback-only (`127.0.0.1:47321`) DeskForge Live New-Tab & Theme server.
+/// Starts the loopback-only (`127.0.0.1:47321`) Kagami Live New-Tab & Theme server.
 /// Works in every browser without requiring an extension or internet access.
 pub fn start_local_newtab_server(app_root: PathBuf) {
     let addr = format!("127.0.0.1:{}", NEWTAB_PORT);
@@ -759,13 +759,13 @@ mod tests {
     fn gecko_css_and_imports_are_idempotent() {
         let nord = resolve_theme("nord");
         let css = build_gecko_css(&nord, "JetBrainsMono Nerd Font");
-        assert!(css.contains("--df-accent: #88c0d0"));
+        assert!(css.contains("--kg-accent: #88c0d0"));
         assert!(css.contains("JetBrainsMono Nerd Font"));
 
         let once = ensure_gecko_import("/* custom */\n");
         let twice = ensure_gecko_import(&once);
         assert_eq!(once, twice);
-        assert!(once.starts_with("@import \"deskforge-theme.css\";"));
+        assert!(once.starts_with("@import \"kagami-theme.css\";"));
 
         let js_once = ensure_gecko_user_js("");
         let js_twice = ensure_gecko_user_js(&js_once);

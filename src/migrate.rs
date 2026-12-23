@@ -23,8 +23,8 @@ pub fn normalize_legacy_font_name(raw: &str) -> Option<String> {
 
 /// Pure, idempotent PowerShell profile hook updater.
 /// - Returns `None` if `existing` already sources the exact `shell_common_path`.
-/// - Updates stale `shell_common.ps1` paths in place if DeskForge moved.
-/// - Appends the DeskForge Unified Shell hook cleanly if missing.
+/// - Updates stale `shell_common.ps1` paths in place if Kagami moved.
+/// - Appends the Kagami Unified Shell hook cleanly if missing.
 pub fn ensure_powershell_profile_hook(existing: &str, shell_common_path: &Path) -> Option<String> {
     let escaped = shell_common_path.display().to_string().replace('\'', "''");
     let desired_line = format!("if (Test-Path '{escaped}') {{ . '{escaped}' }}");
@@ -55,7 +55,7 @@ pub fn ensure_powershell_profile_hook(existing: &str, shell_common_path: &Path) 
     if !out.is_empty() {
         out.push_str("\r\n\r\n");
     }
-    out.push_str("# DeskForge Unified Shell (Starship + Commands)\r\n");
+    out.push_str("# Kagami Unified Shell (Starship + Commands)\r\n");
     out.push_str(&desired_line);
     out.push_str("\r\n");
     Some(out)
@@ -162,7 +162,7 @@ fn migrate_saved_wallpaper_profiles(app_root: &Path) {
 fn is_installed_app_root(app_root: &Path) -> bool {
     std::env::var_os("LOCALAPPDATA")
         .map(|la| {
-            let expected = PathBuf::from(la).join("DeskForge");
+            let expected = PathBuf::from(la).join("Kagami");
             expected
                 .to_string_lossy()
                 .eq_ignore_ascii_case(&app_root.to_string_lossy())
@@ -387,7 +387,7 @@ fn heal_startup_run_entry(app_root: &Path) {
     };
     use windows::core::w;
 
-    let exe = app_root.join("deskforge.exe");
+    let exe = app_root.join("kagami.exe");
     if !exe.is_file() {
         return;
     }
@@ -409,7 +409,7 @@ fn heal_startup_run_entry(app_root: &Path) {
         let has_entry = RegGetValueW(
             hkey,
             None,
-            w!("DeskForge"),
+            w!("Kagami"),
             RRF_RT_REG_SZ,
             None,
             None,
@@ -420,7 +420,7 @@ fn heal_startup_run_entry(app_root: &Path) {
         if has_entry {
             let wide: Vec<u16> = desired.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes = core::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
-            let _ = RegSetValueExW(hkey, w!("DeskForge"), 0, REG_SZ, Some(bytes));
+            let _ = RegSetValueExW(hkey, w!("Kagami"), 0, REG_SZ, Some(bytes));
         }
         let _ = RegCloseKey(hkey);
     }
@@ -455,7 +455,7 @@ fn has_missing_companion_tools(app_root: &Path) -> bool {
     !has_nf
 }
 
-/// Runs fast, idempotent startup self-migrations whenever DeskForge starts (and triggers
+/// Runs fast, idempotent startup self-migrations whenever Kagami starts (and triggers
 /// non-blocking companion tool provisioning in the background on version upgrades).
 pub fn run_startup_migrations(app_root: &Path, cfg: &mut AppConfig) {
     let current_ver = env!("CARGO_PKG_VERSION");
@@ -473,13 +473,13 @@ pub fn run_startup_migrations(app_root: &Path, cfg: &mut AppConfig) {
 
     let is_installed = is_installed_app_root(app_root);
 
-    // 2. Ensure %LOCALAPPDATA%\DeskForge\bin is in HKCU\Environment\Path & heal HKCU Run entry
+    // 2. Ensure %LOCALAPPDATA%\Kagami\bin is in HKCU\Environment\Path & heal HKCU Run entry
     if is_installed {
         ensure_user_path_contains(&app_root.join("bin"));
         heal_startup_run_entry(app_root);
     }
 
-    // 3. Auto-sync bundled Clink Lua scripts (starship.lua + deskforge_aliases.lua)
+    // 3. Auto-sync bundled Clink Lua scripts (starship.lua + kagami_aliases.lua)
     let clink_src = app_root.join("rice").join("clink");
     if clink_src.is_dir()
         && let Some(la) = std::env::var_os("LOCALAPPDATA") {
@@ -534,7 +534,7 @@ pub fn run_startup_migrations(app_root: &Path, cfg: &mut AppConfig) {
         }
     }
 
-    // 5. On version bump in an installed DeskForge, silently provision any newly introduced Ricing tools
+    // 5. On version bump in an installed Kagami, silently provision any newly introduced Ricing tools
     if version_changed {
         cfg.last_migrated_version = current_ver.to_string();
         cfg_dirty = true;
@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn powershell_profile_hook_is_idempotent_and_heals_stale_paths() {
-        let target = Path::new(r"C:\Users\alice\AppData\Local\DeskForge\rice\shell_common.ps1");
+        let target = Path::new(r"C:\Users\alice\AppData\Local\Kagami\rice\shell_common.ps1");
         let added = ensure_powershell_profile_hook("# user aliases\r\nSet-Alias g git\r\n", target)
             .expect("should inject hook");
         assert!(added.contains("Set-Alias g git"));
@@ -597,9 +597,9 @@ mod tests {
         assert!(ensure_powershell_profile_hook(&added, target).is_none());
 
         // Stale path from moved install must be updated in place without duplicating
-        let moved = Path::new(r"D:\DeskForge\rice\shell_common.ps1");
+        let moved = Path::new(r"D:\Kagami\rice\shell_common.ps1");
         let healed = ensure_powershell_profile_hook(&added, moved).expect("should heal stale path");
-        assert!(healed.contains(r"D:\DeskForge\rice\shell_common.ps1"));
+        assert!(healed.contains(r"D:\Kagami\rice\shell_common.ps1"));
         assert!(!healed.contains(r"C:\Users\alice"));
         assert_eq!(healed.matches("shell_common.ps1").count(), 2); // Test-Path + dot-source on 1 line
     }

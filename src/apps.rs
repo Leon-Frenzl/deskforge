@@ -43,7 +43,7 @@ pub enum LaunchTarget {
     SystemYazi,
     SystemTerminal,
     InternalToggleTaskbar,
-    InternalOpenDeskForge,
+    InternalOpenKagami,
     InternalTogglePeek,
     InternalQuakeTerminal,
     InternalCheckUpdate,
@@ -53,7 +53,7 @@ pub enum LaunchTarget {
 pub enum LaunchOutcome {
     Launched,
     ToggleTaskbar,
-    OpenDeskForge,
+    OpenKagami,
     TogglePeek,
     ToggleQuakeTerminal,
     CheckUpdate,
@@ -420,7 +420,7 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
         AppEntry {
             id: "sys:quake".into(),
             name: "Quake-Terminal (Alt+Enter)".into(),
-            subtitle: "DeskForge · Drop-down Windows Terminal Overlay".into(),
+            subtitle: "Kagami · Drop-down Windows Terminal Overlay".into(),
             kind: "system".into(),
             keywords: "quake terminal shell console wt alt+enter".into(),
             confirm: false,
@@ -434,7 +434,7 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
         AppEntry {
             id: "sys:peek".into(),
             name: "Desktop-Peek (Alt+D)".into(),
-            subtitle: "DeskForge · Durch Fenster auf Widgets schauen".into(),
+            subtitle: "Kagami · Durch Fenster auf Widgets schauen".into(),
             kind: "system".into(),
             keywords: "peek desktop widgets durchsichtig fenster ausblenden alt+d".into(),
             confirm: false,
@@ -448,7 +448,7 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
         AppEntry {
             id: "sys:taskbar".into(),
             name: "Taskbar ein-/ausblenden".into(),
-            subtitle: "DeskForge · Windows-Taskleiste umschalten".into(),
+            subtitle: "Kagami · Windows-Taskleiste umschalten".into(),
             kind: "system".into(),
             keywords: "taskbar taskleiste toggle ausblenden einblenden".into(),
             confirm: false,
@@ -460,28 +460,28 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
             target: LaunchTarget::InternalToggleTaskbar,
         },
         AppEntry {
-            id: "sys:deskforge".into(),
-            name: "DeskForge Studio".into(),
-            subtitle: "DeskForge · Widgets, Themes & Layouts (Ctrl+Alt+W)".into(),
+            id: "sys:kagami".into(),
+            name: "Kagami Studio".into(),
+            subtitle: "Kagami · Widgets, Themes & Layouts (Ctrl+Alt+W)".into(),
             kind: "system".into(),
-            keywords: "deskforge widgets themes design layout einstellungen".into(),
+            keywords: "kagami widgets themes design layout einstellungen".into(),
             confirm: false,
             uses: 0,
             low_priority: false,
             group: None,
             variant_rank: 0,
             icon_data_url: None,
-            target: LaunchTarget::InternalOpenDeskForge,
+            target: LaunchTarget::InternalOpenKagami,
         },
         AppEntry {
             id: "sys:update".into(),
-            name: "DeskForge Update prüfen / installieren".into(),
+            name: "Kagami Update prüfen / installieren".into(),
             subtitle: format!(
-                "DeskForge v{} · 1-Klick Auto-Update & Migration",
+                "Kagami v{} · 1-Klick Auto-Update & Migration",
                 env!("CARGO_PKG_VERSION")
             ),
             kind: "system".into(),
-            keywords: "update upgrade version aktualisieren deskforge release neu".into(),
+            keywords: "update upgrade version aktualisieren kagami release neu".into(),
             confirm: false,
             uses: 0,
             low_priority: false,
@@ -535,7 +535,7 @@ fn builtin_entries(usage: &HashMap<String, u32>) -> Vec<AppEntry> {
         AppEntry {
             id: "sys:yazi".into(),
             name: "Yazi (Dateimanager)".into(),
-            subtitle: "DeskForge · Wallpaper-Theme Terminal-Dateimanager".into(),
+            subtitle: "Kagami · Wallpaper-Theme Terminal-Dateimanager".into(),
             kind: "system".into(),
             keywords: "yazi files dateien ordner explorer manager terminal".into(),
             confirm: false,
@@ -918,7 +918,7 @@ fn shell_run_as_admin(file: &str, args: Option<&str>, cwd: Option<&str>) -> Resu
 
             // Windows 11 bypasses DefTerm delegation across UAC elevation, which otherwise opens
             // elevated PowerShell/CMD in the legacy blue `conhost.exe`. Wrap console shells in `wt.exe`
-            // so elevated terminals keep DeskForge Obsidian colors, 88% transparency, Nerd Font & Starship!
+            // so elevated terminals keep Kagami Obsidian colors, 88% transparency, Nerd Font & Starship!
             if matches!(exe_name.as_str(), "powershell.exe" | "pwsh.exe" | "cmd.exe")
                 && !lnk_args.to_ascii_lowercase().contains("-windowstyle hidden")
             {
@@ -1129,7 +1129,7 @@ fn execute_target(target: &LaunchTarget, as_admin: bool) -> Result<LaunchOutcome
         }
         LaunchTarget::SystemYazi => {
             let yazi_exe = std::env::var_os("LOCALAPPDATA")
-                .map(|la| PathBuf::from(la).join("DeskForge").join("bin").join("yazi.exe"))
+                .map(|la| PathBuf::from(la).join("Kagami").join("bin").join("yazi.exe"))
                 .filter(|p| p.is_file())
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| "yazi".to_string());
@@ -1161,7 +1161,7 @@ fn execute_target(target: &LaunchTarget, as_admin: bool) -> Result<LaunchOutcome
             Ok(LaunchOutcome::Launched)
         }
         LaunchTarget::InternalToggleTaskbar => Ok(LaunchOutcome::ToggleTaskbar),
-        LaunchTarget::InternalOpenDeskForge => Ok(LaunchOutcome::OpenDeskForge),
+        LaunchTarget::InternalOpenKagami => Ok(LaunchOutcome::OpenKagami),
         LaunchTarget::InternalTogglePeek => Ok(LaunchOutcome::TogglePeek),
         LaunchTarget::InternalQuakeTerminal => Ok(LaunchOutcome::ToggleQuakeTerminal),
         LaunchTarget::InternalCheckUpdate => Ok(LaunchOutcome::CheckUpdate),
@@ -1172,7 +1172,7 @@ fn execute_target(target: &LaunchTarget, as_admin: bool) -> Result<LaunchOutcome
 fn execute_target(target: &LaunchTarget, _as_admin: bool) -> Result<LaunchOutcome, String> {
     match target {
         LaunchTarget::InternalToggleTaskbar => Ok(LaunchOutcome::ToggleTaskbar),
-        LaunchTarget::InternalOpenDeskForge => Ok(LaunchOutcome::OpenDeskForge),
+        LaunchTarget::InternalOpenKagami => Ok(LaunchOutcome::OpenKagami),
         LaunchTarget::InternalTogglePeek => Ok(LaunchOutcome::TogglePeek),
         LaunchTarget::InternalQuakeTerminal => Ok(LaunchOutcome::ToggleQuakeTerminal),
         LaunchTarget::InternalCheckUpdate => Ok(LaunchOutcome::CheckUpdate),
@@ -1251,10 +1251,10 @@ mod tests {
     #[test]
     fn resolves_windows_lnk_shortcut_cleanly() {
         if let Ok(appdata) = std::env::var("APPDATA") {
-            let lnk = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\DeskForge.lnk");
+            let lnk = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\Kagami.lnk");
             if lnk.is_file() {
-                let (target, _args, _cwd) = resolve_lnk_shortcut(&lnk).expect("resolve DeskForge.lnk");
-                assert!(target.to_ascii_lowercase().ends_with("deskforge.exe"));
+                let (target, _args, _cwd) = resolve_lnk_shortcut(&lnk).expect("resolve Kagami.lnk");
+                assert!(target.to_ascii_lowercase().ends_with("kagami.exe"));
             }
         }
     }

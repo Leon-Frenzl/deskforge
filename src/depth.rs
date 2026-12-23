@@ -358,13 +358,13 @@ impl DepthService {
 
         std::fs::create_dir_all(&self.models_dir).map_err(|e| e.to_string())?;
         println!(
-            "[deskforge] Downloading BiRefNet_lite ONNX model (213 MB) to {} ...",
+            "[kagami] Downloading BiRefNet_lite ONNX model (213 MB) to {} ...",
             model_path.display()
         );
 
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(600))
-            .user_agent("DeskForge/0.1")
+            .user_agent("Kagami/0.1")
             .build()
             .map_err(|e| e.to_string())?;
 
@@ -382,7 +382,7 @@ impl DepthService {
         let tmp_path = self.models_dir.join(format!("{}.part", BIREFNET_MODEL_FILE));
         std::fs::write(&tmp_path, &bytes).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp_path, &model_path).map_err(|e| e.to_string())?;
-        println!("[deskforge] BiRefNet_lite model ready.");
+        println!("[kagami] BiRefNet_lite model ready.");
         Ok(model_path)
     }
 
@@ -395,7 +395,7 @@ impl DepthService {
         let model_path = self.ensure_model_downloaded()?;
         if self.onnx_env.is_none() {
             let env = ort::init()
-                .with_name("deskforge")
+                .with_name("kagami")
                 .build()
                 .map_err(|e| format!("ONNX init error: {}", e))?;
             self.onnx_env = Some(env);

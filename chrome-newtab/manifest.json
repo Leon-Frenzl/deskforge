@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "DeskForge — HUD New Tab",
+  "name": "Kagami — HUD New Tab",
   "version": "1.1.0",
-  "description": "Frameless Swiss-Mono Desktop HUD New Tab page synced live with your DeskForge wallpaper theme.",
+  "description": "Frameless Swiss-Mono Desktop HUD New Tab page synced live with your Kagami wallpaper theme.",
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   }

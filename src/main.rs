@@ -80,7 +80,7 @@ fn depth_mask_store() -> &'static DepthMaskStore {
     STORE.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
 }
 
-fn serve_deskforge_protocol(
+fn serve_kagami_protocol(
     widgets_root: &Path,
     req: wry::http::Request<Vec<u8>>,
 ) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
@@ -146,14 +146,14 @@ fn serve_deskforge_protocol(
     }
 }
 
-fn deskforge_url(path: &str) -> String {
+fn kagami_url(path: &str) -> String {
     #[cfg(windows)]
     {
-        format!("http://deskforge.localhost{}", path)
+        format!("http://kagami.localhost{}", path)
     }
     #[cfg(not(windows))]
     {
-        format!("deskforge://localhost{}", path)
+        format!("kagami://localhost{}", path)
     }
 }
 
@@ -304,7 +304,7 @@ fn apply_active_widget_scale(w: &mut ActiveWidget, raw_scale: f64, persist: bool
         .set_inner_size(LogicalSize::new(sw as f64, sh as f64));
     let _ = w.webview.evaluate_script(&scale_apply_js(scale));
     let push = format!(
-        "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {}, scale: {} }} }}));",
+        "window.dispatchEvent(new CustomEvent('kagami:moved', {{ detail: {{ x: {}, y: {}, scale: {} }} }}));",
         w.manifest.x, w.manifest.y, scale
     );
     let _ = w.webview.evaluate_script(&push);
@@ -327,13 +327,13 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
       window.__dfEditKeyHandler = null;
     }}
     document.body && document.body.classList.remove('df-edit-mode');
-    window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active: false }} }}));
+    window.dispatchEvent(new CustomEvent('kagami:edit-mode', {{ detail: {{ active: false }} }}));
     return;
   }}
 
   document.body && document.body.classList.add('df-edit-mode');
   if (prevOverlay) {{
-    window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active: true }} }}));
+    window.dispatchEvent(new CustomEvent('kagami:edit-mode', {{ detail: {{ active: true }} }}));
     return;
   }}
 
@@ -347,7 +347,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
         z-index: 999999;
         pointer-events: auto;
         cursor: grab;
-        border: 1.5px dashed var(--df-accent, #7dd3fc);
+        border: 1.5px dashed var(--kg-accent, #7dd3fc);
         border-radius: 10px;
         background: rgba(125, 211, 252, 0.05);
         box-sizing: border-box;
@@ -416,7 +416,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
       }}
       .__df_eb_btn.active {{
         background: rgba(125, 211, 252, 0.22);
-        border-color: var(--df-accent, #7dd3fc);
+        border-color: var(--kg-accent, #7dd3fc);
         color: #ffffff;
       }}
       .__df_eb_btn.warn {{
@@ -445,7 +445,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
         justify-content: flex-end;
         padding: 3px;
         box-sizing: border-box;
-        color: var(--df-accent, #7dd3fc);
+        color: var(--kg-accent, #7dd3fc);
         border-bottom-right-radius: 8px;
         background: linear-gradient(135deg, transparent 48%, rgba(11, 13, 18, 0.72) 49%);
       }}
@@ -460,7 +460,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
         padding: 2px 6px;
         border-radius: 5px;
         background: rgba(11, 13, 18, 0.92);
-        border: 1px solid var(--df-accent, #7dd3fc);
+        border: 1px solid var(--kg-accent, #7dd3fc);
         color: #f8fafc;
         font: 700 10px/1.2 "Space Mono", Consolas, monospace;
         pointer-events: none;
@@ -547,7 +547,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
         width: 100%;
         min-width: 96px;
         height: 4px;
-        accent-color: var(--df-accent, #7dd3fc);
+        accent-color: var(--kg-accent, #7dd3fc);
         cursor: pointer;
         margin: 2px 0;
       }}
@@ -567,7 +567,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
         padding: 4px 7px;
         outline: none;
       }}
-      .__df_eb_input:focus {{ border-color: var(--df-accent, #7dd3fc); }}
+      .__df_eb_input:focus {{ border-color: var(--kg-accent, #7dd3fc); }}
       .__df_eb_actions {{
         display: flex;
         flex-wrap: wrap;
@@ -585,7 +585,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
 
   const el = document.createElement('div');
   el.id = '__df_edit_overlay';
-  el.setAttribute('data-deskforge-drag', '');
+  el.setAttribute('data-kagami-drag', '');
 
   const state = {{
     id: '',
@@ -602,7 +602,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
 
   const bar = document.createElement('div');
   bar.className = '__df_eb_bar';
-  bar.setAttribute('data-df-no-drag', '');
+  bar.setAttribute('data-kg-no-drag', '');
   bar.innerHTML = `
     <span class="__df_eb_name" id="__df_eb_name"></span>
     <span class="__df_eb_sep"></span>
@@ -619,11 +619,11 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
 
   const panel = document.createElement('div');
   panel.className = '__df_eb_panel';
-  panel.setAttribute('data-df-no-drag', '');
+  panel.setAttribute('data-kg-no-drag', '');
 
   const handle = document.createElement('div');
   handle.className = '__df_eb_resize';
-  handle.setAttribute('data-df-no-drag', '');
+  handle.setAttribute('data-kg-no-drag', '');
   handle.title = 'Ziehen zum Skalieren (50 % – 150 %)';
   handle.innerHTML = `<svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M9.5 1.5L1.5 9.5M9.5 5.5L5.5 9.5M9.5 9.5L9.5 9.5"/></svg>`;
 
@@ -696,21 +696,21 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
     const clamped = Math.round(Math.max(0.5, Math.min(1.5, Number(nextScale) || 1.0)) * 100) / 100;
     state.scale = clamped;
     updateHeaderUi();
-    if (window.deskforge && window.deskforge.edit) {{
-      window.deskforge.edit.setScale(clamped, persistImmediate).catch(() => {{}});
+    if (window.kagami && window.kagami.edit) {{
+      window.kagami.edit.setScale(clamped, persistImmediate).catch(() => {{}});
     }}
   }}
 
   function pushSetting(patch, debounceMs = 0) {{
     Object.assign(state.settings, patch);
-    if (!window.deskforge || !window.deskforge.edit) return;
+    if (!window.kagami || !window.kagami.edit) return;
     if (debounceMs > 0) {{
       clearTimeout(settingTimer);
       settingTimer = setTimeout(() => {{
-        window.deskforge.edit.updateSettings(patch).catch(() => {{}});
+        window.kagami.edit.updateSettings(patch).catch(() => {{}});
       }}, debounceMs);
     }} else {{
-      window.deskforge.edit.updateSettings(patch).catch(() => {{}});
+      window.kagami.edit.updateSettings(patch).catch(() => {{}});
     }}
   }}
 
@@ -851,7 +851,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
         state.monitor = idx;
         updateHeaderUi();
         panel.querySelectorAll('#__df_p_mons button').forEach((x) => x.classList.toggle('active', Number(x.dataset.mon) === idx));
-        window.deskforge.edit.moveMonitor(idx).catch(() => {{}});
+        window.kagami.edit.moveMonitor(idx).catch(() => {{}});
       }});
     }});
 
@@ -905,11 +905,11 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
     const pLock = panel.querySelector('#__df_p_lock');
     if (pLock) pLock.addEventListener('click', () => toggleLock());
     const pFolder = panel.querySelector('#__df_p_folder');
-    if (pFolder) pFolder.addEventListener('click', () => window.deskforge.edit.openFolder().catch(() => {{}}));
+    if (pFolder) pFolder.addEventListener('click', () => window.kagami.edit.openFolder().catch(() => {{}}));
     const pReload = panel.querySelector('#__df_p_reload');
-    if (pReload) pReload.addEventListener('click', () => window.deskforge.edit.reload().catch(() => {{}}));
+    if (pReload) pReload.addEventListener('click', () => window.kagami.edit.reload().catch(() => {{}}));
     const pHide = panel.querySelector('#__df_p_hide');
-    if (pHide) pHide.addEventListener('click', () => window.deskforge.edit.hide().catch(() => {{}}));
+    if (pHide) pHide.addEventListener('click', () => window.kagami.edit.hide().catch(() => {{}}));
 
     syncCounterZoom();
   }}
@@ -917,8 +917,8 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
   function toggleLock() {{
     state.locked = !state.locked;
     updateHeaderUi();
-    if (window.deskforge && window.deskforge.edit) {{
-      window.deskforge.edit.setLocked(state.locked).catch(() => {{}});
+    if (window.kagami && window.kagami.edit) {{
+      window.kagami.edit.setLocked(state.locked).catch(() => {{}});
     }}
   }}
 
@@ -927,7 +927,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
   bar.querySelector('#__df_eb_pct').addEventListener('click', () => setScaleLive(1.0, true));
   bar.querySelector('#__df_eb_lock').addEventListener('click', () => toggleLock());
   bar.querySelector('#__df_eb_hide').addEventListener('click', () => {{
-    if (window.deskforge && window.deskforge.edit) window.deskforge.edit.hide().catch(() => {{}});
+    if (window.kagami && window.kagami.edit) window.kagami.edit.hide().catch(() => {{}});
   }});
   bar.querySelector('#__df_eb_mon').addEventListener('click', () => {{
     if (!state.monitors || state.monitors.length < 2) return;
@@ -935,7 +935,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
     state.monitor = nextIdx;
     updateHeaderUi();
     if (state.panelOpen) renderPanel();
-    window.deskforge.edit.moveMonitor(nextIdx).catch(() => {{}});
+    window.kagami.edit.moveMonitor(nextIdx).catch(() => {{}});
   }});
   bar.querySelector('#__df_eb_gear').addEventListener('click', () => {{
     state.panelOpen = !state.panelOpen;
@@ -953,11 +953,11 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
     if (Math.abs(next - state.scale) < 0.001) return;
     state.scale = next;
     updateHeaderUi();
-    if (window.deskforge && window.deskforge.edit) {{
-      window.deskforge.edit.setScale(next, false).catch(() => {{}});
+    if (window.kagami && window.kagami.edit) {{
+      window.kagami.edit.setScale(next, false).catch(() => {{}});
       clearTimeout(scaleSaveTimer);
       scaleSaveTimer = setTimeout(() => {{
-        window.deskforge.edit.setScale(state.scale, true).catch(() => {{}});
+        window.kagami.edit.setScale(state.scale, true).catch(() => {{}});
       }}, 180);
     }}
   }}, {{ passive: false }});
@@ -995,9 +995,9 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
     state.scale = next;
     updateHeaderUi();
     const now = performance.now();
-    if (now - lastDragSent >= 32 && window.deskforge && window.deskforge.edit) {{
+    if (now - lastDragSent >= 32 && window.kagami && window.kagami.edit) {{
       lastDragSent = now;
-      window.deskforge.edit.setScale(next, false).catch(() => {{}});
+      window.kagami.edit.setScale(next, false).catch(() => {{}});
     }}
   }});
 
@@ -1006,8 +1006,8 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
     draggingResize = false;
     tip.style.display = 'none';
     try {{ handle.releasePointerCapture(e.pointerId); }} catch (_) {{}}
-    if (window.deskforge && window.deskforge.edit) {{
-      window.deskforge.edit.setScale(state.scale, true).catch(() => {{}});
+    if (window.kagami && window.kagami.edit) {{
+      window.kagami.edit.setScale(state.scale, true).catch(() => {{}});
     }}
   }};
   handle.addEventListener('pointerup', finishResize);
@@ -1021,15 +1021,15 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
       state.panelOpen = false;
       panel.classList.remove('show');
       updateHeaderUi();
-    }} else if (window.deskforge && window.deskforge.triggerAction) {{
+    }} else if (window.kagami && window.kagami.triggerAction) {{
       e.preventDefault();
-      window.deskforge.triggerAction('edit').catch(() => {{}});
+      window.kagami.triggerAction('edit').catch(() => {{}});
     }}
   }};
   window.addEventListener('keydown', window.__dfEditKeyHandler, true);
 
-  if (window.deskforge && window.deskforge.edit) {{
-    window.deskforge.edit.getState().then((st) => {{
+  if (window.kagami && window.kagami.edit) {{
+    window.kagami.edit.getState().then((st) => {{
       if (!st || typeof st !== 'object') return;
       state.id = st.id || '';
       state.name = st.name || initLabel;
@@ -1047,7 +1047,7 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
     updateHeaderUi();
   }}
 
-  window.dispatchEvent(new CustomEvent('deskforge:edit-mode', {{ detail: {{ active: true }} }}));
+  window.dispatchEvent(new CustomEvent('kagami:edit-mode', {{ detail: {{ active: true }} }}));
 }})();"#
     )
 }
@@ -1055,14 +1055,14 @@ fn edit_mode_apply_js(active: bool, label: &str) -> String {
 fn font_apply_js(font_family: &str) -> String {
     let clean = sanitize_font_family(font_family);
     if clean.is_empty() {
-        "(() => { const apply = () => { const el = document.getElementById('deskforge-global-font'); if (el) el.remove(); if (document.documentElement) document.documentElement.style.removeProperty('--df-font'); }; apply(); if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', apply, { once: true }); })();".to_string()
+        "(() => { const apply = () => { const el = document.getElementById('kagami-global-font'); if (el) el.remove(); if (document.documentElement) document.documentElement.style.removeProperty('--kg-font'); }; apply(); if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', apply, { once: true }); })();".to_string()
     } else {
         let css = format!(
-            ":root {{ --df-font: \"{clean}\", monospace; }} html, body, body *:not(svg):not(svg *) {{ font-family: \"{clean}\", \"Segoe UI Variable\", monospace !important; }}"
+            ":root {{ --kg-font: \"{clean}\", monospace; }} html, body, body *:not(svg):not(svg *) {{ font-family: \"{clean}\", \"Segoe UI Variable\", monospace !important; }}"
         );
         let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
         format!(
-            "(() => {{ const apply = () => {{ const parent = document.head || document.documentElement; if (!parent) return; let el = document.getElementById('deskforge-global-font'); if (!el) {{ el = document.createElement('style'); el.id = 'deskforge-global-font'; parent.appendChild(el); }} el.textContent = {css_json}; }}; apply(); if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', apply, {{ once: true }}); }})();"
+            "(() => {{ const apply = () => {{ const parent = document.head || document.documentElement; if (!parent) return; let el = document.getElementById('kagami-global-font'); if (!el) {{ el = document.createElement('style'); el.id = 'kagami-global-font'; parent.appendChild(el); }} el.textContent = {css_json}; }}; apply(); if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', apply, {{ once: true }}); }})();"
         )
     }
 }
@@ -1101,7 +1101,7 @@ fn create_widget_instance(
 
     let (sw, sh) = manifest.scaled_size();
     let mut wb = WindowBuilder::new()
-        .with_title(format!("DeskForge - {}", manifest.name))
+        .with_title(format!("Kagami - {}", manifest.name))
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
@@ -1126,15 +1126,15 @@ fn create_widget_instance(
     let wid_load = manifest.id.clone();
     let proxy_load = proxy.clone();
     let proto_root = widgets_root.to_path_buf();
-    let url = deskforge_url(&format!("/widgets/{}/index.html?v={}", manifest.id, html_hash));
+    let url = kagami_url(&format!("/widgets/{}/index.html?v={}", manifest.id, html_hash));
     let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
         // `main_only = false` makes wry 0.50 use WebView2 AddScriptToExecuteOnDocumentCreated
-        // so `window.deskforge` is guaranteed defined synchronously BEFORE any inline `<script>`.
+        // so `window.kagami` is guaranteed defined synchronously BEFORE any inline `<script>`.
         .with_initialization_script_for_main_only(&init_script, false)
-        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
-            serve_deskforge_protocol(&proto_root, req)
+        .with_custom_protocol("kagami".into(), move |_wv_id, req| {
+            serve_kagami_protocol(&proto_root, req)
         })
         .with_on_page_load_handler(move |event, _url| {
             if matches!(event, PageLoadEvent::Finished) {
@@ -1166,7 +1166,7 @@ fn create_widget_instance(
     let _ = window.set_ignore_cursor_events(true);
 
     println!(
-        "[deskforge] Spawned widget '{}' ({}x{}) at ({}, {})",
+        "[kagami] Spawned widget '{}' ({}x{}) at ({}, {})",
         manifest.id, manifest.width, manifest.height, manifest.x, manifest.y
     );
 
@@ -1197,7 +1197,7 @@ fn create_launcher_window(
     let y = ((sh as f64 - height) / 2.0).max(40.0) as i32;
 
     let mut wb = WindowBuilder::new()
-        .with_title("DeskForge Launcher")
+        .with_title("Kagami Launcher")
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
@@ -1214,11 +1214,11 @@ fn create_launcher_window(
     let window = wb.build(event_loop).map_err(|e| e.to_string())?;
 
     let proto_root = widgets_root.to_path_buf();
-    let url = deskforge_url("/launcher/index.html");
+    let url = kagami_url("/launcher/index.html");
     let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
-        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
-            serve_deskforge_protocol(&proto_root, req)
+        .with_custom_protocol("kagami".into(), move |_wv_id, req| {
+            serve_kagami_protocol(&proto_root, req)
         })
         .with_url(&url)
         .with_ipc_handler(move |req| {
@@ -1250,7 +1250,7 @@ fn create_spotlight_window(
     let y = ((sh as f64) * 0.22).max(60.0) as i32;
 
     let mut wb = WindowBuilder::new()
-        .with_title("DeskForge App-Launcher")
+        .with_title("Kagami App-Launcher")
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
@@ -1278,13 +1278,13 @@ fn create_spotlight_window(
         font_apply_js(active_font)
     );
     let proto_root = widgets_root.to_path_buf();
-    let url = deskforge_url("/spotlight/index.html");
+    let url = kagami_url("/spotlight/index.html");
     let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
         .with_initialization_script_for_main_only(&init_theme, false)
-        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
-            serve_deskforge_protocol(&proto_root, req)
+        .with_custom_protocol("kagami".into(), move |_wv_id, req| {
+            serve_kagami_protocol(&proto_root, req)
         })
         .with_url(&url)
         .with_ipc_handler(move |req| {
@@ -1310,7 +1310,7 @@ fn create_osd_window(
     active_font: &str,
 ) -> Result<(Window, WebView), String> {
     let mut builder = WindowBuilder::new()
-        .with_title("DeskForge OSD")
+        .with_title("Kagami OSD")
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(false)
@@ -1338,13 +1338,13 @@ fn create_osd_window(
         font_apply_js(active_font)
     );
     let proto_root = widgets_root.to_path_buf();
-    let url = deskforge_url("/osd/index.html");
+    let url = kagami_url("/osd/index.html");
     let mut wvb = WebViewBuilder::with_web_context(web_context)
         .with_transparent(true)
         .with_background_color((0, 0, 0, 0))
         .with_initialization_script_for_main_only(&init_theme, false)
-        .with_custom_protocol("deskforge".into(), move |_wv_id, req| {
-            serve_deskforge_protocol(&proto_root, req)
+        .with_custom_protocol("kagami".into(), move |_wv_id, req| {
+            serve_kagami_protocol(&proto_root, req)
         })
         .with_url(&url);
     #[cfg(windows)]
@@ -1430,7 +1430,7 @@ fn sync_widgets(
                 }
                 if id == "clock-glass" {
                     let js = format!(
-                        "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {} }} }}));",
+                        "window.dispatchEvent(new CustomEvent('kagami:moved', {{ detail: {{ x: {}, y: {} }} }}));",
                         manifest.x, manifest.y
                     );
                     let _ = w.webview.evaluate_script(&js);
@@ -1439,7 +1439,7 @@ fn sync_widgets(
             if let Ok(html) = fs::read_to_string(dir.join("index.html")) {
                 let new_hash = hash_str(&html);
                 if new_hash != w.html_hash {
-                    let url = deskforge_url(&format!("/widgets/{}/index.html?v={}", id, new_hash));
+                    let url = kagami_url(&format!("/widgets/{}/index.html?v={}", id, new_hash));
                     let _ = w.webview.load_url(&url);
                     w.html_hash = new_hash;
                 }
@@ -1478,7 +1478,7 @@ fn sync_widgets(
                     active.insert(id.clone(), instance);
                     pending_loads.push((id, url));
                 }
-                Err(err) => eprintln!("[deskforge] failed to spawn widget '{}': {}", id, err),
+                Err(err) => eprintln!("[kagami] failed to spawn widget '{}': {}", id, err),
             }
         }
     }
@@ -1650,11 +1650,11 @@ fn main() {
     let item_peek = MenuItem::new("Desktop-Peek (Alt+D)", true, None);
     let item_quake = MenuItem::new("Quake-Terminal (Alt+Enter)", true, None);
     let item_edit = MenuItem::new("Edit-Modus umschalten (Ctrl+Alt+E)", true, None);
-    let item_launcher = MenuItem::new("DeskForge Studio & Design (Ctrl+Alt+W)", true, None);
+    let item_launcher = MenuItem::new("Kagami Studio & Design (Ctrl+Alt+W)", true, None);
     let item_taskbar = MenuItem::new("Windows-Taskbar ein-/ausblenden", true, None);
     let item_reload = MenuItem::new("Alle Widgets neu laden", true, None);
     let item_update = MenuItem::new(
-        format!("DeskForge v{} · Nach Updates suchen", env!("CARGO_PKG_VERSION")),
+        format!("Kagami v{} · Nach Updates suchen", env!("CARGO_PKG_VERSION")),
         true,
         None,
     );
@@ -1679,7 +1679,7 @@ fn main() {
     let _ = tray_menu.append(&item_quit);
 
     let _tray_icon = TrayIconBuilder::new()
-        .with_tooltip("DeskForge – Spotlight (Alt+Space) · Quake (Alt+Enter) · Peek (Alt+D)")
+        .with_tooltip("Kagami – Spotlight (Alt+Space) · Quake (Alt+Enter) · Peek (Alt+D)")
         .with_menu(Box::new(tray_menu))
         .with_icon(build_tray_icon())
         .build()
@@ -1739,32 +1739,32 @@ fn main() {
     let quake_hk_id = quake_hotkey.id();
     if let Some(ref mgr) = hotkey_manager {
         if let Err(e) = mgr.register(launcher_hotkey) {
-            eprintln!("[deskforge] could not register Ctrl+Alt+W hotkey: {}", e);
+            eprintln!("[kagami] could not register Ctrl+Alt+W hotkey: {}", e);
         }
         if let Err(e) = mgr.register(edit_mode_hotkey) {
-            eprintln!("[deskforge] could not register Ctrl+Alt+E hotkey: {}", e);
+            eprintln!("[kagami] could not register Ctrl+Alt+E hotkey: {}", e);
         }
         if let Err(e) = mgr.register(quake_hotkey) {
-            eprintln!("[deskforge] could not register Alt+Enter quake hotkey: {}", e);
+            eprintln!("[kagami] could not register Alt+Enter quake hotkey: {}", e);
         }
         if let Err(e) = mgr.register(spotlight_hotkey) {
             eprintln!(
-                "[deskforge] could not register Alt+Space hotkey ({}), trying Ctrl+Alt+Space...",
+                "[kagami] could not register Alt+Space hotkey ({}), trying Ctrl+Alt+Space...",
                 e
             );
             if let Err(e2) = mgr.register(spotlight_fallback_hotkey) {
-                eprintln!("[deskforge] could not register Ctrl+Alt+Space hotkey: {}", e2);
+                eprintln!("[kagami] could not register Ctrl+Alt+Space hotkey: {}", e2);
             } else {
                 active_spotlight_hk_id = spotlight_fallback_hotkey.id();
             }
         }
         if let Err(e) = mgr.register(peek_hotkey) {
             eprintln!(
-                "[deskforge] could not register Alt+D hotkey ({}), trying Ctrl+Alt+D...",
+                "[kagami] could not register Alt+D hotkey ({}), trying Ctrl+Alt+D...",
                 e
             );
             if let Err(e2) = mgr.register(peek_fallback_hotkey) {
-                eprintln!("[deskforge] could not register Ctrl+Alt+D hotkey: {}", e2);
+                eprintln!("[kagami] could not register Ctrl+Alt+D hotkey: {}", e2);
             } else {
                 active_peek_hk_id = peek_fallback_hotkey.id();
             }
@@ -1804,7 +1804,7 @@ fn main() {
     };
 
     // Shared WebView2 WebContext so all widgets + Spotlight share one low-RAM browser/renderer
-    let mut web_context = WebContext::new(Some(app_root.join("deskforge.exe.WebView2")));
+    let mut web_context = WebContext::new(Some(app_root.join("kagami.exe.WebView2")));
 
     // Studio Launcher is created lazily on first Ctrl+Alt+W to save ~65 MB RAM at startup
     let mut launcher_instance: Option<(Window, WebView)> = None;
@@ -1841,7 +1841,7 @@ fn main() {
         &initial_palette,
         &initial_font,
     )
-    .expect("Failed to create DeskForge OSD window");
+    .expect("Failed to create Kagami OSD window");
     let osd_gen = Arc::new(AtomicU64::new(0));
 
     // Active widgets state
@@ -1877,7 +1877,7 @@ fn main() {
                 }
     }
 
-    println!("[deskforge] Running! Press Ctrl+Alt+W or double-click the tray icon to open DeskForge.");
+    println!("[kagami] Running! Press Ctrl+Alt+W or double-click the tray icon to open Kagami.");
     let mut initial_widgets_spawned = false;
     let mut pending_release: Option<widget_sdk::ReleaseInfo> = None;
     let mut update_in_progress = false;
@@ -1973,7 +1973,7 @@ fn main() {
             Event::UserEvent(UserEvent::TriggerUpdateAction) => {
                 if update_in_progress {
                     let _ = proxy.send_event(UserEvent::ShowOsd(osd::OsdPayload::update_status(
-                        "DESKFORGE UPDATE",
+                        "KAGAMI UPDATE",
                         "LÄDT BEREITS…",
                         Some(50),
                     )));
@@ -1989,7 +1989,7 @@ fn main() {
                         let proxy_bg = proxy.clone();
                         let _ = proxy.send_event(UserEvent::ShowOsd(
                             osd::OsdPayload::update_status(
-                                "DESKFORGE UPDATE",
+                                "KAGAMI UPDATE",
                                 &format!("{} LÄDT…", tag),
                                 Some(45),
                             ),
@@ -2007,7 +2007,7 @@ fn main() {
                         return;
                     }
                 let _ = proxy.send_event(UserEvent::ShowOsd(osd::OsdPayload::update_status(
-                    "DESKFORGE UPDATE",
+                    "KAGAMI UPDATE",
                     "PRÜFE GITHUB…",
                     None,
                 )));
@@ -2047,7 +2047,7 @@ fn main() {
                         } else {
                             let _ = proxy.send_event(UserEvent::ShowOsd(
                                 osd::OsdPayload::update_status(
-                                    "DESKFORGE UPDATE",
+                                    "KAGAMI UPDATE",
                                     &format!("{} BEREIT", rel.tag),
                                     None,
                                 ),
@@ -2058,7 +2058,7 @@ fn main() {
                         if manual {
                             let _ = proxy.send_event(UserEvent::ShowOsd(
                                 osd::OsdPayload::update_status(
-                                    "DESKFORGE",
+                                    "KAGAMI",
                                     &format!("v{} AKTUELL", env!("CARGO_PKG_VERSION")),
                                     None,
                                 ),
@@ -2072,7 +2072,7 @@ fn main() {
                     Ok(tag) => {
                         let _ = proxy.send_event(UserEvent::ShowOsd(
                             osd::OsdPayload::update_status(
-                                "DESKFORGE UPDATE",
+                                "KAGAMI UPDATE",
                                 &format!("{} STARTET…", tag),
                                 Some(100),
                             ),
@@ -2085,7 +2085,7 @@ fn main() {
                     }
                     Err(err) => {
                         update_in_progress = false;
-                        eprintln!("[deskforge] update failed: {}", err);
+                        eprintln!("[kagami] update failed: {}", err);
                         let _ = proxy.send_event(UserEvent::ShowOsd(
                             osd::OsdPayload::update_status("UPDATE FEHLER", "SIEHE STUDIO", None),
                         ));
@@ -2148,7 +2148,7 @@ fn main() {
                                 let encoded = serde_json::to_string(data_map)
                                     .unwrap_or_else(|_| "{}".to_string());
                                 let push_js = format!(
-                                    "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                    "window.dispatchEvent(new CustomEvent('kagami:widget-settings', {{ detail: {} }}));",
                                     encoded
                                 );
                                 let _ = w.webview.evaluate_script(&push_js);
@@ -2191,7 +2191,7 @@ fn main() {
                     if was_occ != is_occ {
                         let visible = !is_occ;
                         let js = format!(
-                            "window.__deskforgeVisible = {v}; window.dispatchEvent(new CustomEvent('deskforge:visibility', {{ detail: {{ visible: {v} }} }}));",
+                            "window.__kagamiVisible = {v}; window.dispatchEvent(new CustomEvent('kagami:visibility', {{ detail: {{ visible: {v} }} }}));",
                             v = if visible { "true" } else { "false" }
                         );
                         let _ = w.webview.evaluate_script(&js);
@@ -2259,7 +2259,7 @@ fn main() {
                             let encoded = serde_json::to_string(&data_map)
                                 .unwrap_or_else(|_| "{}".to_string());
                             let push_js = format!(
-                                "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                "window.dispatchEvent(new CustomEvent('kagami:widget-settings', {{ detail: {} }}));",
                                 encoded
                             );
                             let _ = w.webview.evaluate_script(&push_js);
@@ -2308,7 +2308,7 @@ fn main() {
                     let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
                     if wid == "clock-glass" {
                         let _ = w.webview.evaluate_script(
-                            "window.dispatchEvent(new CustomEvent('deskforge:wallpaper-changed'));",
+                            "window.dispatchEvent(new CustomEvent('kagami:wallpaper-changed'));",
                         );
                     }
                 }
@@ -2326,7 +2326,7 @@ fn main() {
                     if !*monitor_occluded.get(&mon_idx).unwrap_or(&false)
                         && let Ok(encoded) = serde_json::to_string(&snap) {
                             let push = format!(
-                                "window.dispatchEvent(new CustomEvent('deskforge:media', {{ detail: {} }}));",
+                                "window.dispatchEvent(new CustomEvent('kagami:media', {{ detail: {} }}));",
                                 encoded
                             );
                             let _ = w.webview.evaluate_script(&push);
@@ -2523,7 +2523,7 @@ fn main() {
                                         let encoded = serde_json::to_string(&data_map)
                                             .unwrap_or_else(|_| "{}".to_string());
                                         let push_js = format!(
-                                            "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                            "window.dispatchEvent(new CustomEvent('kagami:widget-settings', {{ detail: {} }}));",
                                             encoded
                                         );
                                         let _ = w.webview.evaluate_script(&push_js);
@@ -2595,7 +2595,7 @@ fn main() {
                                 );
                                 let _ = spotlight_webview.evaluate_script(&js);
                             }
-                            Ok(LaunchOutcome::OpenDeskForge) => {
+                            Ok(LaunchOutcome::OpenKagami) => {
                                 let _ = proxy.send_event(UserEvent::CloseSpotlight);
                                 if !launcher_visible {
                                     let _ = proxy.send_event(UserEvent::ToggleLauncher);
@@ -2697,7 +2697,7 @@ fn main() {
                         w.html_hash = hash_str(&html);
                     }
                     reload_nonce = reload_nonce.wrapping_add(1);
-                    let url = deskforge_url(&format!(
+                    let url = kagami_url(&format!(
                         "/widgets/{}/index.html?v={}&r={}",
                         id, w.html_hash, reload_nonce
                     ));
@@ -2756,7 +2756,7 @@ fn main() {
                     set_webview_low_memory(&w.webview, true);
                     let visible = !*monitor_occluded.get(&mon.index).unwrap_or(&false);
                     let vis_js = format!(
-                        "window.__deskforgeVisible = {v}; window.dispatchEvent(new CustomEvent('deskforge:visibility', {{ detail: {{ visible: {v} }} }}));",
+                        "window.__kagamiVisible = {v}; window.dispatchEvent(new CustomEvent('kagami:visibility', {{ detail: {{ visible: {v} }} }}));",
                         v = if visible { "true" } else { "false" }
                     );
                     let _ = w.webview.evaluate_script(&vis_js);
@@ -2769,7 +2769,7 @@ fn main() {
                         let snap = media_service.snapshot();
                         if let Ok(payload) = serde_json::to_string(&snap) {
                             let js = format!(
-                                "window.dispatchEvent(new CustomEvent('deskforge:media', {{ detail: {} }}));",
+                                "window.dispatchEvent(new CustomEvent('kagami:media', {{ detail: {} }}));",
                                 payload
                             );
                             let _ = w.webview.evaluate_script(&js);
@@ -2828,7 +2828,7 @@ fn main() {
                                 let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
                             }
                             let js = format!(
-                                "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {} }} }}));",
+                                "window.dispatchEvent(new CustomEvent('kagami:moved', {{ detail: {{ x: {}, y: {} }} }}));",
                                 sx, sy
                             );
                             let _ = w.webview.evaluate_script(&js);
@@ -2958,7 +2958,7 @@ fn main() {
                                         store.insert(wid.clone(), png_bytes);
                                     }
                                     let snap = DepthMaskSnapshot {
-                                        mask_url: deskforge_url(&format!(
+                                        mask_url: kagami_url(&format!(
                                             "/depth-mask/{}?v={}",
                                             wid, my_gen
                                         )),
@@ -3320,7 +3320,7 @@ fn main() {
                                     let encoded = serde_json::to_string(&full_map)
                                         .unwrap_or_else(|_| "{}".to_string());
                                     let push_js = format!(
-                                        "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                        "window.dispatchEvent(new CustomEvent('kagami:widget-settings', {{ detail: {} }}));",
                                         encoded
                                     );
                                     let _ = w.webview.evaluate_script(&push_js);
@@ -3400,7 +3400,7 @@ fn main() {
                                     let _ = w.webview.evaluate_script(&theme_apply_js(&eff));
                                 }
                                 let push = format!(
-                                    "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {}, monitor: {} }} }}));",
+                                    "window.dispatchEvent(new CustomEvent('kagami:moved', {{ detail: {{ x: {}, y: {}, monitor: {} }} }}));",
                                     new_x, new_y, target_mon.index
                                 );
                                 let _ = w.webview.evaluate_script(&push);
@@ -3424,7 +3424,7 @@ fn main() {
                                 w.html_hash = hash_str(&html);
                             }
                             reload_nonce = reload_nonce.wrapping_add(1);
-                            let url = deskforge_url(&format!(
+                            let url = kagami_url(&format!(
                                 "/widgets/{}/index.html?v={}&r={}",
                                 widget_id, w.html_hash, reload_nonce
                             ));
@@ -3615,7 +3615,7 @@ fn main() {
                         let proxy_bg = proxy.clone();
                         let req_id = req.id;
                         std::thread::spawn(move || {
-                            let (ok, payload) = match widget_sdk::pick_dfwidget_file() {
+                            let (ok, payload) = match widget_sdk::pick_kgwidget_file() {
                                 Some(file) => match widget_sdk::import_widget_package(&root, &file) {
                                     Ok(manifest) => {
                                         let _ = proxy_bg.send_event(UserEvent::SyncWidgets);
@@ -3753,7 +3753,7 @@ fn main() {
                     }
                     "openUrl" => {
                         let url = req.params["url"].as_str().unwrap_or("");
-                        let ok = url.starts_with("https://github.com/Leon-Frenzl/deskforge");
+                        let ok = url.starts_with("https://github.com/Leon-Frenzl/kagami");
                         if ok {
                             #[cfg(windows)]
                             {
@@ -3941,7 +3941,7 @@ fn main() {
                             let js = format_launcher_resolve(
                                 req.id,
                                 false,
-                                &json!("Browser und DeskForge sind von Fenster-Transparenz ausgenommen."),
+                                &json!("Browser und Kagami sind von Fenster-Transparenz ausgenommen."),
                             );
                             let _ = launcher_webview.evaluate_script(&js);
                         } else {
@@ -4006,7 +4006,7 @@ fn main() {
                         let req_id = req.id;
                         let name = req.params["name"]
                             .as_str()
-                            .unwrap_or("DeskForge Rice")
+                            .unwrap_or("Kagami Rice")
                             .to_string();
                         let cfg_snap = app_config.lock().unwrap().clone();
                         let app_bg = app_root.clone();
@@ -4177,7 +4177,7 @@ fn main() {
                                                 let encoded = serde_json::to_string(&data_map)
                                                     .unwrap_or_else(|_| "{}".to_string());
                                                 let push_js = format!(
-                                                    "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                                    "window.dispatchEvent(new CustomEvent('kagami:widget-settings', {{ detail: {} }}));",
                                                     encoded
                                                 );
                                                 let _ = w.webview.evaluate_script(&push_js);
@@ -4341,7 +4341,7 @@ fn main() {
                                         w.manifest.monitor = Some(target_mon.index);
                                         w.window.set_outer_position(PhysicalPosition::new(new_x, new_y));
                                         let push = format!(
-                                            "window.dispatchEvent(new CustomEvent('deskforge:moved', {{ detail: {{ x: {}, y: {} }} }}));",
+                                            "window.dispatchEvent(new CustomEvent('kagami:moved', {{ detail: {{ x: {}, y: {} }} }}));",
                                             new_x, new_y
                                         );
                                         let _ = w.webview.evaluate_script(&push);
@@ -4403,7 +4403,7 @@ fn main() {
                                     let encoded = serde_json::to_string(&full_map)
                                         .unwrap_or_else(|_| "{}".to_string());
                                     let push_js = format!(
-                                        "window.dispatchEvent(new CustomEvent('deskforge:widget-settings', {{ detail: {} }}));",
+                                        "window.dispatchEvent(new CustomEvent('kagami:widget-settings', {{ detail: {} }}));",
                                         encoded
                                     );
                                     let _ = w.webview.evaluate_script(&push_js);
@@ -4462,7 +4462,7 @@ fn main() {
                                 w.html_hash = hash_str(&html);
                             }
                             reload_nonce = reload_nonce.wrapping_add(1);
-                            let url = deskforge_url(&format!(
+                            let url = kagami_url(&format!(
                                 "/widgets/{}/index.html?v={}&r={}",
                                 id, w.html_hash, reload_nonce
                             ));

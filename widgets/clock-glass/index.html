@@ -4,12 +4,12 @@
 <meta charset="utf-8" />
 <style>
   :root {
-    --df-fg: #eef2f7;
-    --df-accent: #38bdf8;
+    --kg-fg: #eef2f7;
+    --kg-accent: #38bdf8;
     --clock-ink: rgba(242, 246, 252, 0.90);
   }
   body.tone-dark { --clock-ink: rgba(18, 22, 28, 0.88); }
-  body.tone-theme { --clock-ink: var(--df-fg); }
+  body.tone-theme { --clock-ink: var(--kg-fg); }
 
   * { box-sizing: border-box; }
   html, body {
@@ -76,7 +76,7 @@
 </style>
 </head>
 <body>
-  <div class="stage" data-deskforge-drag>
+  <div class="stage" data-kagami-drag>
     <div class="clock-layer" id="clockLayer">
       <span id="hh">17</span>
       <span class="colon"><span></span><span></span></span>
@@ -121,8 +121,8 @@
       if (colon) {
         colon.style.margin = `0 calc(0.09em + ${Math.round(spreadPx / 2)}px)`;
       }
-      if (resizeWindow && window.deskforge && window.deskforge.resize) {
-        window.deskforge.resize(BASE_W + spreadPx, BASE_H).then(() => {
+      if (resizeWindow && window.kagami && window.kagami.resize) {
+        window.kagami.resize(BASE_W + spreadPx, BASE_H).then(() => {
           setTimeout(() => refreshMask(0), 60);
         }).catch(() => {});
       }
@@ -135,7 +135,7 @@
         return;
       }
       try {
-        const res = await window.deskforge.getDepthMask(sensitivity, depthMode);
+        const res = await window.kagami.getDepthMask(sensitivity, depthMode);
         if (reqId !== maskReqId) return;
         const img = document.getElementById('fgMask');
         img.src = res.mask_url || res.mask_data_url;
@@ -175,18 +175,18 @@
     }
 
     // Live updates pushed from Ctrl+Alt+W -> Widgets -> Anpassen
-    window.addEventListener('deskforge:widget-settings', (e) => {
+    window.addEventListener('kagami:widget-settings', (e) => {
       if (e.detail) applyAllSettings(e.detail, true);
     });
 
     // Re-align foreground cutout pixel-exact after dragging or scaling the clock
-    window.addEventListener('deskforge:moved', () => {
+    window.addEventListener('kagami:moved', () => {
       clearTimeout(maskTimer);
       maskTimer = setTimeout(() => refreshMask(0), 60);
     });
 
     // Live wallpaper change -> re-compute depth cutout automatically
-    window.addEventListener('deskforge:wallpaper-changed', () => {
+    window.addEventListener('kagami:wallpaper-changed', () => {
       clearTimeout(maskTimer);
       maskTimer = setTimeout(() => refreshMask(0), 120);
     });
@@ -204,7 +204,7 @@
       }, Math.max(250, delay));
     }
 
-    window.addEventListener('deskforge:visibility', (e) => {
+    window.addEventListener('kagami:visibility', (e) => {
       const next = !(e.detail && e.detail.visible === false);
       if (next !== isVisible) {
         isVisible = next;
@@ -222,7 +222,7 @@
 
     (async () => {
       try {
-        const all = await window.deskforge.storage.getAll();
+        const all = await window.kagami.storage.getAll();
         if (all && typeof all === 'object') {
           if (all.depth_mode === 'ai' || all.depth_mode === 'fast' || all.depth_mode === 'off') {
             depthMode = all.depth_mode;

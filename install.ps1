@@ -13,33 +13,33 @@ param(
 
 $ErrorActionPreference = "Stop"
 $src = $PSScriptRoot
-$dst = Join-Path $env:LOCALAPPDATA "DeskForge"
+$dst = Join-Path $env:LOCALAPPDATA "Kagami"
 $srcNorm = [System.IO.Path]::GetFullPath($src).TrimEnd('\')
 $dstNorm = [System.IO.Path]::GetFullPath($dst).TrimEnd('\')
 $isSelfDir = $srcNorm -ieq $dstNorm
-$isExistingInstall = Test-Path (Join-Path $dst "deskforge.exe")
+$isExistingInstall = Test-Path (Join-Path $dst "kagami.exe")
 
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 
 if (-not $ToolsOnly.IsPresent) {
     if ($isExistingInstall) {
-        Write-Host "Updating DeskForge in $dst (preserving user layout, profiles & widget data)..." -ForegroundColor Cyan
+        Write-Host "Updating Kagami in $dst (preserving user layout, profiles & widget data)..." -ForegroundColor Cyan
     } else {
-        Write-Host "Installing DeskForge to $dst ..." -ForegroundColor Cyan
+        Write-Host "Installing Kagami to $dst ..." -ForegroundColor Cyan
     }
 
     if (-not $isSelfDir) {
-        Stop-Process -Name "deskforge" -Force -ErrorAction SilentlyContinue
+        Stop-Process -Name "kagami" -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 350
 
         # Support installing both from extracted Release ZIP and directly from source repo
-        $exeSrc = Join-Path $src "deskforge.exe"
+        $exeSrc = Join-Path $src "kagami.exe"
         if (-not (Test-Path $exeSrc)) {
-            $repoExe = Join-Path $src "target\release\deskforge.exe"
+            $repoExe = Join-Path $src "target\release\kagami.exe"
             if (Test-Path $repoExe) { $exeSrc = $repoExe }
         }
         if (Test-Path $exeSrc) {
-            Copy-Item $exeSrc (Join-Path $dst "deskforge.exe") -Force
+            Copy-Item $exeSrc (Join-Path $dst "kagami.exe") -Force
         }
 
         # Copy non-empty runtime DLLs (never clobber DirectML.dll with a 0-byte placeholder)
@@ -93,22 +93,22 @@ if (-not $ToolsOnly.IsPresent) {
     }
 
     # Register Windows Startup (HKCU Run)
-    Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "DeskForge" -Value "`"$dst\deskforge.exe`""
+    Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Kagami" -Value "`"$dst\kagami.exe`""
 
     # Create / refresh Start Menu shortcut
-    $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\DeskForge.lnk"
+    $startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Kagami.lnk"
     $wsh = New-Object -ComObject WScript.Shell
     $sc = $wsh.CreateShortcut($startMenu)
-    $sc.TargetPath = Join-Path $dst "deskforge.exe"
+    $sc.TargetPath = Join-Path $dst "kagami.exe"
     $sc.WorkingDirectory = $dst
-    $sc.Description = "DeskForge Windows Desktop Widgets"
+    $sc.Description = "Kagami Windows Desktop Widgets"
     $sc.Save()
 }
 
 # ---------------------------------------------------------------------------
 # Optional All-in-One Ricing Stack:
-#   JetBrainsMono Nerd Font + Windows Terminal (Acrylic + DeskForge Obsidian)
-#   + Starship Prompt + Fastfetch (live-synced with DeskForge wallpaper theme)
+#   JetBrainsMono Nerd Font + Windows Terminal (Acrylic + Kagami Obsidian)
+#   + Starship Prompt + Fastfetch (live-synced with Kagami wallpaper theme)
 # ---------------------------------------------------------------------------
 function Add-UserPathDir {
     param([string]$Dir)
@@ -146,7 +146,7 @@ function Install-GitHubZipBinary {
         return $true
     }
     Write-Host "  [+] Lade $Label direkt von GitHub (SHA256-geprueft)..." -ForegroundColor Cyan
-    $tmp = Join-Path $env:TEMP ("deskforge-tool-" + [guid]::NewGuid().ToString("N"))
+    $tmp = Join-Path $env:TEMP ("kagami-tool-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
     try {
@@ -181,7 +181,7 @@ function Install-JetBrainsNerdFont {
         return
     }
     Write-Host "  [+] Lade JetBrainsMono Nerd Font (User-Install, kein Admin noetig)..." -ForegroundColor Cyan
-    $tmpDir = Join-Path $env:TEMP ("deskforge-font-" + [guid]::NewGuid().ToString("N"))
+    $tmpDir = Join-Path $env:TEMP ("kagami-font-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
     try {
         $zipPath = Join-Path $tmpDir "JetBrainsMono.zip"
@@ -223,14 +223,14 @@ function Configure-WindowsTerminalRice {
         try {
             $raw = Get-Content $settingsPath -Raw -Encoding UTF8
             $json = $raw | ConvertFrom-Json
-            # Backup once before first DeskForge modification
-            $bak = "$settingsPath.deskforge.bak"
+            # Backup once before first Kagami modification
+            $bak = "$settingsPath.kagami.bak"
             if (-not (Test-Path $bak)) { Copy-Item $settingsPath $bak -Force }
 
             if (-not $json.profiles) { $json | Add-Member -NotePropertyName "profiles" -NotePropertyValue ([pscustomobject]@{}) }
             if (-not $json.profiles.defaults) { $json.profiles | Add-Member -NotePropertyName "defaults" -NotePropertyValue ([pscustomobject]@{}) }
             $d = $json.profiles.defaults
-            $d | Add-Member -NotePropertyName "colorScheme" -NotePropertyValue "DeskForge Obsidian" -Force
+            $d | Add-Member -NotePropertyName "colorScheme" -NotePropertyValue "Kagami Obsidian" -Force
             $d | Add-Member -NotePropertyName "useAcrylic" -NotePropertyValue $false -Force
             $d | Add-Member -NotePropertyName "opacity" -NotePropertyValue 88 -Force
             $d | Add-Member -NotePropertyName "padding" -NotePropertyValue "12, 12, 12, 12" -Force
@@ -248,7 +248,7 @@ function Configure-WindowsTerminalRice {
             Set-ItemProperty -Path $startupKey -Name "DelegationConsole" -Value "{2EACA947-7F5F-4CFA-BA87-8676EEF3BEF3}"
             Set-ItemProperty -Path $startupKey -Name "DelegationTerminal" -Value "{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}"
 
-            # Replace legacy blue PowerShell conhost palette (#012456) with DeskForge Obsidian dark + 88% alpha
+            # Replace legacy blue PowerShell conhost palette (#012456) with Kagami Obsidian dark + 88% alpha
             $conKeys = @(
                 "HKCU:\Console",
                 "HKCU:\Console\%SystemRoot%_System32_WindowsPowerShell_v1.0_powershell.exe",
@@ -269,11 +269,11 @@ function Configure-WindowsTerminalRice {
             if (-not $json.schemes) { $json | Add-Member -NotePropertyName "schemes" -NotePropertyValue @() }
             $hasDf = $false
             foreach ($s in $json.schemes) {
-                if ($s.name -eq "DeskForge Obsidian") { $hasDf = $true; break }
+                if ($s.name -eq "Kagami Obsidian") { $hasDf = $true; break }
             }
             if (-not $hasDf) {
                 $scheme = [pscustomobject]@{
-                    name                = "DeskForge Obsidian"
+                    name                = "Kagami Obsidian"
                     background          = "#0E1117"
                     foreground          = "#F4F6FA"
                     cursorColor         = "#88C0D0"
@@ -300,7 +300,7 @@ function Configure-WindowsTerminalRice {
 
             $out = $json | ConvertTo-Json -Depth 12
             [System.IO.File]::WriteAllText($settingsPath, $out, (New-Object System.Text.UTF8Encoding($false)))
-            Write-Host "  [OK] Windows Terminal konfiguriert (Acrylic + DeskForge Obsidian + Nerd Font)." -ForegroundColor Green
+            Write-Host "  [OK] Windows Terminal konfiguriert (Acrylic + Kagami Obsidian + Nerd Font)." -ForegroundColor Green
         } catch {
             Write-Host "  [!] Windows Terminal settings.json konnte nicht gepatcht werden: $($_.Exception.Message)" -ForegroundColor Yellow
         }
@@ -319,7 +319,7 @@ $doRice = if ($CoreOnly.IsPresent) {
     $false
 }
 if ($doRice) {
-    Write-Host "Richte DeskForge Ricing-Stack ein..." -ForegroundColor Cyan
+    Write-Host "Richte Kagami Ricing-Stack ein..." -ForegroundColor Cyan
     $binDir = Join-Path $dst "bin"
     Install-JetBrainsNerdFont
     if (-not (Get-Command "wt.exe" -ErrorAction SilentlyContinue)) {
@@ -334,7 +334,7 @@ if ($doRice) {
     $null = Install-GitHubZipBinary -CmdName "fastfetch" -ExeName "fastfetch.exe" -ZipUrl "https://github.com/fastfetch-cli/fastfetch/releases/download/2.73.1/fastfetch-windows-amd64.zip" -ExpectedSha256 "1fa6d2e258d128c4853aa28e1adaa66e67aaa407efa87b30a4d742c71f3e593c" -BinDir $binDir -Label "Fastfetch 2.73.1"
     if (-not ((Get-Command "yazi" -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $binDir "yazi.exe")))) {
         Write-Host "  [+] Lade Yazi v26.9.1 (SHA256-geprueft)..." -ForegroundColor Cyan
-        $tmpYazi = Join-Path $env:TEMP ("deskforge-yazi-" + [guid]::NewGuid().ToString("N"))
+        $tmpYazi = Join-Path $env:TEMP ("kagami-yazi-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Force -Path $tmpYazi | Out-Null
         New-Item -ItemType Directory -Force -Path $binDir | Out-Null
         try {
@@ -363,7 +363,7 @@ if ($doRice) {
     $clinkBat = Join-Path $clinkDir "clink.bat"
     if (-not (Test-Path $clinkBat)) {
         Write-Host "  [+] Lade Clink v1.9.37 fuer Command Prompt (SHA256-geprueft)..." -ForegroundColor Cyan
-        $tmpClink = Join-Path $env:TEMP ("deskforge-clink-" + [guid]::NewGuid().ToString("N"))
+        $tmpClink = Join-Path $env:TEMP ("kagami-clink-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Force -Path $tmpClink | Out-Null
         try {
             $czip = Join-Path $tmpClink "clink.zip"
@@ -421,7 +421,7 @@ if ($doRice) {
         }
     } catch {}
 
-    # Wire DeskForge unified PowerShell commands + Starship into PowerShell 5.1 & 7 profiles (CurrentHost + AllHosts)
+    # Wire Kagami unified PowerShell commands + Starship into PowerShell 5.1 & 7 profiles (CurrentHost + AllHosts)
     $profileTargets = @(
         (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"),
         (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\profile.ps1"),
@@ -435,8 +435,8 @@ if ($doRice) {
         New-Item -ItemType Directory -Force -Path $profDir | Out-Null
         $existingProf = if (Test-Path $prof) { Get-Content $prof -Raw -ErrorAction SilentlyContinue } else { "" }
         if ($existingProf -notmatch "shell_common\.ps1") {
-            Add-Content -Path $prof -Value "`r`n# DeskForge Unified Shell (Starship + Commands)`r`n$psHook" -Encoding UTF8
-            Write-Host "  [OK] Einheitliches DeskForge-Profil eingetragen: $prof" -ForegroundColor Green
+            Add-Content -Path $prof -Value "`r`n# Kagami Unified Shell (Starship + Commands)`r`n$psHook" -Encoding UTF8
+            Write-Host "  [OK] Einheitliches Kagami-Profil eingetragen: $prof" -ForegroundColor Green
         }
     }
 
@@ -460,7 +460,7 @@ if (-not $ToolsOnly.IsPresent -and -not $Upgrade.IsPresent -and -not $isExisting
     }
 }
 
-# [Baustein 4/4] Optional: map Left Windows key -> F24 so solo Win opens DeskForge Spotlight (no Start Menu)
+# [Baustein 4/4] Optional: map Left Windows key -> F24 so solo Win opens Kagami Spotlight (no Start Menu)
 # Default is NO on public installs so foreign users never remap their Windows key accidentally.
 $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout"
 $existingMap = (Get-ItemProperty -Path $regPath -Name "Scancode Map" -ErrorAction SilentlyContinue)."Scancode Map"
@@ -469,7 +469,7 @@ $needsReboot = $false
 if (-not $ToolsOnly.IsPresent -and -not $Upgrade.IsPresent -and -not $CoreOnly.IsPresent -and -not $existingMap -and (Test-Path $regFile)) {
     $apply = $RemapWinKey.IsPresent -or $All.IsPresent
     if (-not $apply -and -not $SkipWinKeyPrompt.IsPresent) {
-        $ans = Read-Host "[Baustein 4/4] Linke Windows-Taste auf DeskForge Spotlight umlegen (erfordert Admin + Neustart; Win+Shift+S/L/E bleiben erhalten)? [j/N]"
+        $ans = Read-Host "[Baustein 4/4] Linke Windows-Taste auf Kagami Spotlight umlegen (erfordert Admin + Neustart; Win+Shift+S/L/E bleiben erhalten)? [j/N]"
         $apply = $ans -match '^(j|y)'
     }
     if ($apply) {
@@ -481,8 +481,8 @@ if (-not $ToolsOnly.IsPresent -and -not $Upgrade.IsPresent -and -not $CoreOnly.I
 
 # Launch silently via Windows Explorer unless suppressed by caller (-NoLaunch / -ToolsOnly)
 if (-not $NoLaunch.IsPresent -and -not $ToolsOnly.IsPresent) {
-    Start-Process "explorer.exe" -ArgumentList "`"$dst\deskforge.exe`""
-    Write-Host "DeskForge installed/updated, added to Windows Startup, and launched! Win / Alt+Space: Spotlight | Alt+Enter: Quake-Terminal | Ctrl+Alt+E: Edit-Mode | Ctrl+Alt+W: Studio | Browser Live-NewTab: http://127.0.0.1:47321/newtab" -ForegroundColor Green
+    Start-Process "explorer.exe" -ArgumentList "`"$dst\kagami.exe`""
+    Write-Host "Kagami installed/updated, added to Windows Startup, and launched! Win / Alt+Space: Spotlight | Alt+Enter: Quake-Terminal | Ctrl+Alt+E: Edit-Mode | Ctrl+Alt+W: Studio | Browser Live-NewTab: http://127.0.0.1:47321/newtab" -ForegroundColor Green
 }
 if ($needsReboot) {
     Write-Host "Hinweis: Einmal Windows neu starten, damit das linke Win-Taste -> Spotlight Mapping aktiv wird (Rueckgaengig jederzeit per restore-win-key.reg)." -ForegroundColor Yellow

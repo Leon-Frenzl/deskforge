@@ -677,8 +677,8 @@ pub fn resolve_theme(id: &str) -> ThemePalette {
         .unwrap_or_else(|| themes.into_iter().next().unwrap())
 }
 
-/// Generates a tiny JS snippet that applies `--df-*` CSS custom properties onto `:root`
-/// and dispatches a `deskforge:theme` event so Canvas/SVG widgets can update live.
+/// Generates a tiny JS snippet that applies `--kg-*` CSS custom properties onto `:root`
+/// and dispatches a `kagami:theme` event so Canvas/SVG widgets can update live.
 pub fn is_light_palette(theme: &ThemePalette) -> bool {
     let (r, g, b) = parse_hex_rgb(&theme.fg);
     rel_lum(r, g, b) < 0.25
@@ -697,18 +697,18 @@ pub fn theme_apply_js(theme: &ThemePalette) -> String {
   const t = {payload};
   const r = document.documentElement;
   if (r && r.style) {{
-    r.style.setProperty('--df-fg', t.fg);
-    r.style.setProperty('--df-fg-muted', t.fg_muted);
-    r.style.setProperty('--df-accent', t.accent);
-    r.style.setProperty('--df-accent-fg', '{accent_fg}');
-    r.style.setProperty('--df-accent-2', t.accent_2);
-    r.style.setProperty('--df-accent-glow', t.accent_glow);
-    r.style.setProperty('--df-line', t.line);
-    r.style.setProperty('--df-shadow', t.shadow);
-    r.style.setProperty('--df-surface', t.surface);
+    r.style.setProperty('--kg-fg', t.fg);
+    r.style.setProperty('--kg-fg-muted', t.fg_muted);
+    r.style.setProperty('--kg-accent', t.accent);
+    r.style.setProperty('--kg-accent-fg', '{accent_fg}');
+    r.style.setProperty('--kg-accent-2', t.accent_2);
+    r.style.setProperty('--kg-accent-glow', t.accent_glow);
+    r.style.setProperty('--kg-line', t.line);
+    r.style.setProperty('--kg-shadow', t.shadow);
+    r.style.setProperty('--kg-surface', t.surface);
   }}
-  window.__deskforgeTheme = t;
-  window.dispatchEvent(new CustomEvent('deskforge:theme', {{ detail: t }}));
+  window.__kagamiTheme = t;
+  window.dispatchEvent(new CustomEvent('kagami:theme', {{ detail: t }}));
 }})();"#
     )
 }
@@ -742,7 +742,7 @@ fn parse_surface_rgb(surface: &str) -> (u8, u8, u8) {
     }
 }
 
-/// Syncs DeskForge's active wallpaper/theme palette across all enabled adapters
+/// Syncs Kagami's active wallpaper/theme palette across all enabled adapters
 /// (`terminal`, `browser`, `windows_accent`, `vscode`, `obsidian`).
 pub fn sync_external_themes(
     app_root: &std::path::Path,
@@ -808,9 +808,9 @@ fn sync_browser_assets(app_root: &std::path::Path, theme: &ThemePalette) {
         };
         let manifest = serde_json::json!({
             "manifest_version": 3,
-            "name": format!("DeskForge — {}", theme.name),
+            "name": format!("Kagami — {}", theme.name),
             "version": "1.1.0",
-            "description": "Live wallpaper-derived Light/Dark browser theme synced by DeskForge.",
+            "description": "Live wallpaper-derived Light/Dark browser theme synced by Kagami.",
             "theme": {
                 "colors": {
                     "frame": frame,
@@ -906,21 +906,21 @@ fn sync_browser_assets(app_root: &std::path::Path, theme: &ThemePalette) {
             "has_wallpaper": has_wallpaper,
         });
         let js = format!(
-            "// Auto-generated live by DeskForge\nwindow.DESKFORGE_LIVE_THEME = {};\n",
+            "// Auto-generated live by Kagami\nwindow.KAGAMI_LIVE_THEME = {};\n",
             serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into())
         );
         let _ = std::fs::write(ntp_dir.join("theme.js"), js);
     }
 }
 
-fn build_deskforge_wt_scheme(theme: &ThemePalette) -> serde_json::Map<String, serde_json::Value> {
+fn build_kagami_wt_scheme(theme: &ThemePalette) -> serde_json::Map<String, serde_json::Value> {
     let (sr, sg, sb) = parse_surface_rgb(&theme.surface);
     let (ar, ag, ab) = parse_hex_rgb(&theme.accent);
     let light = is_light_palette(theme);
     let acc_hex = theme.accent.to_uppercase();
 
     let mut obj = serde_json::Map::new();
-    obj.insert("name".into(), serde_json::Value::String("DeskForge Obsidian".into()));
+    obj.insert("name".into(), serde_json::Value::String("Kagami Obsidian".into()));
 
     if light {
         // Light Porcelain mode for bright/white wallpapers
@@ -1052,22 +1052,22 @@ fn update_starship_toml_accent(raw: &str, accent_hex: &str) -> String {
     if raw.ends_with('\n') {
         joined.push('\n');
     }
-    // Auto-upgrade DeskForge starship configs formed before v0.13.3 with the ADMIN badge
-    if joined.contains("# DeskForge minimal Starship prompt")
-        && !joined.contains("DESKFORGE_ADMIN")
+    // Auto-upgrade Kagami starship configs formed before v0.13.3 with the ADMIN badge
+    if joined.contains("# Kagami minimal Starship prompt")
+        && !joined.contains("KAGAMI_ADMIN")
     {
         joined = joined.replacen(
             "format = \"\"\"\n$directory\\",
-            "format = \"\"\"\n${env_var.DESKFORGE_ADMIN}\\\n$directory\\",
+            "format = \"\"\"\n${env_var.KAGAMI_ADMIN}\\\n$directory\\",
             1,
         );
         joined = joined.replacen(
             "format = \"\"\"\r\n$directory\\",
-            "format = \"\"\"\r\n${env_var.DESKFORGE_ADMIN}\\\r\n$directory\\",
+            "format = \"\"\"\r\n${env_var.KAGAMI_ADMIN}\\\r\n$directory\\",
             1,
         );
         joined.push_str(
-            "\n[env_var.DESKFORGE_ADMIN]\nvariable = \"DESKFORGE_ADMIN\"\nsymbol = \"󰒃 \"\nformat = \"[ $symbolADMIN ](bold fg:#0d0f14 bg:#e06c75) \"\n",
+            "\n[env_var.KAGAMI_ADMIN]\nvariable = \"KAGAMI_ADMIN\"\nsymbol = \"󰒃 \"\nformat = \"[ $symbolADMIN ](bold fg:#0d0f14 bg:#e06c75) \"\n",
         );
     }
     joined
@@ -1100,13 +1100,13 @@ pub(crate) fn update_wt_settings_json(
         .or_insert_with(|| serde_json::Value::Array(Vec::new()))
         .as_array_mut()?;
 
-    let built = build_deskforge_wt_scheme(theme);
+    let built = build_kagami_wt_scheme(theme);
     let mut found = false;
     for scheme in schemes.iter_mut() {
         let is_df = scheme
             .get("name")
             .and_then(|v| v.as_str())
-            .map(|n| n == "DeskForge Obsidian")
+            .map(|n| n == "Kagami Obsidian")
             .unwrap_or(false);
         if is_df
             && let Some(obj) = scheme.as_object_mut() {
@@ -1120,7 +1120,7 @@ pub(crate) fn update_wt_settings_json(
         schemes.push(serde_json::Value::Object(built));
     }
 
-    // Auto-migrate legacy Nerd Font v2 name & flat uniform transparency on DeskForge-managed WT profiles
+    // Auto-migrate legacy Nerd Font v2 name & flat uniform transparency on Kagami-managed WT profiles
     if let Some(defaults_obj) = root_obj
         .get_mut("profiles")
         .and_then(|p| p.as_object_mut())
@@ -1135,7 +1135,7 @@ pub(crate) fn update_wt_settings_json(
         let is_df_profile = defaults_obj
             .get("colorScheme")
             .and_then(|v| v.as_str())
-            .map(|s| s == "DeskForge Obsidian")
+            .map(|s| s == "Kagami Obsidian")
             .unwrap_or(false);
         if is_df_profile {
             defaults_obj.insert("useAcrylic".into(), serde_json::Value::Bool(false));
@@ -1205,7 +1205,7 @@ fn sync_windows_terminal_theme(theme: &ThemePalette, font_family: Option<&str>) 
 #[cfg(not(windows))]
 fn sync_windows_terminal_theme(_theme: &ThemePalette, _font_family: Option<&str>) {}
 
-/// Syncs DeskForge's active Nerd Font into Windows Terminal (`profiles.defaults.font.face`).
+/// Syncs Kagami's active Nerd Font into Windows Terminal (`profiles.defaults.font.face`).
 #[cfg(windows)]
 pub fn sync_terminal_font(font_family: &str) {
     for settings_path in windows_terminal_settings_paths() {
@@ -1333,9 +1333,9 @@ mod tests {
     #[test]
     fn theme_js_contains_css_vars() {
         let js = theme_apply_js(&resolve_theme("nord"));
-        assert!(js.contains("--df-accent"));
+        assert!(js.contains("--kg-accent"));
         assert!(js.contains("#88c0d0"));
-        assert!(js.contains("deskforge:theme"));
+        assert!(js.contains("kagami:theme"));
     }
 
     #[test]
@@ -1348,8 +1348,8 @@ mod tests {
     }
 
     #[test]
-    fn wt_sync_updates_only_deskforge_obsidian() {
-        let sample = r##"{"schemes":[{"name":"Other","cursorColor":"#000000"},{"name":"DeskForge Obsidian","background":"#000000","foreground":"#ffffff","cursorColor":"#111111","selectionBackground":"#222222"}]}"##;
+    fn wt_sync_updates_only_kagami_obsidian() {
+        let sample = r##"{"schemes":[{"name":"Other","cursorColor":"#000000"},{"name":"Kagami Obsidian","background":"#000000","foreground":"#ffffff","cursorColor":"#111111","selectionBackground":"#222222"}]}"##;
         let nord = resolve_theme("nord");
         let updated = update_wt_settings_json(sample, &nord, None).expect("should update");
         assert!(updated.contains("#88C0D0"));
@@ -1368,7 +1368,7 @@ mod tests {
         let light_palette = extract_theme_from_image(&white_img);
         let updated = update_wt_settings_json(sample, &light_palette, Some("JetBrainsMono NF"))
             .expect("should insert scheme and font");
-        assert!(updated.contains("\"name\": \"DeskForge Obsidian\""));
+        assert!(updated.contains("\"name\": \"Kagami Obsidian\""));
         assert!(updated.contains("#F6F7F9"));
         assert!(updated.contains("#14161A"));
         assert!(updated.contains("\"face\": \"JetBrainsMono NF\""));
@@ -1383,7 +1383,7 @@ mod tests {
             "useAcrylicInTabRow": true,
             "profiles": {
                 "defaults": {
-                    "colorScheme": "DeskForge Obsidian",
+                    "colorScheme": "Kagami Obsidian",
                     "useAcrylic": true,
                     "opacity": 88,
                     "unfocusedAppearance": { "opacity": 70, "useAcrylic": true },

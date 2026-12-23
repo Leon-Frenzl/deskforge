@@ -1,8 +1,8 @@
-﻿# DeskForge unified shell commands & Starship prompt for PowerShell (5.1 & 7+)
-if ($global:__DeskForgeShellLoaded) { return }
-$global:__DeskForgeShellLoaded = $true
+# Kagami unified shell commands & Starship prompt for PowerShell (5.1 & 7+)
+if ($global:__KagamiShellLoaded) { return }
+$global:__KagamiShellLoaded = $true
 
-$dfBin = Join-Path $env:LOCALAPPDATA "DeskForge\bin"
+$dfBin = Join-Path $env:LOCALAPPDATA "Kagami\bin"
 if ((Test-Path $dfBin) -and (($env:Path -split ';') -notcontains $dfBin)) {
     $env:Path = "$dfBin;$env:Path"
 }
@@ -11,10 +11,10 @@ if ((Test-Path $dfBin) -and (($env:Path -split ';') -notcontains $dfBin)) {
 try {
     $__dfPrincipal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     if ($__dfPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        $env:DESKFORGE_ADMIN = "1"
+        $env:KAGAMI_ADMIN = "1"
         $Host.UI.RawUI.WindowTitle = "ADMIN · PowerShell"
     } else {
-        Remove-Item Env:DESKFORGE_ADMIN -ErrorAction SilentlyContinue
+        Remove-Item Env:KAGAMI_ADMIN -ErrorAction SilentlyContinue
     }
 } catch {}
 

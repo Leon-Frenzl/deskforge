@@ -1,11 +1,11 @@
-# DeskForge minimal Starship prompt (accent colors synced live by DeskForge)
+# Kagami minimal Starship prompt (accent colors synced live by Kagami)
 "$schema" = 'https://starship.rs/config-schema.json'
 
 add_newline = false
 command_timeout = 1000
 
 format = """
-${env_var.DESKFORGE_ADMIN}\
+${env_var.KAGAMI_ADMIN}\
 $directory\
 $git_branch\
 $git_status\
@@ -16,8 +16,8 @@ $cmd_duration\
 $line_break\
 $character"""
 
-[env_var.DESKFORGE_ADMIN]
-variable = "DESKFORGE_ADMIN"
+[env_var.KAGAMI_ADMIN]
+variable = "KAGAMI_ADMIN"
 symbol = "󰒃 "
 format = "[ $symbolADMIN ](bold fg:#0d0f14 bg:#e06c75) "
 

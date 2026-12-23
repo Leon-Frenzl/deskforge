@@ -35,7 +35,7 @@
 </style>
 </head>
 <body>
-  <div id="root" class="cava-root" data-deskforge-drag>
+  <div id="root" class="cava-root" data-kagami-drag>
     <canvas id="cv"></canvas>
   </div>
 <script>
@@ -59,7 +59,7 @@ let pollTimer = null;
 
 function readThemeVars() {
   const cs = getComputedStyle(document.documentElement);
-  const a = cs.getPropertyValue('--df-accent').trim();
+  const a = cs.getPropertyValue('--kg-accent').trim();
   if (a) accentHex = a;
   requestDraw();
 }
@@ -80,14 +80,14 @@ function setStyle(style) {
   if (!['bars', 'mirror', 'wave'].includes(style)) return;
   currentStyle = style;
   requestDraw();
-  if (window.deskforge && window.deskforge.storage) {
-    window.deskforge.storage.set('style', style).catch(() => {});
+  if (window.kagami && window.kagami.storage) {
+    window.kagami.storage.set('style', style).catch(() => {});
   }
 }
 window.setStyle = setStyle;
 
-window.addEventListener('deskforge:theme', () => readThemeVars());
-window.addEventListener('deskforge:widget-settings', (e) => {
+window.addEventListener('kagami:theme', () => readThemeVars());
+window.addEventListener('kagami:widget-settings', (e) => {
   const d = e.detail || {};
   if (typeof d.style === 'string' && ['bars', 'mirror', 'wave'].includes(d.style)) {
     currentStyle = d.style;
@@ -95,8 +95,8 @@ window.addEventListener('deskforge:widget-settings', (e) => {
   }
 });
 
-if (window.deskforge && window.deskforge.storage) {
-  window.deskforge.storage.get('style').then((v) => {
+if (window.kagami && window.kagami.storage) {
+  window.kagami.storage.get('style').then((v) => {
     if (typeof v === 'string' && ['bars', 'mirror', 'wave'].includes(v)) {
       currentStyle = v;
       requestDraw();
@@ -117,7 +117,7 @@ function resize() {
   return false;
 }
 window.addEventListener('resize', () => { resize(); requestDraw(); });
-window.addEventListener('deskforge:moved', () => setTimeout(() => { resize(); requestDraw(); }, 30));
+window.addEventListener('kagami:moved', () => setTimeout(() => { resize(); requestDraw(); }, 30));
 resize();
 readThemeVars();
 
@@ -128,7 +128,7 @@ function requestDraw() {
   }
 }
 
-window.addEventListener('deskforge:visibility', (e) => {
+window.addEventListener('kagami:visibility', (e) => {
   const next = !(e.detail && e.detail.visible === false);
   if (next === isVisible) return;
   isVisible = next;
@@ -155,8 +155,8 @@ function schedulePoll(delay) {
 async function pollAudio() {
   if (!isVisible) return;
   try {
-    if (window.deskforge && window.deskforge.getAudioSpectrum) {
-      const snap = await window.deskforge.getAudioSpectrum();
+    if (window.kagami && window.kagami.getAudioSpectrum) {
+      const snap = await window.kagami.getAudioSpectrum();
       if (snap && Array.isArray(snap.bands)) {
         let maxB = 0;
         for (let i = 0; i < N; i++) {

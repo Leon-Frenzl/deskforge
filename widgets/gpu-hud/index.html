@@ -4,9 +4,9 @@
 <meta charset="utf-8" />
 <style>
   :root {
-    --df-fg: #f4f6fa;
-    --df-fg-muted: rgba(244, 246, 250, 0.56);
-    --df-accent: #e8ecf2;
+    --kg-fg: #f4f6fa;
+    --kg-fg-muted: rgba(244, 246, 250, 0.56);
+    --kg-accent: #e8ecf2;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -26,7 +26,7 @@
     justify-content: center;
     gap: 12px;
     cursor: grab;
-    color: var(--df-fg);
+    color: var(--kg-fg);
   }
   .card:active { cursor: grabbing; }
 
@@ -38,8 +38,8 @@
     letter-spacing: 1.8px;
     text-transform: uppercase;
   }
-  .gpu-name { font-weight: 700; color: var(--df-fg); }
-  .power { color: var(--df-fg-muted); }
+  .gpu-name { font-weight: 700; color: var(--kg-fg); }
+  .power { color: var(--kg-fg-muted); }
 
   .cols {
     display: grid;
@@ -54,17 +54,17 @@
   .lbl {
     font-size: 9.5px;
     letter-spacing: 1.6px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
   }
   .val {
     font-size: 26px;
     line-height: 1;
     letter-spacing: -1px;
-    color: var(--df-fg);
+    color: var(--kg-fg);
   }
   .sub {
     font-size: 9.5px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
   }
   .seg-bar {
     display: grid;
@@ -74,13 +74,13 @@
   }
   .seg {
     border-radius: 2px;
-    background: var(--df-line, rgba(255, 255, 255, 0.22));
+    background: var(--kg-line, rgba(255, 255, 255, 0.22));
   }
-  .seg.on { background: var(--df-accent); }
+  .seg.on { background: var(--kg-accent); }
 </style>
 </head>
 <body>
-  <div class="card" data-deskforge-drag>
+  <div class="card" data-kagami-drag>
     <div class="head">
       <span class="gpu-name" id="gpuName">GPU</span>
       <span class="power" id="gpuPower">-- W</span>
@@ -120,7 +120,7 @@
 
     async function poll() {
       try {
-        const g = await window.deskforge.getGpuStats();
+        const g = await window.kagami.getGpuStats();
         document.getElementById('gpuName').textContent = g.name || 'GPU';
         document.getElementById('gpuPower').textContent = `${g.power_w.toFixed(0)} W`;
         document.getElementById('gpuUtil').textContent = `${String(Math.round(g.util_percent)).padStart(2,'0')}%`;
@@ -137,7 +137,7 @@
     }
 
     let isVisible = true;
-    window.addEventListener('deskforge:visibility', (e) => {
+    window.addEventListener('kagami:visibility', (e) => {
       const next = !(e.detail && e.detail.visible === false);
       if (next !== isVisible) {
         isVisible = next;

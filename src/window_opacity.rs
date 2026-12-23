@@ -69,7 +69,7 @@ pub fn opacity_percent_to_alpha(pct: u8) -> u8 {
 pub fn is_excluded_process(proc_lower: &str) -> bool {
     matches!(
         proc_lower,
-        "deskforge.exe"
+        "kagami.exe"
             | "applicationframehost.exe"
             | "textinputhost.exe"
             | "searchhost.exe"
@@ -117,7 +117,7 @@ pub fn update_rules(enabled: bool, rules: Vec<WindowOpacityRule>) {
     }
 }
 
-/// RAII guard that guarantees every modified window is restored to 100% opacity when DeskForge exits.
+/// RAII guard that guarantees every modified window is restored to 100% opacity when Kagami exits.
 pub struct WindowOpacityGuard;
 
 impl Drop for WindowOpacityGuard {

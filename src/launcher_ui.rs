@@ -1,9 +1,9 @@
-/// Embedded HTML/CSS/JS for DeskForge Studio (`Ctrl+Alt+W` or Tray Icon).
+/// Embedded HTML/CSS/JS for Kagami Studio (`Ctrl+Alt+W` or Tray Icon).
 pub const LAUNCHER_HTML: &str = r#"<!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8" />
-<title>DeskForge</title>
+<title>Kagami</title>
 <style>
   :root {
     --bg: #0c0e13;
@@ -439,10 +439,10 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
             <rect x="9" y="9" width="5.5" height="5.5" rx="1.5" fill="white"/>
           </svg>
         </div>
-        <span class="brand-name">DeskForge</span>
+        <span class="brand-name">Kagami</span>
         <span class="kbd" id="versionBadge">v…</span>
         <span class="kbd">Ctrl+Alt+W</span>
-        <button id="updateBadge" class="btn sm" style="padding:3px 9px;" onclick="openUpdateUrl()" title="Auf neue DeskForge-Version prüfen">↻ Update</button>
+        <button id="updateBadge" class="btn sm" style="padding:3px 9px;" onclick="openUpdateUrl()" title="Auf neue Kagami-Version prüfen">↻ Update</button>
       </div>
 
       <div class="nav-pills">
@@ -452,7 +452,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       </div>
 
       <div class="topbar-right">
-        <button class="icon-btn" title="Diagnose-Bundle exportieren (deskforge-diag.zip)" aria-label="Diagnose-Bundle exportieren" onclick="exportDiagnostics()">
+        <button class="icon-btn" title="Diagnose-Bundle exportieren (kagami-diag.zip)" aria-label="Diagnose-Bundle exportieren" onclick="exportDiagnostics()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
         </button>
         <button class="icon-btn" title="Widgets-Ordner öffnen" aria-label="Widgets-Ordner öffnen" onclick="call('openWidgetsFolder')">
@@ -551,7 +551,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
         <div class="group-title">SwayOSD Glass-Overlays (Lautstärke, Mute, Medien &amp; CapsLock)</div>
         <div class="grid-row" style="margin-bottom: 14px; gap: 10px;">
           <div>
-            <div style="font-weight:600; font-size:12.5px;">DeskForge Glass-OSD</div>
+            <div style="font-weight:600; font-size:12.5px;">Kagami Glass-OSD</div>
             <div class="hint">Ersetzt das Windows-Lautstärke-Popup durch eine schwebende Acrylic-Pill in deiner Wallpaper-Farbe (ohne Fokus-Klau).</div>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
@@ -563,15 +563,15 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           </div>
         </div>
 
-        <div class="group-title">Dotfiles Export &amp; Import (<code>.deskforge-rice</code>)</div>
+        <div class="group-title">Dotfiles Export &amp; Import (<code>.kagami-rice</code>)</div>
         <div class="grid-row" style="margin-bottom: 14px; flex-direction: column; align-items: stretch; gap: 10px;">
           <div>
             <div style="font-weight:600; font-size:12.5px;">Komplettes Setup teilen oder auf einen anderen PC übertragen</div>
-            <div class="hint">Packt Wallpaper, alle Widget-Positionen &amp; Daten, Theme, Nerd Font, Sync-Regeln sowie Starship- &amp; Fastfetch-Configs in eine einzige <code>.deskforge-rice</code> Datei.</div>
+            <div class="hint">Packt Wallpaper, alle Widget-Positionen &amp; Daten, Theme, Nerd Font, Sync-Regeln sowie Starship- &amp; Fastfetch-Configs in eine einzige <code>.kagami-rice</code> Datei.</div>
           </div>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <input id="riceBundleName" type="text" placeholder="Setup-Name (z. B. Obsidian Gold)…" style="flex:1; min-width:180px; background:rgba(0,0,0,0.34); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-size:12px; font-family:inherit; outline:none;" />
-            <button class="btn sm primary" onclick="exportRiceBundle()">Exportieren (.deskforge-rice)</button>
+            <button class="btn sm primary" onclick="exportRiceBundle()">Exportieren (.kagami-rice)</button>
             <button class="btn sm" onclick="importRiceBundle()">Importieren…</button>
           </div>
         </div>
@@ -613,7 +613,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn sm" style="background:var(--accent);color:#fff;border-color:transparent;font-weight:600;" onclick="openDesktopEditMode()">Auf Desktop bearbeiten (Ctrl+Alt+E)</button>
             <button class="btn sm" style="color:var(--accent-2);border-color:rgba(91,140,255,0.4);" onclick="toggleCreateDrawer()">+ Neues Widget</button>
-            <button class="btn sm" onclick="importWidgetPkg()">Import (.dfwidget)</button>
+            <button class="btn sm" onclick="importWidgetPkg()">Import (.kgwidget)</button>
             <button class="btn sm" onclick="refreshWidgets()">Aktualisieren</button>
           </div>
         </div>
@@ -659,7 +659,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       <!-- CATALOG VIEW -->
       <div id="view-catalog" class="view">
         <div class="section-head">
-          <span class="hint">Offizielle DeskForge Widget-Library — SHA256-geprüfter 1-Klick-Install (<code>permissions.shell = []</code>)</span>
+          <span class="hint">Offizielle Kagami Widget-Library — SHA256-geprüfter 1-Klick-Install (<code>permissions.shell = []</code>)</span>
           <button class="btn sm" onclick="loadCatalog(true)">Aktualisieren</button>
         </div>
         <div class="catalog-toolbar">
@@ -888,7 +888,7 @@ async function openBrowserThemeFolder() {
 async function setOsdEnabled(enabled) {
   await call('setOsdEnabled', { enabled });
   await loadDesign();
-  flashDesign(enabled ? 'DeskForge Glass-OSD aktiviert (Volume/Mute/Media/CapsLock).' : 'DeskForge Glass-OSD deaktiviert (Standard-Windows-OSD aktiv).');
+  flashDesign(enabled ? 'Kagami Glass-OSD aktiviert (Volume/Mute/Media/CapsLock).' : 'Kagami Glass-OSD deaktiviert (Standard-Windows-OSD aktiv).');
 }
 
 function renderRunningChips(rules, running) {
@@ -1016,7 +1016,7 @@ async function testOsd() {
 
 async function exportRiceBundle() {
   const input = document.getElementById('riceBundleName');
-  const name = (input && input.value.trim()) ? input.value.trim() : 'DeskForge Rice';
+  const name = (input && input.value.trim()) ? input.value.trim() : 'Kagami Rice';
   try {
     const res = await call('exportRiceBundle', { name });
     if (res && res.cancelled) return;
@@ -1149,7 +1149,7 @@ async function refreshWidgets() {
       </div>
       <div class="w-actions">
         <button class="btn sm" title="Widget-Ordner öffnen" onclick='openWidgetFolder(${JSON.stringify(w.id)})'>Ordner</button>
-        <button class="btn sm" title="Als .dfwidget exportieren" onclick='exportWidgetPkg(${JSON.stringify(w.id)})'>Export</button>
+        <button class="btn sm" title="Als .kgwidget exportieren" onclick='exportWidgetPkg(${JSON.stringify(w.id)})'>Export</button>
         <button class="btn sm" onclick='toggleWidget(${JSON.stringify(w.id)}, ${!w.enabled})'>${w.enabled ? 'Ausblenden' : 'Aktivieren'}</button>
         <button class="btn sm" onclick='reloadWidget(${JSON.stringify(w.id)})'>Reload</button>
         <button class="btn sm danger" onclick='deleteWidget(${JSON.stringify(w.id)})'>Löschen</button>
@@ -1243,14 +1243,14 @@ function applyUpdateBadgeState(u) {
     b.style.color = 'var(--green)';
     b.style.borderColor = 'rgba(52,211,153,0.38)';
     b.textContent = u.asset_url ? `⬆ Update ${u.tag} installieren` : `Update ${u.tag}`;
-    b.title = u.asset_url ? '1-Klick Auto-Update (lädt, migriert & startet DeskForge nahtlos neu)' : 'GitHub Release öffnen';
+    b.title = u.asset_url ? '1-Klick Auto-Update (lädt, migriert & startet Kagami nahtlos neu)' : 'GitHub Release öffnen';
   } else {
     latestUpdate = null;
     b.disabled = false;
     b.style.color = '';
     b.style.borderColor = '';
     b.textContent = '↻ Update';
-    b.title = 'Auf neue DeskForge-Version prüfen';
+    b.title = 'Auf neue Kagami-Version prüfen';
   }
 }
 
@@ -1289,7 +1289,7 @@ async function checkUpdateOnce(manual = false) {
     const u = await call('checkUpdate');
     applyUpdateBadgeState(u);
     if (manual && u && !u.available) {
-      flashDesign(`DeskForge v${u.current || ''} ist auf dem neuesten Stand.`);
+      flashDesign(`Kagami v${u.current || ''} ist auf dem neuesten Stand.`);
     }
   } catch (e) {
     const b = document.getElementById('updateBadge');
@@ -1375,7 +1375,7 @@ function renderCatalog() {
     const btnStyle = w.installed
       ? 'color:var(--green);border-color:rgba(52,211,153,0.35);'
       : 'background:var(--accent);color:#fff;border-color:transparent;font-weight:600;';
-    const previewHtml = (w.preview_url && w.preview_url.startsWith('https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/'))
+    const previewHtml = (w.preview_url && w.preview_url.startsWith('https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/'))
       ? `<img class="cat-preview" src="${escapeHtml(w.preview_url)}" alt="${escapeHtml(w.name)}" loading="lazy" />`
       : '';
     return `

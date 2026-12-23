@@ -12,21 +12,21 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Built-in opt-in DeskForge design kit served at `http://deskforge.localhost/sdk/base.css`.
+/// Built-in opt-in Kagami design kit served at `http://kagami.localhost/sdk/base.css`.
 /// Gives custom & community widgets instant visual harmony with live wallpaper theme tokens.
-pub const BASE_CSS: &str = r#"/* DeskForge Widget SDK — Base Design Kit (/sdk/base.css) */
+pub const BASE_CSS: &str = r#"/* Kagami Widget SDK — Base Design Kit (/sdk/base.css) */
 :root {
-  --df-fg: #f4f6fa;
-  --df-fg-muted: rgba(244, 246, 250, 0.58);
-  --df-accent: #5b8cff;
-  --df-accent-2: #7aa3ff;
-  --df-accent-glow: rgba(91, 140, 255, 0.28);
-  --df-line: rgba(255, 255, 255, 0.14);
-  --df-shadow: rgba(0, 0, 0, 0.42);
-  --df-surface: rgba(14, 16, 22, 0.72);
-  --df-surface-2: rgba(22, 26, 36, 0.82);
-  --df-border: rgba(255, 255, 255, 0.14);
-  --df-font: "JetBrainsMono NF", "Cascadia Code", "Segoe UI Variable Text", system-ui, sans-serif;
+  --kg-fg: #f4f6fa;
+  --kg-fg-muted: rgba(244, 246, 250, 0.58);
+  --kg-accent: #5b8cff;
+  --kg-accent-2: #7aa3ff;
+  --kg-accent-glow: rgba(91, 140, 255, 0.28);
+  --kg-line: rgba(255, 255, 255, 0.14);
+  --kg-shadow: rgba(0, 0, 0, 0.42);
+  --kg-surface: rgba(14, 16, 22, 0.72);
+  --kg-surface-2: rgba(22, 26, 36, 0.82);
+  --kg-border: rgba(255, 255, 255, 0.14);
+  --kg-font: "JetBrainsMono NF", "Cascadia Code", "Segoe UI Variable Text", system-ui, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -39,12 +39,12 @@ html, body {
   background: transparent;
   overflow: hidden;
   user-select: none;
-  color: var(--df-fg);
-  font-family: var(--df-font);
+  color: var(--kg-fg);
+  font-family: var(--kg-font);
   -webkit-font-smoothing: antialiased;
 }
 
-.df-card {
+.kg-card {
   width: 100%;
   height: 100%;
   padding: 12px 16px;
@@ -52,81 +52,81 @@ html, body {
   flex-direction: column;
   justify-content: space-between;
   gap: 10px;
-  color: var(--df-fg);
+  color: var(--kg-fg);
   cursor: grab;
 }
-.df-card:active { cursor: grabbing; }
+.kg-card:active { cursor: grabbing; }
 
-.df-glass {
-  background: var(--df-surface);
-  border: 1px solid var(--df-border);
+.kg-glass {
+  background: var(--kg-surface);
+  border: 1px solid var(--kg-border);
   border-radius: 14px;
   backdrop-filter: blur(16px);
 }
 
-.df-head {
+.kg-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.df-title {
+.kg-title {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 1.8px;
   text-transform: uppercase;
-  color: var(--df-fg);
+  color: var(--kg-fg);
 }
 
-.df-meta {
+.kg-meta {
   font-size: 10.5px;
   letter-spacing: 0.8px;
-  color: var(--df-fg-muted);
+  color: var(--kg-fg-muted);
 }
 
-.df-value {
+.kg-value {
   font-size: 28px;
   font-weight: 600;
   line-height: 1.05;
   letter-spacing: -0.8px;
   font-variant-numeric: tabular-nums;
-  color: var(--df-fg);
+  color: var(--kg-fg);
 }
 
-.df-sub {
+.kg-sub {
   font-size: 11.5px;
   line-height: 1.4;
-  color: var(--df-fg-muted);
+  color: var(--kg-fg-muted);
 }
 
-.df-row {
+.kg-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
 
-.df-bar {
+.kg-bar {
   width: 100%;
   height: 5px;
   border-radius: 99px;
-  background: var(--df-line);
+  background: var(--kg-line);
   overflow: hidden;
 }
 
-.df-bar-fill {
+.kg-bar-fill {
   height: 100%;
   width: 0%;
   border-radius: 99px;
-  background: var(--df-accent);
+  background: var(--kg-accent);
   transition: width 0.3s ease;
 }
 
-.df-btn {
+.kg-btn {
   background: transparent;
-  color: var(--df-fg);
-  border: 1px solid var(--df-line);
+  color: var(--kg-fg);
+  border: 1px solid var(--kg-line);
   border-radius: 7px;
   padding: 4px 9px;
   font-size: 11px;
@@ -134,22 +134,22 @@ html, body {
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s;
 }
-.df-btn:hover { border-color: var(--df-accent); color: var(--df-accent); }
+.kg-btn:hover { border-color: var(--kg-accent); color: var(--kg-accent); }
 
-.df-input {
+.kg-input {
   width: 100%;
   flex: 1;
   background: transparent;
   border: none;
   outline: none;
   resize: none;
-  color: var(--df-fg);
+  color: var(--kg-fg);
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.45;
   user-select: text;
 }
-.df-input::placeholder { color: var(--df-fg-muted); }
+.kg-input::placeholder { color: var(--kg-fg-muted); }
 "#;
 
 /// Converts an arbitrary user-entered widget name into a strict `[a-z0-9_-]{1,48}` ID.
@@ -213,25 +213,25 @@ fn render_template_html(name: &str, template: &str) -> String {
 <link rel="stylesheet" href="/sdk/base.css" />
 </head>
 <body>
-  <div class="df-card" data-deskforge-drag>
-    <div class="df-head">
-      <span class="df-title">{title}</span>
-      <span class="df-meta" id="savedState">LOKAL</span>
+  <div class="kg-card" data-kagami-drag>
+    <div class="kg-head">
+      <span class="kg-title">{title}</span>
+      <span class="kg-meta" id="savedState">LOKAL</span>
     </div>
-    <textarea id="note" class="df-input" placeholder="Notiz hier eingeben (speichert automatisch)…"></textarea>
+    <textarea id="note" class="kg-input" placeholder="Notiz hier eingeben (speichert automatisch)…"></textarea>
   </div>
   <script>
     const ta = document.getElementById('note');
     const st = document.getElementById('savedState');
     let timer = null;
-    window.deskforge.storage.get('text').then(v => {{
+    window.kagami.storage.get('text').then(v => {{
       if (typeof v === 'string') ta.value = v;
     }}).catch(() => {{}});
     ta.addEventListener('input', () => {{
       st.textContent = 'SPEICHERT…';
       clearTimeout(timer);
       timer = setTimeout(() => {{
-        window.deskforge.storage.set('text', ta.value)
+        window.kagami.storage.set('text', ta.value)
           .then(() => {{ st.textContent = 'GESPEICHERT'; }})
           .catch(() => {{}});
       }}, 250);
@@ -249,29 +249,29 @@ fn render_template_html(name: &str, template: &str) -> String {
 <link rel="stylesheet" href="/sdk/base.css" />
 </head>
 <body>
-  <div class="df-card" data-deskforge-drag>
-    <div class="df-head">
-      <span class="df-title">{title}</span>
-      <span class="df-meta" id="host">—</span>
+  <div class="kg-card" data-kagami-drag>
+    <div class="kg-head">
+      <span class="kg-title">{title}</span>
+      <span class="kg-meta" id="host">—</span>
     </div>
-    <div class="df-row">
+    <div class="kg-row">
       <div>
-        <div class="df-meta">CPU</div>
-        <div class="df-value" id="cpuVal">00%</div>
+        <div class="kg-meta">CPU</div>
+        <div class="kg-value" id="cpuVal">00%</div>
       </div>
       <div style="text-align:right;">
-        <div class="df-meta">RAM</div>
-        <div class="df-value" id="ramVal">00%</div>
+        <div class="kg-meta">RAM</div>
+        <div class="kg-value" id="ramVal">00%</div>
       </div>
     </div>
-    <div class="df-bar"><div class="df-bar-fill" id="cpuBar"></div></div>
+    <div class="kg-bar"><div class="kg-bar-fill" id="cpuBar"></div></div>
   </div>
   <script>
     let isVisible = true;
     async function poll() {{
       if (!isVisible) return;
       try {{
-        const s = await window.deskforge.getSystemStats();
+        const s = await window.kagami.getSystemStats();
         const cpu = Math.round(s.cpu_percent || 0);
         const ram = Math.round(s.memory_percent || 0);
         document.getElementById('host').textContent = (s.hostname || 'PC').toUpperCase();
@@ -280,7 +280,7 @@ fn render_template_html(name: &str, template: &str) -> String {
         document.getElementById('cpuBar').style.width = cpu + '%';
       }} catch (e) {{}}
     }}
-    window.addEventListener('deskforge:visibility', (e) => {{
+    window.addEventListener('kagami:visibility', (e) => {{
       isVisible = !(e.detail && e.detail.visible === false);
       if (isVisible) poll();
     }});
@@ -299,20 +299,20 @@ fn render_template_html(name: &str, template: &str) -> String {
 <link rel="stylesheet" href="/sdk/base.css" />
 </head>
 <body>
-  <div class="df-card" data-deskforge-drag>
-    <div class="df-head">
-      <span class="df-title">{title}</span>
-      <button class="df-btn" onclick="refresh()">Reload</button>
+  <div class="kg-card" data-kagami-drag>
+    <div class="kg-head">
+      <span class="kg-title">{title}</span>
+      <button class="kg-btn" onclick="refresh()">Reload</button>
     </div>
-    <div class="df-value" id="price">—</div>
-    <div class="df-sub" id="status">Bereit · deskforge.httpGet()</div>
+    <div class="kg-value" id="price">—</div>
+    <div class="kg-sub" id="status">Bereit · kagami.httpGet()</div>
   </div>
   <script>
     let isVisible = true;
     async function refresh() {{
       if (!isVisible) return;
       try {{
-        const res = await window.deskforge.httpGet('https://api.coinbase.com/v2/prices/BTC-EUR/spot');
+        const res = await window.kagami.httpGet('https://api.coinbase.com/v2/prices/BTC-EUR/spot');
         const json = JSON.parse(res.body);
         const amt = Number(json.data.amount);
         document.getElementById('price').textContent = amt.toLocaleString('de-DE', {{ maximumFractionDigits: 0 }}) + ' €';
@@ -321,7 +321,7 @@ fn render_template_html(name: &str, template: &str) -> String {
         document.getElementById('status').textContent = 'Offline oder API nicht erreichbar';
       }}
     }}
-    window.addEventListener('deskforge:visibility', (e) => {{
+    window.addEventListener('kagami:visibility', (e) => {{
       isVisible = !(e.detail && e.detail.visible === false);
       if (isVisible) refresh();
     }});
@@ -340,13 +340,13 @@ fn render_template_html(name: &str, template: &str) -> String {
 <link rel="stylesheet" href="/sdk/base.css" />
 </head>
 <body>
-  <div class="df-card" data-deskforge-drag>
-    <div class="df-head">
-      <span class="df-title">{title}</span>
-      <span class="df-meta">SDK</span>
+  <div class="kg-card" data-kagami-drag>
+    <div class="kg-head">
+      <span class="kg-title">{title}</span>
+      <span class="kg-meta">SDK</span>
     </div>
-    <div class="df-value">Hallo Welt</div>
-    <div class="df-sub">Bearbeite <code>index.html</code> — Änderungen laden sofort live.</div>
+    <div class="kg-value">Hallo Welt</div>
+    <div class="kg-sub">Bearbeite <code>index.html</code> — Änderungen laden sofort live.</div>
   </div>
 </body>
 </html>
@@ -407,7 +407,7 @@ pub fn create_widget_from_template(
     Ok(manifest)
 }
 
-/// Allowlist of safe static asset extensions permitted inside `.dfwidget` packages.
+/// Allowlist of safe static asset extensions permitted inside `.kgwidget` packages.
 pub fn is_safe_widget_asset(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
     if lower == "data.json" || lower.contains("..") || lower.contains('/') || lower.contains('\\') {
@@ -419,7 +419,7 @@ pub fn is_safe_widget_asset(file_name: &str) -> bool {
     )
 }
 
-/// Exports a widget folder (excluding private `data.json`) as a shareable `<id>.dfwidget` archive.
+/// Exports a widget folder (excluding private `data.json`) as a shareable `<id>.kgwidget` archive.
 pub fn export_widget_package(
     widgets_root: &Path,
     id: &str,
@@ -434,7 +434,7 @@ pub fn export_widget_package(
     }
     fs::create_dir_all(exports_dir).map_err(|e| e.to_string())?;
 
-    let tmp_stage = std::env::temp_dir().join(format!("deskforge-export-{}-{}", id, std::process::id()));
+    let tmp_stage = std::env::temp_dir().join(format!("kagami-export-{}-{}", id, std::process::id()));
     let _ = fs::remove_dir_all(&tmp_stage);
     fs::create_dir_all(&tmp_stage).map_err(|e| e.to_string())?;
 
@@ -452,7 +452,7 @@ pub fn export_widget_package(
     }
 
     let tmp_zip = exports_dir.join(format!("{}.zip", id));
-    let out_file = exports_dir.join(format!("{}.dfwidget", id));
+    let out_file = exports_dir.join(format!("{}.kgwidget", id));
     let _ = fs::remove_file(&tmp_zip);
     let _ = fs::remove_file(&out_file);
 
@@ -479,10 +479,10 @@ pub fn export_widget_package(
     Ok(out_file)
 }
 
-/// Imports a `.dfwidget` (or `.zip`) package safely in pure Rust with strict manifest
+/// Imports a `.kgwidget` (or `.zip`) package safely in pure Rust with strict manifest
 /// validation, symlink/zip-slip/zip-bomb protection (max 25 MB, 64 files), asset allowlist,
 /// and Default-Deny for shell permissions (`permissions.shell = []`).
-// [SECURITY-HYPOTHESIS] CWE-22 / CWE-59 / CWE-409: Untrusted `.dfwidget` archives shared
+// [SECURITY-HYPOTHESIS] CWE-22 / CWE-59 / CWE-409: Untrusted `.kgwidget` archives shared
 // externally could use zip-slip, symlinks, zip bombs, executables, or pre-populated shell
 // allowlists to gain arbitrary file write or code execution.
 // [SECURITY-VERIFIED] Pure-Rust bounded extraction (`extract_zip_safely_with_limit`, 25 MB /
@@ -508,7 +508,7 @@ pub fn import_widget_package(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let tmp_root = std::env::temp_dir().join(format!("deskforge-import-{}-{}", std::process::id(), stamp));
+    let tmp_root = std::env::temp_dir().join(format!("kagami-import-{}-{}", std::process::id(), stamp));
     let tmp_ext = tmp_root.join("extracted");
     if let Err(e) = extract_zip_safely_with_limit(
         &zip_bytes,
@@ -577,16 +577,16 @@ pub fn import_widget_package(
     Ok(manifest)
 }
 
-/// Opens a native Windows file picker for `.dfwidget` / `.zip` packages without spawning a console window.
+/// Opens a native Windows file picker for `.kgwidget` / `.zip` packages without spawning a console window.
 #[cfg(windows)]
-pub fn pick_dfwidget_file() -> Option<PathBuf> {
+pub fn pick_kgwidget_file() -> Option<PathBuf> {
     let mut cmd = Command::new("powershell");
     cmd.args([
         "-NoProfile",
         "-STA",
         "-NonInteractive",
         "-Command",
-        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'DeskForge Widget importieren (.dfwidget)'; $d.Filter = 'DeskForge Widget (*.dfwidget;*.zip)|*.dfwidget;*.zip'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }",
+        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Kagami Widget importieren (.kgwidget)'; $d.Filter = 'Kagami Widget (*.kgwidget;*.zip)|*.kgwidget;*.zip'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }",
     ]);
     cmd.creation_flags(CREATE_NO_WINDOW);
     let out = cmd.output().ok()?;
@@ -602,7 +602,7 @@ pub fn pick_dfwidget_file() -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-pub fn pick_dfwidget_file() -> Option<PathBuf> {
+pub fn pick_kgwidget_file() -> Option<PathBuf> {
     None
 }
 
@@ -697,7 +697,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 const ALLOWED_DOWNLOAD_PREFIX: &str =
-    "https://github.com/Leon-Frenzl/deskforge/releases/download/";
+    "https://github.com/Leon-Frenzl/kagami/releases/download/";
 
 /// Parses a `SHA256SUMS.txt` file (`<64-hex>  <filename>`) and extracts the digest for `asset_name`.
 pub fn parse_sha256sums_for_file(sums_text: &str, asset_name: &str) -> Option<String> {
@@ -821,11 +821,11 @@ fn premerge_extracted_widgets(app_root: &Path, ext_dir: &Path) {
 pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
-        .user_agent("DeskForge-UpdateCheck")
+        .user_agent("Kagami-UpdateCheck")
         .build()
         .ok()?;
     let resp = client
-        .get("https://api.github.com/repos/Leon-Frenzl/deskforge/releases/latest")
+        .get("https://api.github.com/repos/Leon-Frenzl/kagami/releases/latest")
         .send()
         .ok()?;
     if !resp.status().is_success() {
@@ -835,7 +835,7 @@ pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo>
     let tag = val["tag_name"].as_str()?.trim().to_string();
     let html_url = val["html_url"]
         .as_str()
-        .unwrap_or("https://github.com/Leon-Frenzl/deskforge/releases/latest")
+        .unwrap_or("https://github.com/Leon-Frenzl/kagami/releases/latest")
         .to_string();
     if !is_newer_semver(&tag, current_version) {
         return None;
@@ -890,7 +890,7 @@ pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo>
 
 /// Downloads a verified GitHub Release ZIP, extracts & merges manifests in pure Rust, and spawns
 /// an atomic rollback-safe helper that replaces binaries/assets, upgrades companion configs via
-/// `install.ps1 -Upgrade -NoLaunch`, and relaunches DeskForge seamlessly.
+/// `install.ps1 -Upgrade -NoLaunch`, and relaunches Kagami seamlessly.
 #[cfg(windows)]
 pub fn download_and_stage_update(
     app_root: &Path,
@@ -899,7 +899,7 @@ pub fn download_and_stage_update(
     expected_sha256: Option<&str>,
 ) -> Result<(), String> {
     if !asset_url.starts_with(ALLOWED_DOWNLOAD_PREFIX) || !asset_url.ends_with(".zip") {
-        return Err("Ungültige Update-URL (nur offizielle DeskForge-Releases erlaubt)".into());
+        return Err("Ungültige Update-URL (nur offizielle Kagami-Releases erlaubt)".into());
     }
     let safe_tag: String = tag
         .chars()
@@ -910,14 +910,14 @@ pub fn download_and_stage_update(
         return Err("Ungültiges Release-Tag".into());
     }
 
-    let tmp_dir = std::env::temp_dir().join(format!("deskforge-update-{}", safe_tag));
+    let tmp_dir = std::env::temp_dir().join(format!("kagami-update-{}", safe_tag));
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let ext_dir = tmp_dir.join("extracted");
 
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
-        .user_agent("DeskForge-Updater")
+        .user_agent("Kagami-Updater")
         .build()
         .map_err(|e| e.to_string())?;
     let resp = client
@@ -944,16 +944,16 @@ pub fn download_and_stage_update(
         let _ = fs::remove_dir_all(&tmp_dir);
         return Err(e);
     }
-    if !ext_dir.join("deskforge.exe").is_file() {
+    if !ext_dir.join("kagami.exe").is_file() {
         let _ = fs::remove_dir_all(&tmp_dir);
-        return Err("Release-Archiv enthält keine gültige deskforge.exe".into());
+        return Err("Release-Archiv enthält keine gültige kagami.exe".into());
     }
 
-    // Merge existing user widget.toml positions/scales/states before DeskForge exits
+    // Merge existing user widget.toml positions/scales/states before Kagami exits
     premerge_extracted_widgets(app_root, &ext_dir);
 
-    // Write detached atomic updater script that waits for DeskForge to exit, applies update,
-    // runs non-interactive `install.ps1 -Upgrade -NoLaunch`, and relaunches DeskForge.
+    // Write detached atomic updater script that waits for Kagami to exit, applies update,
+    // runs non-interactive `install.ps1 -Upgrade -NoLaunch`, and relaunches Kagami.
     let script_path = tmp_dir.join("apply-update.ps1");
     let pid = std::process::id();
     let script = format!(
@@ -963,13 +963,13 @@ $dst = '{dst}'
 $tmp = '{tmp}'
 try {{ Wait-Process -Id {pid} -Timeout 12 }} catch {{}}
 Start-Sleep -Milliseconds 700
-Get-Process deskforge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process kagami -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
-$exeDst = Join-Path $dst 'deskforge.exe'
-$exePrev = Join-Path $dst 'deskforge.exe.prev'
-$exeSrc = Join-Path $src 'deskforge.exe'
+$exeDst = Join-Path $dst 'kagami.exe'
+$exePrev = Join-Path $dst 'kagami.exe.prev'
+$exeSrc = Join-Path $src 'kagami.exe'
 if (Test-Path $exeDst) {{ Move-Item -Force $exeDst $exePrev }}
 Copy-Item -Force $exeSrc $exeDst
 if (-not (Test-Path $exeDst)) {{
@@ -1055,9 +1055,9 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     parse_semver(remote) > parse_semver(current)
 }
 
-/// Official DeskForge Widget Library registry URL.
+/// Official Kagami Widget Library registry URL.
 pub const CATALOG_REGISTRY_URL: &str =
-    "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/registry.json";
+    "https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/main/registry.json";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct CatalogPermissions {
@@ -1120,7 +1120,7 @@ pub struct CatalogRegistry {
 }
 
 /// Validates that a catalog widget download URL points strictly to the official
-/// `Leon-Frenzl/deskforge-widgets` repository over HTTPS without traversal segments.
+/// `Leon-Frenzl/kagami-widgets` repository over HTTPS without traversal segments.
 pub fn is_allowed_catalog_download_url(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -1132,13 +1132,13 @@ pub fn is_allowed_catalog_download_url(raw: &str) -> bool {
         return false;
     }
     let allowed_prefix = trimmed
-        .starts_with("https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/")
-        || trimmed.starts_with("https://github.com/Leon-Frenzl/deskforge-widgets/");
-    allowed_prefix && trimmed.ends_with(".dfwidget")
+        .starts_with("https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/")
+        || trimmed.starts_with("https://github.com/Leon-Frenzl/kagami-widgets/");
+    allowed_prefix && trimmed.ends_with(".kgwidget")
 }
 
 /// Validates that a catalog preview image URL points strictly to the official
-/// `Leon-Frenzl/deskforge-widgets` repository over HTTPS.
+/// `Leon-Frenzl/kagami-widgets` repository over HTTPS.
 pub fn is_allowed_catalog_preview_url(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -1149,7 +1149,7 @@ pub fn is_allowed_catalog_preview_url(raw: &str) -> bool {
     {
         return false;
     }
-    trimmed.starts_with("https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/")
+    trimmed.starts_with("https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/")
         && (trimmed.ends_with(".png") || trimmed.ends_with(".webp") || trimmed.ends_with(".jpg"))
 }
 
@@ -1158,7 +1158,7 @@ pub fn is_allowed_catalog_preview_url(raw: &str) -> bool {
 pub fn fetch_widget_catalog(widgets_root: &Path) -> Result<CatalogRegistry, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(12))
-        .user_agent(format!("DeskForge/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("Kagami/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
 
@@ -1190,7 +1190,7 @@ pub fn fetch_widget_catalog(widgets_root: &Path) -> Result<CatalogRegistry, Stri
     Ok(reg)
 }
 
-/// Downloads a catalog `.dfwidget` archive, verifies its SHA256 digest before extraction,
+/// Downloads a catalog `.kgwidget` archive, verifies its SHA256 digest before extraction,
 /// and installs it through the hardened pure-Rust `import_widget_package` seam.
 pub fn install_catalog_widget(
     widgets_root: &Path,
@@ -1213,7 +1213,7 @@ pub fn install_catalog_widget(
 
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
-        .user_agent(format!("DeskForge/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("Kagami/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
 
@@ -1246,7 +1246,7 @@ pub fn install_catalog_widget(
     }
 
     let tmp_pkg = std::env::temp_dir().join(format!(
-        "deskforge-catalog-{}-{}.dfwidget",
+        "kagami-catalog-{}-{}.kgwidget",
         id,
         std::process::id()
     ));
@@ -1320,9 +1320,9 @@ mod tests {
 
     #[test]
     fn parses_sha256sums_for_matching_asset() {
-        let sums = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  deskforge-v0.14.0-windows-x64.zip\n";
+        let sums = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  kagami-v0.14.0-windows-x64.zip\n";
         assert_eq!(
-            parse_sha256sums_for_file(sums, "deskforge-v0.14.0-windows-x64.zip").as_deref(),
+            parse_sha256sums_for_file(sums, "kagami-v0.14.0-windows-x64.zip").as_deref(),
             Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
         assert!(parse_sha256sums_for_file(sums, "other.zip").is_none());
@@ -1369,7 +1369,7 @@ mod tests {
         {
             let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut zip_buf));
             let opts = zip::write::SimpleFileOptions::default();
-            zw.start_file("deskforge.exe", opts).unwrap();
+            zw.start_file("kagami.exe", opts).unwrap();
             zw.write_all(b"MZ-fake").unwrap();
 
             let rel_weather = WidgetManifest {
@@ -1485,7 +1485,7 @@ mod tests {
         let widgets_root = tmp.join("widgets");
         fs::create_dir_all(&widgets_root).unwrap();
 
-        let pkg_path = tmp.join("untrusted.dfwidget");
+        let pkg_path = tmp.join("untrusted.kgwidget");
         let mut pkg_buf = Vec::new();
         {
             let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut pkg_buf));
@@ -1530,19 +1530,19 @@ shell = ["cmd", "powershell"]
     #[test]
     fn catalog_url_allowlist_blocks_untrusted_hosts_and_traversal() {
         assert!(is_allowed_catalog_download_url(
-            "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/dist/quick-notes.dfwidget"
+            "https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/main/dist/quick-notes.kgwidget"
         ));
         assert!(!is_allowed_catalog_download_url(
-            "http://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/dist/quick-notes.dfwidget"
+            "http://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/main/dist/quick-notes.kgwidget"
         ));
         assert!(!is_allowed_catalog_download_url(
-            "https://evil.example.com/quick-notes.dfwidget"
+            "https://evil.example.com/quick-notes.kgwidget"
         ));
         assert!(!is_allowed_catalog_download_url(
-            "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/../other/x.dfwidget"
+            "https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/main/../other/x.kgwidget"
         ));
         assert!(!is_allowed_catalog_download_url(
-            "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/dist/x.exe"
+            "https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/main/dist/x.exe"
         ));
     }
 }

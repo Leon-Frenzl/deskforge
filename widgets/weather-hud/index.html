@@ -4,13 +4,13 @@
 <meta charset="utf-8" />
 <style>
   :root {
-    --df-fg: #f4f6fa;
-    --df-fg-muted: rgba(244, 246, 250, 0.58);
-    --df-accent: #e8ecf2;
-    --df-accent-2: #9ca3af;
-    --df-line: rgba(255, 255, 255, 0.11);
-    --df-shadow: rgba(0, 0, 0, 0.45);
-    --df-surface: rgba(14, 16, 20, 0.78);
+    --kg-fg: #f4f6fa;
+    --kg-fg-muted: rgba(244, 246, 250, 0.58);
+    --kg-accent: #e8ecf2;
+    --kg-accent-2: #9ca3af;
+    --kg-line: rgba(255, 255, 255, 0.11);
+    --kg-shadow: rgba(0, 0, 0, 0.45);
+    --kg-surface: rgba(14, 16, 20, 0.78);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -43,7 +43,7 @@
   .city-btn {
     background: transparent;
     border: none;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-family: "Space Mono", Consolas, monospace;
     font-size: 11px;
     font-weight: 700;
@@ -53,13 +53,13 @@
     padding: 0;
     border-bottom: 1px dashed transparent;
   }
-  .city-btn:hover { border-bottom-color: var(--df-accent); }
+  .city-btn:hover { border-bottom-color: var(--kg-accent); }
   .city-input {
     display: none;
     background: rgba(0, 0, 0, 0.55);
-    border: 1px solid var(--df-accent);
+    border: 1px solid var(--kg-accent);
     border-radius: 6px;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-family: inherit;
     font-size: 11.5px;
     padding: 3px 8px;
@@ -74,7 +74,7 @@
     font-weight: 700;
     letter-spacing: 1.6px;
     text-transform: uppercase;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     background: transparent;
     border: none;
     padding: 0;
@@ -96,7 +96,7 @@
   .wx-icon {
     width: 44px;
     height: 44px;
-    color: var(--df-accent);
+    color: var(--kg-accent);
     flex-shrink: 0;
   }
   .temp-val {
@@ -105,11 +105,11 @@
     font-weight: 400;
     letter-spacing: -2px;
     line-height: 0.95;
-    color: var(--df-fg);
+    color: var(--kg-fg);
   }
   .temp-sub {
     font-size: 11.5px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     margin-top: 4px;
   }
 
@@ -125,7 +125,7 @@
     justify-content: space-between;
     font-family: "Space Mono", Consolas, monospace;
     font-size: 10px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
   }
   svg#tempCurveSvg {
     width: 100%;
@@ -145,7 +145,7 @@
   .sun-time {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 10.5px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
   }
   .sun-arc-box { flex: 1; height: 22px; }
   .sun-arc-box svg { width: 100%; height: 22px; overflow: visible; }
@@ -159,11 +159,11 @@
           <button class="city-btn" id="cityBtn" title="Stadt ändern">BERLIN</button>
           <input class="city-input" id="cityInput" type="text" placeholder="Stadt + Enter" />
         </div>
-        <span class="cond-pill" id="condLbl" data-deskforge-drag>LÄDT…</span>
+        <span class="cond-pill" id="condLbl" data-kagami-drag>LÄDT…</span>
       </div>
 
       <div class="main">
-        <div class="temp-col" data-deskforge-drag>
+        <div class="temp-col" data-kagami-drag>
           <div class="wx-icon" id="wxIcon"></div>
           <div>
             <div class="temp-val" id="tempVal">--°</div>
@@ -171,7 +171,7 @@
           </div>
         </div>
 
-        <div class="curve-col" data-deskforge-drag>
+        <div class="curve-col" data-kagami-drag>
           <div class="curve-head">
             <span>12H</span>
             <span id="minMax">--° / --°</span>
@@ -179,23 +179,23 @@
           <svg id="tempCurveSvg" viewBox="0 0 180 46" shape-rendering="geometricPrecision">
             <defs>
               <linearGradient id="tempGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="var(--df-accent)" stop-opacity="0.24" />
-                <stop offset="100%" stop-color="var(--df-accent)" stop-opacity="0" />
+                <stop offset="0%" stop-color="var(--kg-accent)" stop-opacity="0.24" />
+                <stop offset="100%" stop-color="var(--kg-accent)" stop-opacity="0" />
               </linearGradient>
             </defs>
             <path id="tempArea" d="" fill="url(#tempGrad)" />
-            <path id="tempLine" d="" fill="none" stroke="var(--df-accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path id="tempLine" d="" fill="none" stroke="var(--kg-accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </div>
       </div>
 
-      <div class="sun-row" data-deskforge-drag>
+      <div class="sun-row" data-kagami-drag>
         <span class="sun-time" id="sunrise">--:--</span>
         <div class="sun-arc-box" id="sunArcBox">
           <svg id="sunSvg" viewBox="0 0 260 22" shape-rendering="geometricPrecision">
-            <path id="sunTrack" d="M 6 18 Q 130 -4 254 18" fill="none" stroke="var(--df-line)" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="2 4"/>
-            <path id="sunProg" d="M 6 18 Q 130 -4 254 18" fill="none" stroke="var(--df-accent)" stroke-width="1.6" stroke-linecap="round"/>
-            <circle id="sunDot" cx="130" cy="7" r="3" fill="var(--df-fg)"/>
+            <path id="sunTrack" d="M 6 18 Q 130 -4 254 18" fill="none" stroke="var(--kg-line)" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="2 4"/>
+            <path id="sunProg" d="M 6 18 Q 130 -4 254 18" fill="none" stroke="var(--kg-accent)" stroke-width="1.6" stroke-linecap="round"/>
+            <circle id="sunDot" cx="130" cy="7" r="3" fill="var(--kg-fg)"/>
           </svg>
         </div>
         <span class="sun-time" id="sunset">--:--</span>
@@ -210,10 +210,10 @@
 
     function syncTheme() {
       const cs = getComputedStyle(document.documentElement);
-      accent = cs.getPropertyValue('--df-accent').trim() || '#e8ecf2';
+      accent = cs.getPropertyValue('--kg-accent').trim() || '#e8ecf2';
       if (lastHourly.length) drawCurve(lastHourly);
     }
-    window.addEventListener('deskforge:theme', syncTheme);
+    window.addEventListener('kagami:theme', syncTheme);
     syncTheme();
 
     function withAlpha(col, alpha) {
@@ -227,8 +227,8 @@
 
     async function fetchJson(url) {
       try {
-        if (window.deskforge && window.deskforge.httpGet) {
-          const resp = await window.deskforge.httpGet(url);
+        if (window.kagami && window.kagami.httpGet) {
+          const resp = await window.kagami.httpGet(url);
           if (resp && resp.status >= 200 && resp.status < 300 && resp.body) return JSON.parse(resp.body);
         }
       } catch (e) {}
@@ -337,7 +337,7 @@
       if (lastSun) updateSunArc(lastSun.sunriseIso, lastSun.sunsetIso);
     }
     window.addEventListener('resize', redrawCrisp);
-    window.addEventListener('deskforge:moved', () => setTimeout(redrawCrisp, 35));
+    window.addEventListener('kagami:moved', () => setTimeout(redrawCrisp, 35));
 
     async function fetchWeather(loc) {
       try {
@@ -373,12 +373,12 @@
     let currentLoc = { name: 'Berlin', lat: 52.52, lon: 13.405 };
     async function resolveInitialLocation() {
       try {
-        const saved = await window.deskforge.storage.get('location');
+        const saved = await window.kagami.storage.get('location');
         if (saved && saved.lat && saved.lon && saved.name) { currentLoc = saved; return; }
         const g = await fetchJson('https://get.geojs.io/v1/ip/geo.json');
         if (g.latitude && g.longitude) {
           currentLoc = { name: g.city || g.region || 'Standort', lat: parseFloat(g.latitude), lon: parseFloat(g.longitude) };
-          await window.deskforge.storage.set('location', currentLoc);
+          await window.kagami.storage.set('location', currentLoc);
         }
       } catch (e) {}
     }
@@ -401,7 +401,7 @@
         if (d.results && d.results[0]) {
           const hit = d.results[0];
           currentLoc = { name: hit.name, lat: hit.latitude, lon: hit.longitude };
-          await window.deskforge.storage.set('location', currentLoc);
+          await window.kagami.storage.set('location', currentLoc);
           fetchWeather(currentLoc);
         } else {
           document.getElementById('condLbl').textContent = 'NICHT GEFUNDEN';
@@ -416,7 +416,7 @@
       await applyCityQuery(q);
     }
 
-    window.addEventListener('deskforge:widget-settings', (e) => {
+    window.addEventListener('kagami:widget-settings', (e) => {
       const d = e.detail || {};
       if (typeof d.city === 'string' && d.city.trim()) {
         applyCityQuery(d.city);

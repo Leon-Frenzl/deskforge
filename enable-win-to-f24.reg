@@ -1,7 +1,7 @@
 Windows Registry Editor Version 5.00
 
-; Maps Left Windows key (E0 5B) -> F24 (00 76) for DeskForge Spotlight HUD.
-; DeskForge automatically preserves Win+Shift+S, Win+L, Win+E, Win+V, Win+D, Win+Tab, Win+Arrows, etc.
+; Maps Left Windows key (E0 5B) -> F24 (00 76) for Kagami Spotlight HUD.
+; Kagami automatically preserves Win+Shift+S, Win+L, Win+E, Win+V, Win+D, Win+Tab, Win+Arrows, etc.
 ; Right Windows key remains completely untouched. Requires 1 Windows restart to take effect.
 [HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Keyboard Layout]
 "Scancode Map"=hex:00,00,00,00,00,00,00,00,02,00,00,00,76,00,5b,e0,00,00,00,00

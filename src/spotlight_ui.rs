@@ -3,19 +3,19 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>DeskForge Spotlight</title>
+<title>Kagami Spotlight</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --df-fg: #f4f6fa;
-    --df-fg-muted: rgba(244, 246, 250, 0.54);
-    --df-accent: #7dd3fc;
-    --df-accent-2: #a5b4fc;
-    --df-accent-glow: rgba(125, 211, 252, 0.28);
-    --df-line: rgba(255, 255, 255, 0.10);
-    --df-shadow: rgba(0, 0, 0, 0.55);
+    --kg-fg: #f4f6fa;
+    --kg-fg-muted: rgba(244, 246, 250, 0.54);
+    --kg-accent: #7dd3fc;
+    --kg-accent-2: #a5b4fc;
+    --kg-accent-glow: rgba(125, 211, 252, 0.28);
+    --kg-line: rgba(255, 255, 255, 0.10);
+    --kg-shadow: rgba(0, 0, 0, 0.55);
     --danger: #f87171;
     --danger-glow: rgba(248, 113, 113, 0.26);
   }
@@ -25,7 +25,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     margin: 0; padding: 0;
     width: 100%; height: 100%;
     background: transparent;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-family: "Inter", "Segoe UI Variable Display", system-ui, -apple-system, sans-serif;
     overflow: hidden;
     user-select: none;
@@ -38,7 +38,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     display: flex;
     flex-direction: column;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.012) 100%);
-    border: 1px solid var(--df-line);
+    border: 1px solid var(--kg-line);
     border-radius: 8px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     overflow: hidden;
@@ -56,23 +56,23 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     align-items: center;
     gap: 14px;
     padding: 15px 18px 14px 18px;
-    border-bottom: 1px solid var(--df-line);
+    border-bottom: 1px solid var(--kg-line);
   }
   .search-wrap::after {
     content: "";
     position: absolute;
     left: 18px; right: 18px; bottom: -1px;
     height: 1px;
-    background: linear-gradient(90deg, transparent, var(--df-accent), transparent);
+    background: linear-gradient(90deg, transparent, var(--kg-accent), transparent);
     opacity: 0.45;
     pointer-events: none;
   }
 
   .prompt-glyph {
     width: 17px; height: 17px;
-    color: var(--df-accent);
+    color: var(--kg-accent);
     flex-shrink: 0;
-    filter: drop-shadow(0 0 8px var(--df-accent-glow));
+    filter: drop-shadow(0 0 8px var(--kg-accent-glow));
   }
 
   #query {
@@ -80,15 +80,15 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     background: transparent;
     border: none;
     outline: none;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-size: 17px;
     font-weight: 400;
     letter-spacing: -0.02em;
     font-family: inherit;
-    text-shadow: 0 1px 10px var(--df-shadow);
+    text-shadow: 0 1px 10px var(--kg-shadow);
   }
   #query::placeholder {
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     font-weight: 400;
   }
 
@@ -100,7 +100,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   .fpill {
     background: transparent;
     border: 1px solid transparent;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     font-family: "Space Mono", Consolas, monospace;
     font-size: 9.5px;
     font-weight: 700;
@@ -112,13 +112,13 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     transition: all 0.14s ease;
   }
   .fpill:hover {
-    color: var(--df-fg);
+    color: var(--kg-fg);
     background: rgba(255, 255, 255, 0.06);
   }
   .fpill.active {
-    color: var(--df-accent);
+    color: var(--kg-accent);
     background: rgba(255, 255, 255, 0.08);
-    border-color: var(--df-line);
+    border-color: var(--kg-line);
   }
 
   /* Results Stream with soft bottom fade */
@@ -144,7 +144,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     font-weight: 700;
     letter-spacing: 1.6px;
     text-transform: uppercase;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     padding: 8px 14px 4px 14px;
     opacity: 0.72;
   }
@@ -166,7 +166,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   }
   .row.selected {
     background: rgba(255, 255, 255, 0.085);
-    border-color: var(--df-line);
+    border-color: var(--kg-line);
   }
   .row.selected::before {
     content: "";
@@ -174,8 +174,8 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     left: 0; top: 7px; bottom: 7px;
     width: 2.5px;
     border-radius: 0 3px 3px 0;
-    background: var(--df-accent);
-    box-shadow: 0 0 10px var(--df-accent-glow);
+    background: var(--kg-accent);
+    box-shadow: 0 0 10px var(--kg-accent-glow);
   }
   .row.confirming {
     background: rgba(248, 113, 113, 0.15);
@@ -188,7 +188,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   .row.kind-calc .title {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 16px;
-    color: var(--df-accent);
+    color: var(--kg-accent);
   }
 
   .ico {
@@ -199,7 +199,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     flex-shrink: 0;
     background: rgba(255, 255, 255, 0.045);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-family: "Space Mono", Consolas, monospace;
     font-size: 10.5px;
     font-weight: 700;
@@ -216,7 +216,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   }
   .row.selected .ico:not(.has-img) {
     border-color: rgba(255, 255, 255, 0.20);
-    color: var(--df-accent);
+    color: var(--kg-accent);
   }
   .row.kind-power .ico {
     color: var(--danger);
@@ -224,7 +224,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     background: rgba(248, 113, 113, 0.08);
   }
   .row.kind-system .ico, .row.kind-calc .ico, .row.kind-web .ico {
-    color: var(--df-accent);
+    color: var(--kg-accent);
     border-color: rgba(255, 255, 255, 0.14);
   }
   .ico svg { width: 15px; height: 15px; }
@@ -239,23 +239,23 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   .title {
     font-size: 13.5px;
     font-weight: 500;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     letter-spacing: -0.01em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-shadow: 0 1px 8px var(--df-shadow);
+    text-shadow: 0 1px 8px var(--kg-shadow);
   }
   .title mark {
     background: transparent;
-    color: var(--df-accent);
+    color: var(--kg-accent);
     font-weight: 600;
   }
   .sub {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 9.5px;
     letter-spacing: 0.35px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -277,16 +277,16 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     bottom: 4px;
     width: 1.5px;
     border-radius: 2px;
-    background: var(--df-line);
+    background: var(--kg-line);
   }
   .grp-pill {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.5px;
-    color: var(--df-accent);
+    color: var(--kg-accent);
     background: rgba(255, 255, 255, 0.055);
-    border: 1px solid var(--df-line);
+    border: 1px solid var(--kg-line);
     border-radius: 99px;
     padding: 2.5px 7px;
     cursor: pointer;
@@ -295,7 +295,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   }
   .grp-pill:hover, .grp-pill.open {
     background: rgba(255, 255, 255, 0.13);
-    border-color: var(--df-accent);
+    border-color: var(--kg-accent);
   }
   .adm-btn {
     display: none;
@@ -306,9 +306,9 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     font-weight: 700;
     letter-spacing: 0.7px;
     text-transform: uppercase;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     background: rgba(255, 255, 255, 0.045);
-    border: 1px solid var(--df-line);
+    border: 1px solid var(--kg-line);
     border-radius: 5px;
     padding: 3px 6px;
     cursor: pointer;
@@ -319,8 +319,8 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     display: inline-flex;
   }
   .adm-btn:hover {
-    color: var(--df-accent);
-    border-color: var(--df-accent);
+    color: var(--kg-accent);
+    border-color: var(--kg-accent);
     background: rgba(255, 255, 255, 0.12);
   }
   .adm-btn svg { width: 10px; height: 10px; flex-shrink: 0; }
@@ -329,7 +329,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     font-size: 9px;
     letter-spacing: 1px;
     text-transform: uppercase;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     padding: 3px 6px;
     border-radius: 5px;
     border: 1px solid transparent;
@@ -338,8 +338,8 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   }
   .row.selected .tag {
     opacity: 1;
-    color: var(--df-fg);
-    border-color: var(--df-line);
+    color: var(--kg-fg);
+    border-color: var(--kg-line);
     background: rgba(255, 255, 255, 0.06);
   }
   .row.confirming .tag {
@@ -357,7 +357,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     font-size: 10.5px;
     letter-spacing: 1.2px;
     text-transform: uppercase;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
   }
 
   /* Calm, frameless ghost footer */
@@ -367,7 +367,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     justify-content: space-between;
     gap: 8px;
     padding: 8px 14px;
-    border-top: 1px solid var(--df-line);
+    border-top: 1px solid var(--kg-line);
     background: rgba(0, 0, 0, 0.14);
   }
 
@@ -383,7 +383,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     gap: 5px;
     background: transparent;
     border: 1px solid transparent;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     border-radius: 6px;
     padding: 5px 8px;
     font-family: "Space Mono", Consolas, monospace;
@@ -396,9 +396,9 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
   }
   .act svg { width: 13px; height: 13px; flex-shrink: 0; opacity: 0.85; }
   .act:hover {
-    color: var(--df-fg);
+    color: var(--kg-fg);
     background: rgba(255, 255, 255, 0.08);
-    border-color: var(--df-line);
+    border-color: var(--kg-line);
   }
   .act:hover svg { opacity: 1; }
   .act.danger:hover, .act.confirming {
@@ -407,23 +407,23 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     border-color: rgba(248, 113, 113, 0.45);
   }
   .act.on {
-    color: var(--df-accent);
+    color: var(--kg-accent);
   }
   .dot {
     width: 6px; height: 6px;
     border-radius: 50%;
-    background: var(--df-fg-muted);
+    background: var(--kg-fg-muted);
     opacity: 0.65;
   }
   .act.on .dot {
     opacity: 1;
-    background: var(--df-accent);
-    box-shadow: 0 0 8px var(--df-accent-glow);
+    background: var(--kg-accent);
+    box-shadow: 0 0 8px var(--kg-accent-glow);
   }
 
   .divider {
     width: 1px; height: 14px;
-    background: var(--df-line);
+    background: var(--kg-line);
     margin: 0 4px;
   }
 
@@ -431,7 +431,7 @@ pub const SPOTLIGHT_HTML: &str = r#"<!doctype html>
     font-family: "Space Mono", Consolas, monospace;
     font-size: 9px;
     letter-spacing: 0.8px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     opacity: 0.72;
     white-space: nowrap;
   }
@@ -758,7 +758,7 @@ function iconMarkup(item) {
     case 'sys:explorer':
       return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
     case 'sys:settings':
-    case 'sys:deskforge':
+    case 'sys:kagami':
       return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>';
     case 'sys:taskmgr':
       return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>';
@@ -1331,7 +1331,7 @@ window.openSpotlight = async () => {
 };
 
 function syncLightMode(theme) {
-  const fg = (theme && theme.fg) || getComputedStyle(document.documentElement).getPropertyValue('--df-fg').trim();
+  const fg = (theme && theme.fg) || getComputedStyle(document.documentElement).getPropertyValue('--kg-fg').trim();
   const hex = fg.replace('#', '');
   if (hex.length === 6) {
     const r = parseInt(hex.slice(0, 2), 16) / 255;
@@ -1341,8 +1341,8 @@ function syncLightMode(theme) {
     document.body.classList.toggle('light-theme', lum < 0.38);
   }
 }
-window.addEventListener('deskforge:theme', (e) => syncLightMode(e.detail));
-syncLightMode(window.__deskforgeTheme);
+window.addEventListener('kagami:theme', (e) => syncLightMode(e.detail));
+syncLightMode(window.__kagamiTheme);
 
 window.openSpotlight();
 </script>

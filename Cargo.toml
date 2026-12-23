@@ -1,9 +1,9 @@
 [package]
-name = "deskforge"
-version = "1.1.1"
+name = "kagami"
+version = "1.2.0"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/Leon-Frenzl/deskforge"
+repository = "https://github.com/Leon-Frenzl/kagami"
 description = "Frameless Windows desktop widget, Spotlight launcher, and live wallpaper theme-sync system in Rust"
 
 [dependencies]

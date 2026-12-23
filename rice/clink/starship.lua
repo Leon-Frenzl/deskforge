@@ -1,10 +1,10 @@
--- DeskForge Starship prompt for Windows Command Prompt (cmd.exe via Clink)
+-- Kagami Starship prompt for Windows Command Prompt (cmd.exe via Clink)
 local adm = os.execute('fltmc >nul 2>&1')
 if adm == true or adm == 0 then
-    if os.setenv then os.setenv('DESKFORGE_ADMIN', '1') end
+    if os.setenv then os.setenv('KAGAMI_ADMIN', '1') end
     os.execute('title ADMIN - Eingabeaufforderung')
 else
-    if os.setenv then os.setenv('DESKFORGE_ADMIN', nil) end
+    if os.setenv then os.setenv('KAGAMI_ADMIN', nil) end
 end
 
 local p = io.popen('starship init cmd 2>nul')

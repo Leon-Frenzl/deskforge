@@ -456,7 +456,7 @@ fn apply_taskbar_visibility(visible: bool, only_if_needed: bool) {
 }
 
 /// Shows or hides the Windows taskbar on primary and all secondary monitors.
-/// Uses `SW_SHOWNOACTIVATE` when showing so it never steals keyboard focus from DeskForge.
+/// Uses `SW_SHOWNOACTIVATE` when showing so it never steals keyboard focus from Kagami.
 #[cfg(windows)]
 pub fn set_taskbar_visible(visible: bool) {
     TASKBAR_HIDE_DESIRED.store(!visible, Ordering::SeqCst);
@@ -557,7 +557,7 @@ pub fn dismiss_windows_start_or_search() {
         return;
     }
     const VK_ESCAPE: u16 = 0x1B;
-    const DESKFORGE_INJECT_TAG: usize = 0xDF00_7777;
+    const KAGAMI_INJECT_TAG: usize = 0xDF00_7777;
     let esc = [
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -565,7 +565,7 @@ pub fn dismiss_windows_start_or_search() {
                 ki: KEYBDINPUT {
                     wVk: VIRTUAL_KEY(VK_ESCAPE),
                     wScan: 0x01,
-                    dwExtraInfo: DESKFORGE_INJECT_TAG,
+                    dwExtraInfo: KAGAMI_INJECT_TAG,
                     ..Default::default()
                 },
             },
@@ -577,7 +577,7 @@ pub fn dismiss_windows_start_or_search() {
                     wVk: VIRTUAL_KEY(VK_ESCAPE),
                     wScan: 0x01,
                     dwFlags: KEYEVENTF_KEYUP,
-                    dwExtraInfo: DESKFORGE_INJECT_TAG,
+                    dwExtraInfo: KAGAMI_INJECT_TAG,
                     ..Default::default()
                 },
             },
@@ -612,7 +612,7 @@ pub fn restore_foreground_hwnd(hwnd_raw: isize) {
 #[cfg(not(windows))]
 pub fn restore_foreground_hwnd(_hwnd_raw: isize) {}
 
-/// Reliably brings a DeskForge overlay window (e.g. Spotlight) to the foreground and gives it
+/// Reliably brings a Kagami overlay window (e.g. Spotlight) to the foreground and gives it
 /// keyboard focus even when triggered from a low-level keyboard hook or when another process
 /// holds the foreground lock.
 #[cfg(windows)]
@@ -632,14 +632,14 @@ pub fn force_foreground_window(hwnd_raw: isize) {
 
         // Release Windows' foreground lock reliably using non-extended VK_LMENU (avoids AltGr on DE keyboards)
         const VK_LMENU: u16 = 0xA4;
-        const DESKFORGE_INJECT_TAG: usize = 0xDF00_7777;
+        const KAGAMI_INJECT_TAG: usize = 0xDF00_7777;
         let unlock = [
             INPUT {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
                         wVk: VIRTUAL_KEY(VK_LMENU),
-                        dwExtraInfo: DESKFORGE_INJECT_TAG,
+                        dwExtraInfo: KAGAMI_INJECT_TAG,
                         ..Default::default()
                     },
                 },
@@ -650,7 +650,7 @@ pub fn force_foreground_window(hwnd_raw: isize) {
                     ki: KEYBDINPUT {
                         wVk: VIRTUAL_KEY(VK_LMENU),
                         dwFlags: KEYEVENTF_KEYUP,
-                        dwExtraInfo: DESKFORGE_INJECT_TAG,
+                        dwExtraInfo: KAGAMI_INJECT_TAG,
                         ..Default::default()
                     },
                 },
@@ -823,7 +823,7 @@ fn peek_store() -> &'static Mutex<Vec<SavedPeekWindow>> {
 }
 
 /// Toggles "Desktop Peek": makes all normal application windows completely transparent
-/// and click-through so you can see and interact with your DeskForge widgets without
+/// and click-through so you can see and interact with your Kagami widgets without
 /// minimizing anything. Calling again restores every window's exact previous state.
 #[cfg(windows)]
 pub fn toggle_desktop_peek() -> bool {
@@ -961,7 +961,7 @@ pub fn toggle_desktop_peek() -> bool {
 #[cfg(not(windows))]
 pub fn restore_desktop_peek() {}
 
-/// RAII guard that ensures all peeked windows are always restored if DeskForge exits.
+/// RAII guard that ensures all peeked windows are always restored if Kagami exits.
 pub struct PeekGuard;
 
 impl Drop for PeekGuard {
@@ -970,7 +970,7 @@ impl Drop for PeekGuard {
     }
 }
 
-/// RAII guard that ensures the Windows taskbar is always restored when DeskForge exits.
+/// RAII guard that ensures the Windows taskbar is always restored when Kagami exits.
 pub struct TaskbarGuard;
 
 impl Drop for TaskbarGuard {
@@ -995,7 +995,7 @@ pub fn monitor_under_cursor() -> MonitorRect {
     list_monitors().into_iter().next().unwrap()
 }
 
-/// Tracks whether the DeskForge Spotlight overlay is currently open so the F24 hook
+/// Tracks whether the Kagami Spotlight overlay is currently open so the F24 hook
 /// passes `VK_F24` through to the dynamically-registered kernel GlobalHotKey (`RegisterHotKey(F24)`).
 #[cfg(windows)]
 static SPOTLIGHT_IS_OPEN: AtomicBool = AtomicBool::new(false);
@@ -1056,7 +1056,7 @@ fn emit_osd_key(ev: OsdKeyEvent) {
 
 /// Starts a `WH_KEYBOARD_LL` hook for `VK_F24` (used when Windows Registry `Scancode Map`
 /// remaps Left Win -> F24):
-/// - Solo `F24` tap (no other key pressed before release) toggles DeskForge Spotlight.
+/// - Solo `F24` tap (no other key pressed before release) toggles Kagami Spotlight.
 ///   Because the kernel sees `F24` instead of `LWin`, Windows Start Menu can NEVER open.
 /// - `F24 + L` calls `LockWorkStation()` directly (since Windows ignores synthetic `Win+L`).
 /// - Any other `F24 + <key>` chord (`Win+Shift+S`, `Win+E`, `Win+V`, `Win+D`, `Win+Tab`,
@@ -1086,7 +1086,7 @@ where
         fn GetKeyState(n_virt_key: i32) -> i16;
     }
 
-    const DESKFORGE_F24_TAG: usize = 0xDF00_F240;
+    const KAGAMI_F24_TAG: usize = 0xDF00_F240;
 
     enum HookAction {
         OpenSpotlight,
@@ -1143,7 +1143,7 @@ where
                                     wScan: 0x5B,
                                     dwFlags: KEYEVENTF_EXTENDEDKEY,
                                     time: 0,
-                                    dwExtraInfo: DESKFORGE_F24_TAG,
+                                    dwExtraInfo: KAGAMI_F24_TAG,
                                 },
                             },
                         },
@@ -1155,7 +1155,7 @@ where
                                     wScan: other_scan,
                                     dwFlags: other_flags,
                                     time: 0,
-                                    dwExtraInfo: DESKFORGE_F24_TAG,
+                                    dwExtraInfo: KAGAMI_F24_TAG,
                                 },
                             },
                         },
@@ -1173,7 +1173,7 @@ where
                                 wScan: 0x5B,
                                 dwFlags: KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
                                 time: 0,
-                                dwExtraInfo: DESKFORGE_F24_TAG,
+                                dwExtraInfo: KAGAMI_F24_TAG,
                             },
                         },
                     }];
@@ -1210,7 +1210,7 @@ where
     ) -> LRESULT {
         if n_code >= 0 && lparam.0 != 0 {
             let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-            if (kb.flags & LLKHF_INJECTED).0 == 0 && kb.dwExtraInfo != DESKFORGE_F24_TAG {
+            if (kb.flags & LLKHF_INJECTED).0 == 0 && kb.dwExtraInfo != KAGAMI_F24_TAG {
                 let msg = wparam.0 as u32;
                 let vk = kb.vkCode as u16;
                 let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
@@ -1218,7 +1218,7 @@ where
 
                 // SwayOSD hardware key interception (when enabled):
                 // - Absorb VK_VOLUME_UP/DOWN/MUTE so Windows never shows its legacy flyout;
-                //   worker thread updates Core Audio volume directly & displays DeskForge Glass OSD.
+                //   worker thread updates Core Audio volume directly & displays Kagami Glass OSD.
                 // - Observe CapsLock & Media keys without blocking them.
                 if OSD_ENABLED.load(Ordering::Relaxed) {
                     match vk {
@@ -1326,7 +1326,7 @@ where
 
     std::thread::spawn(move || unsafe {
         let Ok(_hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(f24_hook_proc), None, 0) else {
-            eprintln!("[deskforge] failed to install WH_KEYBOARD_LL for F24 chords");
+            eprintln!("[kagami] failed to install WH_KEYBOARD_LL for F24 chords");
             return;
         };
         let mut msg = MSG::default();
@@ -1344,7 +1344,7 @@ where
 {
 }
 
-/// Checks each monitor to see whether a visible, non-minimized, non-DeskForge top-level
+/// Checks each monitor to see whether a visible, non-minimized, non-Kagami top-level
 /// window covers >= 85% of that monitor's area (maximized app or fullscreen game/video).
 #[cfg(windows)]
 pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
@@ -1676,8 +1676,8 @@ where
 {
 }
 
-/// Acquires a per-user Windows named mutex so DeskForge never spawns duplicate instances.
-/// Returns `Some(guard)` if this is the primary instance, or `None` if DeskForge is already running.
+/// Acquires a per-user Windows named mutex so Kagami never spawns duplicate instances.
+/// Returns `Some(guard)` if this is the primary instance, or `None` if Kagami is already running.
 #[cfg(windows)]
 pub struct SingleInstanceGuard(isize);
 
@@ -1707,7 +1707,7 @@ pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
         fn GetLastError() -> u32;
         fn CloseHandle(h_object: isize) -> i32;
     }
-    let name: Vec<u16> = "Local\\DeskForgeSingleInstance\0".encode_utf16().collect();
+    let name: Vec<u16> = "Local\\KagamiSingleInstance\0".encode_utf16().collect();
     unsafe {
         let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if h == 0 {
@@ -1873,7 +1873,7 @@ fn process_name_for_pid(pid: u32) -> String {
     }
 }
 
-/// Lists all visible top-level user application windows (excluding DeskForge, tool windows,
+/// Lists all visible top-level user application windows (excluding Kagami, tool windows,
 /// shell windows, and cloaked UWP background windows) for the Spotlight Window Switcher.
 #[cfg(windows)]
 pub fn list_open_windows() -> Vec<OpenWindowEntry> {
@@ -1994,7 +1994,7 @@ pub fn focus_open_window(_hwnd_raw: isize) -> bool {
     false
 }
 
-/// Returns the active foreground window's title & process name (ignoring DeskForge itself)
+/// Returns the active foreground window's title & process name (ignoring Kagami itself)
 /// for the minimalist Status Pill widget.
 #[cfg(windows)]
 pub fn active_window_info() -> Option<(String, String)> {
@@ -2482,7 +2482,7 @@ pub fn toggle_master_mute() -> Option<(f32, bool)> {
 }
 
 /// Watches for external master volume changes (e.g., USB headset dials or Windows Volume Mixer)
-/// so the DeskForge Glass OSD appears even when changes did not come from keyboard media keys.
+/// so the Kagami Glass OSD appears even when changes did not come from keyboard media keys.
 #[cfg(windows)]
 pub fn start_external_volume_watcher<F>(on_change: F)
 where
@@ -2610,7 +2610,7 @@ pub fn show_osd_window_no_activate(_hwnd_raw: isize, _width_px: i32, _height_px:
 
 /// Permanently sets Windows 11's reused `XamlExplorerHostIslandWindow` volume flyout to
 /// `LWA_ALPHA = 0` (zero-frame flicker suppression) when `suppressed == true`, and cleanly
-/// restores `LWA_ALPHA = 255` when `suppressed == false` or when DeskForge exits.
+/// restores `LWA_ALPHA = 255` when `suppressed == false` or when Kagami exits.
 #[cfg(windows)]
 pub fn set_windows_volume_osd_suppressed(suppressed: bool) {
     use windows::Win32::Foundation::{COLORREF, RECT};
@@ -2717,7 +2717,7 @@ pub fn suppress_windows_volume_osd_burst() {
 pub fn suppress_windows_volume_osd_burst() {}
 
 // ---------------------------------------------------------------------------
-// Native Windows File Dialogs for `.deskforge-rice` Export / Import
+// Native Windows File Dialogs for `.kagami-rice` Export / Import
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
@@ -2762,17 +2762,17 @@ fn run_rice_file_dialog(save: bool, default_name: &str) -> Option<std::path::Pat
     const OFN_EXPLORER: u32 = 0x0008_0000;
 
     // Double-NUL terminated filter string
-    let filter: Vec<u16> = "DeskForge Rice Bundle (*.deskforge-rice)\0*.deskforge-rice\0Alle Dateien (*.*)\0*.*\0\0"
+    let filter: Vec<u16> = "Kagami Rice Bundle (*.kagami-rice)\0*.kagami-rice\0Alle Dateien (*.*)\0*.*\0\0"
         .encode_utf16()
         .collect();
     let title: Vec<u16> = if save {
-        "DeskForge Rice Bundle exportieren\0"
+        "Kagami Rice Bundle exportieren\0"
     } else {
-        "DeskForge Rice Bundle importieren\0"
+        "Kagami Rice Bundle importieren\0"
     }
     .encode_utf16()
     .collect();
-    let def_ext: Vec<u16> = "deskforge-rice\0".encode_utf16().collect();
+    let def_ext: Vec<u16> = "kagami-rice\0".encode_utf16().collect();
 
     let mut file_buf = vec![0u16; 1024];
     if save && !default_name.is_empty() {

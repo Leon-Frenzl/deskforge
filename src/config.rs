@@ -140,7 +140,7 @@ pub struct AppConfig {
     /// Grid snap size in pixels (0 = disabled, default = 16)
     #[serde(default = "default_grid_snap")]
     pub grid_snap: u32,
-    /// Hide the Windows taskbar while DeskForge is running (auto-restored on exit)
+    /// Hide the Windows taskbar while Kagami is running (auto-restored on exit)
     #[serde(default)]
     pub hide_taskbar: bool,
     /// Optional global font family (e.g. "JetBrainsMono NF") applied uniformly to all widgets
@@ -152,7 +152,7 @@ pub struct AppConfig {
     /// When true, widgets can only be dragged while Global Edit Mode (Ctrl+Alt+E) is active
     #[serde(default)]
     pub lock_outside_edit: bool,
-    /// Show DeskForge SwayOSD-style glass overlays for volume, mute, media & CapsLock
+    /// Show Kagami SwayOSD-style glass overlays for volume, mute, media & CapsLock
     #[serde(default = "default_true")]
     pub osd_enabled: bool,
     /// Enable Hyprland-style per-app window transparency rules
@@ -164,7 +164,7 @@ pub struct AppConfig {
     /// Per-adapter toggle flags for System-Wide Theme-Sync
     #[serde(default)]
     pub sync: SyncConfig,
-    /// Last DeskForge version that completed automatic startup migration
+    /// Last Kagami version that completed automatic startup migration
     #[serde(default)]
     pub last_migrated_version: String,
 }

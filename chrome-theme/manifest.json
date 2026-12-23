@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "DeskForge — Wallpaper Auto",
+  "name": "Kagami — Wallpaper Auto",
   "version": "1.0.0",
-  "description": "Live wallpaper-derived Chrome theme synced automatically by DeskForge.",
+  "description": "Live wallpaper-derived Chrome theme synced automatically by Kagami.",
   "theme": {
     "colors": {
       "frame": [15, 10, 13],

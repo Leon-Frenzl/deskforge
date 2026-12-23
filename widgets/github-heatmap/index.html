@@ -4,9 +4,9 @@
 <meta charset="utf-8" />
 <style>
   :root {
-    --df-fg: #f4f6fa;
-    --df-fg-muted: rgba(244, 246, 250, 0.56);
-    --df-accent: #e8ecf2;
+    --kg-fg: #f4f6fa;
+    --kg-fg-muted: rgba(244, 246, 250, 0.56);
+    --kg-accent: #e8ecf2;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -25,7 +25,7 @@
     flex-direction: column;
     justify-content: center;
     gap: 10px;
-    color: var(--df-fg);
+    color: var(--kg-fg);
   }
 
   .head {
@@ -36,7 +36,7 @@
   .user-btn {
     background: transparent;
     border: none;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-family: inherit;
     font-size: 11px;
     font-weight: 700;
@@ -46,13 +46,13 @@
     padding: 0;
     border-bottom: 1px dashed transparent;
   }
-  .user-btn:hover { border-bottom-color: var(--df-accent); }
+  .user-btn:hover { border-bottom-color: var(--kg-accent); }
   .user-input {
     display: none;
     background: rgba(10, 12, 18, 0.78);
-    border: 1px solid var(--df-accent);
+    border: 1px solid var(--kg-accent);
     border-radius: 5px;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     font-family: inherit;
     font-size: 11px;
     padding: 2px 7px;
@@ -63,7 +63,7 @@
 
   .meta {
     font-size: 10px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     letter-spacing: 1px;
     cursor: grab;
   }
@@ -79,7 +79,7 @@
   .cell {
     aspect-ratio: 1 / 1;
     border-radius: 2.5px;
-    background: var(--df-accent);
+    background: var(--kg-accent);
     opacity: 0.10;
     transition: opacity 0.2s ease;
   }
@@ -92,7 +92,7 @@
     display: flex;
     justify-content: space-between;
     font-size: 10px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     cursor: grab;
   }
 </style>
@@ -104,10 +104,10 @@
         <button class="user-btn" id="userBtn" title="Klicken für GitHub-Username">@GITHUB</button>
         <input class="user-input" id="userInput" type="text" placeholder="username + Enter" />
       </div>
-      <span class="meta" id="streakLbl" data-deskforge-drag>STREAK 0d</span>
+      <span class="meta" id="streakLbl" data-kagami-drag>STREAK 0d</span>
     </div>
-    <div class="heatmap" id="grid" data-deskforge-drag></div>
-    <div class="foot" data-deskforge-drag>
+    <div class="heatmap" id="grid" data-kagami-drag></div>
+    <div class="foot" data-kagami-drag>
       <span id="totalLbl">Klick auf @GITHUB für deinen User</span>
       <span>20W</span>
     </div>
@@ -118,8 +118,8 @@
 
     async function fetchJson(url) {
       try {
-        if (window.deskforge && window.deskforge.httpGet) {
-          const r = await window.deskforge.httpGet(url);
+        if (window.kagami && window.kagami.httpGet) {
+          const r = await window.kagami.httpGet(url);
           if (r && r.status >= 200 && r.status < 300 && r.body) return JSON.parse(r.body);
         }
       } catch (e) {}
@@ -176,7 +176,7 @@
       btn.style.display = 'inline-block';
       if (!q || q === username) return;
       username = q;
-      await window.deskforge.storage.set('github_user', username).catch(() => {});
+      await window.kagami.storage.set('github_user', username).catch(() => {});
       loadContributions(username);
     }
     inp.addEventListener('keydown', (e) => {
@@ -185,7 +185,7 @@
     });
     inp.addEventListener('blur', commitUser);
 
-    window.addEventListener('deskforge:widget-settings', (e) => {
+    window.addEventListener('kagami:widget-settings', (e) => {
       const d = e.detail || {};
       if (typeof d.github_user === 'string') {
         const clean = d.github_user.trim().replace(/^@/, '');
@@ -199,7 +199,7 @@
     (async () => {
       renderCells(new Array(140).fill(0));
       try {
-        const saved = await window.deskforge.storage.get('github_user');
+        const saved = await window.kagami.storage.get('github_user');
         if (typeof saved === 'string' && saved.trim()) {
           username = saved.trim();
           await loadContributions(username);

@@ -4,13 +4,13 @@ param(
 )
 
 $ErrorActionPreference = "SilentlyContinue"
-$dst = Join-Path $env:LOCALAPPDATA "DeskForge"
-$startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\DeskForge.lnk"
+$dst = Join-Path $env:LOCALAPPDATA "Kagami"
+$startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Kagami.lnk"
 
-Write-Host "Entferne DeskForge und stelle alle Systemeinstellungen wieder her..." -ForegroundColor Cyan
+Write-Host "Entferne Kagami und stelle alle Systemeinstellungen wieder her..." -ForegroundColor Cyan
 
-# 1. Stop DeskForge cleanly and guarantee Windows taskbar is visible again
-Stop-Process -Name "deskforge" -Force
+# 1. Stop Kagami cleanly and guarantee Windows taskbar is visible again
+Stop-Process -Name "kagami" -Force
 Start-Sleep -Milliseconds 400
 try {
     Add-Type -TypeDefinition @"
@@ -34,7 +34,7 @@ public class DfTaskbarRestore {
 } catch {}
 
 # 2. Remove Autostart and Start Menu shortcut
-Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "DeskForge"
+Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Kagami"
 Remove-Item $startMenu -Force
 Write-Host "  [OK] Autostart und Startmenue-Eintrag entfernt." -ForegroundColor Green
 
@@ -50,7 +50,7 @@ foreach ($polKey in @(
 }
 Write-Host "  [OK] Chromium BrowserThemeColor-Policies entfernt." -ForegroundColor Green
 
-# 4. Uninstall Clink autorun & remove DeskForge scripts from %LOCALAPPDATA%\clink
+# 4. Uninstall Clink autorun & remove Kagami scripts from %LOCALAPPDATA%\clink
 $clinkBat = Join-Path $dst "clink\clink.bat"
 if (Test-Path $clinkBat) {
     & cmd.exe /c "`"$clinkBat`" autorun uninstall" | Out-Null
@@ -58,12 +58,12 @@ if (Test-Path $clinkBat) {
 }
 $clinkScripts = Join-Path $env:LOCALAPPDATA "clink"
 if (Test-Path $clinkScripts) {
-    foreach ($lua in @("deskforge_aliases.lua", "starship.lua")) {
+    foreach ($lua in @("kagami_aliases.lua", "starship.lua")) {
         Remove-Item (Join-Path $clinkScripts $lua) -Force
     }
 }
 
-# 5. Remove DeskForge hook lines from PowerShell 5.1 & 7 profiles without touching other user lines
+# 5. Remove Kagami hook lines from PowerShell 5.1 & 7 profiles without touching other user lines
 $profileTargets = @(
     (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1"),
     (Join-Path $env:USERPROFILE "Documents\WindowsPowerShell\profile.ps1"),
@@ -74,20 +74,20 @@ foreach ($prof in $profileTargets) {
     if (Test-Path $prof) {
         $lines = Get-Content -Path $prof -Encoding UTF8
         $filtered = $lines | Where-Object {
-            $_ -notmatch 'DeskForge\\rice\\shell_common\.ps1' -and $_ -notmatch '^# DeskForge Unified Shell'
+            $_ -notmatch 'Kagami\\rice\\shell_common\.ps1' -and $_ -notmatch '^# Kagami Unified Shell'
         }
         Set-Content -Path $prof -Value $filtered -Encoding UTF8
     }
 }
 Write-Host "  [OK] PowerShell-Profil-Hooks bereinigt." -ForegroundColor Green
 
-# 6. Remove DeskForge\bin from User PATH
+# 6. Remove Kagami\bin from User PATH
 $binDir = Join-Path $dst "bin"
 $curPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($curPath) {
     $kept = ($curPath -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ine $binDir.TrimEnd('\')) }
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
-    Write-Host "  [OK] DeskForge\bin aus User-PATH entfernt." -ForegroundColor Green
+    Write-Host "  [OK] Kagami\bin aus User-PATH entfernt." -ForegroundColor Green
 }
 
 # 7. Restore Windows key Scancode Map if installed
@@ -129,5 +129,5 @@ if ($doPurge -and (Test-Path $dst)) {
     Remove-Item -Recurse -Force $dst
     Write-Host "  [OK] $dst vollstaendig geloescht." -ForegroundColor Green
 } else {
-    Write-Host "DeskForge sauber deinstalliert. Dateien in $dst wurden fuer eventuelle Neuinstallation behalten." -ForegroundColor Yellow
+    Write-Host "Kagami sauber deinstalliert. Dateien in $dst wurden fuer eventuelle Neuinstallation behalten." -ForegroundColor Yellow
 }

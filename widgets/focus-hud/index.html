@@ -4,12 +4,12 @@
 <meta charset="utf-8" />
 <style>
   :root {
-    --df-fg: #f4f6fa;
-    --df-fg-muted: rgba(244, 246, 250, 0.58);
-    --df-accent: #e8ecf2;
-    --df-line: rgba(255, 255, 255, 0.11);
-    --df-shadow: rgba(0, 0, 0, 0.45);
-    --df-surface: rgba(14, 16, 20, 0.78);
+    --kg-fg: #f4f6fa;
+    --kg-fg-muted: rgba(244, 246, 250, 0.58);
+    --kg-accent: #e8ecf2;
+    --kg-line: rgba(255, 255, 255, 0.11);
+    --kg-shadow: rgba(0, 0, 0, 0.45);
+    --kg-surface: rgba(14, 16, 20, 0.78);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -56,13 +56,13 @@
   .orb-time {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 17px;
-    color: var(--df-fg);
+    color: var(--kg-fg);
   }
   .orb-state {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 8.5px;
     letter-spacing: 2px;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     margin-top: 2px;
     text-align: center;
   }
@@ -70,20 +70,20 @@
   .mini-link {
     background: transparent;
     border: none;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     font-family: "Space Mono", Consolas, monospace;
     font-size: 10px;
     cursor: pointer;
     padding: 2px 5px;
   }
-  .mini-link:hover { color: var(--df-fg); }
+  .mini-link:hover { color: var(--kg-fg); }
 
   .tasks-col {
     flex: 1;
     display: flex;
     flex-direction: column;
     min-width: 0;
-    border-left: 1px solid var(--df-line);
+    border-left: 1px solid var(--kg-line);
     padding-left: 18px;
   }
   .tasks-head {
@@ -100,12 +100,12 @@
     font-weight: 700;
     letter-spacing: 2px;
     text-transform: uppercase;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
   }
   .tasks-count {
     font-family: "Space Mono", Consolas, monospace;
     font-size: 10.5px;
-    color: var(--df-accent);
+    color: var(--kg-accent);
   }
 
   .task-list {
@@ -117,34 +117,34 @@
     padding-right: 4px;
   }
   .task-list::-webkit-scrollbar { width: 2px; }
-  .task-list::-webkit-scrollbar-thumb { background: var(--df-line); }
+  .task-list::-webkit-scrollbar-thumb { background: var(--kg-line); }
 
   .task {
     display: flex;
     align-items: center;
     gap: 10px;
     font-size: 12.5px;
-    color: var(--df-fg);
+    color: var(--kg-fg);
     cursor: pointer;
   }
   .check {
     width: 13px;
     height: 13px;
     border-radius: 50%;
-    border: 1.4px solid var(--df-fg-muted);
+    border: 1.4px solid var(--kg-fg-muted);
     flex-shrink: 0;
     display: grid;
     place-items: center;
     transition: all 0.15s ease;
   }
-  .task.done .check { border-color: var(--df-accent); background: var(--df-accent); }
-  .task.done .t-text { text-decoration: line-through; color: var(--df-fg-muted); opacity: 0.55; }
+  .task.done .check { border-color: var(--kg-accent); background: var(--kg-accent); }
+  .task.done .t-text { text-decoration: line-through; color: var(--kg-fg-muted); opacity: 0.55; }
   .t-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .t-del {
     opacity: 0;
     background: transparent;
     border: none;
-    color: var(--df-fg-muted);
+    color: var(--kg-fg-muted);
     cursor: pointer;
     font-size: 12px;
     padding: 0 3px;
@@ -156,15 +156,15 @@
     margin-top: 8px;
     background: transparent;
     border: none;
-    border-bottom: 1px solid var(--df-line);
-    color: var(--df-fg);
+    border-bottom: 1px solid var(--kg-line);
+    color: var(--kg-fg);
     font-family: inherit;
     font-size: 12px;
     padding: 4px 2px;
     outline: none;
   }
-  .add-input::placeholder { color: var(--df-fg-muted); opacity: 0.7; }
-  .add-input:focus { border-color: var(--df-accent); }
+  .add-input::placeholder { color: var(--kg-fg-muted); opacity: 0.7; }
+  .add-input:focus { border-color: var(--kg-accent); }
 </style>
 </head>
 <body>
@@ -173,8 +173,8 @@
       <div class="focus-col">
         <div class="orb" id="orbBtn" title="Klick: Start / Pause">
           <svg width="88" height="88" viewBox="0 0 88 88">
-            <circle cx="44" cy="44" r="38" fill="none" stroke="var(--df-line, rgba(255,255,255,0.10))" stroke-width="2.5"/>
-            <circle id="focusArc" cx="44" cy="44" r="38" fill="none" stroke="var(--df-accent)" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="0" style="transition: stroke-dashoffset 0.4s ease;"/>
+            <circle cx="44" cy="44" r="38" fill="none" stroke="var(--kg-line, rgba(255,255,255,0.10))" stroke-width="2.5"/>
+            <circle id="focusArc" cx="44" cy="44" r="38" fill="none" stroke="var(--kg-accent)" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="0" style="transition: stroke-dashoffset 0.4s ease;"/>
           </svg>
           <div>
             <div class="orb-time" id="timerVal">25:00</div>
@@ -188,7 +188,7 @@
       </div>
 
       <div class="tasks-col">
-        <div class="tasks-head" data-deskforge-drag>
+        <div class="tasks-head" data-kagami-drag>
           <span class="tasks-title">FOCUS</span>
           <span class="tasks-count" id="taskCount">0/0</span>
         </div>
@@ -233,7 +233,7 @@
       { id: 1, text: 'Ctrl+Alt+W → Design für Themes & Layouts', done: false },
       { id: 2, text: 'Mit Alt+Ziehen frei positionieren', done: false },
     ];
-    async function saveTasks() { try { await window.deskforge.storage.set('tasks', tasks); } catch (e) {} }
+    async function saveTasks() { try { await window.kagami.storage.set('tasks', tasks); } catch (e) {} }
     function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
     function renderTasks() {
       const done = tasks.filter(t => t.done).length;
@@ -261,7 +261,7 @@
 
     (async () => {
       try {
-        const saved = await window.deskforge.storage.get('tasks');
+        const saved = await window.kagami.storage.get('tasks');
         if (Array.isArray(saved) && saved.length > 0) tasks = saved;
       } catch (e) {}
       renderTasks(); renderTimer();

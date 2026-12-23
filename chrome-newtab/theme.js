@@ -1,5 +1,5 @@
-// Auto-updated live by DeskForge on startup and theme change
-window.DESKFORGE_LIVE_THEME = {
+// Auto-updated live by Kagami on startup and theme change
+window.KAGAMI_LIVE_THEME = {
   id: "wallpaper",
   name: "Wallpaper Auto",
   fg: "#f4f6fa",
