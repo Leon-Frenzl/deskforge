@@ -1,10 +1,50 @@
 -- DeskForge unified commands + PowerShell cmdlet passthrough for cmd.exe via Clink
+local function has_tool(name)
+    local p = io.popen("where " .. name .. " >nul 2>nul && echo 1")
+    if not p then return false end
+    local out = p:read("*a") or ""
+    p:close()
+    return out:find("1") ~= nil
+end
+
+local has_eza = has_tool("eza")
+local has_bat = has_tool("bat")
+local has_zoxide = has_tool("zoxide")
+
 local cmd_map = {
-    ls    = function(rest) return rest ~= "" and ("dir /b " .. rest) or "dir /b" end,
-    ll    = function(rest) return rest ~= "" and ("dir /a " .. rest) or "dir /a" end,
-    la    = function(rest) return rest ~= "" and ("dir /a /b " .. rest) or "dir /a /b" end,
+    ls    = function(rest)
+        if has_eza then return "eza --icons=auto --group-directories-first" .. (rest ~= "" and (" " .. rest) or "") end
+        return rest ~= "" and ("dir /b " .. rest) or "dir /b"
+    end,
+    ll    = function(rest)
+        if has_eza then return "eza -la --icons=auto --group-directories-first --git --time-style=relative" .. (rest ~= "" and (" " .. rest) or "") end
+        return rest ~= "" and ("dir /a " .. rest) or "dir /a"
+    end,
+    la    = function(rest)
+        if has_eza then return "eza -a --icons=auto --group-directories-first" .. (rest ~= "" and (" " .. rest) or "") end
+        return rest ~= "" and ("dir /a /b " .. rest) or "dir /a /b"
+    end,
+    lt    = function(rest)
+        if has_eza then return "eza --tree --level=2 --icons=auto --group-directories-first" .. (rest ~= "" and (" " .. rest) or "") end
+        return "tree /f" .. (rest ~= "" and (" " .. rest) or "")
+    end,
     clear = function(_)    return "cls" end,
-    cat   = function(rest) return "type " .. rest end,
+    cat   = function(rest)
+        if has_bat then return "bat --style=plain --paging=never " .. rest end
+        return "type " .. rest
+    end,
+    z     = function(rest)
+        if not has_zoxide then return "cd /d " .. rest end
+        if rest == "" then return "cd /d %USERPROFILE%" end
+        return 'for /f "usebackq delims=" %i in (`zoxide query -- ' .. rest .. '`) do @cd /d "%i" & zoxide add "%CD%"'
+    end,
+    zi    = function(rest)
+        if not has_zoxide then return "echo zoxide nicht gefunden" end
+        return 'for /f "usebackq delims=" %i in (`zoxide query -i -- ' .. rest .. '`) do @cd /d "%i" & zoxide add "%CD%"'
+    end,
+    fz    = function(_)
+        return 'fzf --height 45% --layout=reverse --border=rounded --preview "bat --style=numbers --color=always --line-range :120 {}"'
+    end,
     pwd   = function(_)    return "cd" end,
     which = function(rest) return "where " .. rest end,
     grep  = function(rest) return "findstr /n /i " .. rest end,

@@ -1073,6 +1073,154 @@ pub fn reset_yazi_theme(app_root: &Path) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // 4. Unified Orchestrator & Status Report for Studio UI
 // ---------------------------------------------------------------------------
+// 7. Discord (Vencord / Vesktop quickCss.css) & Spotify (Spicetify color.ini)
+// ---------------------------------------------------------------------------
+
+const VENCORD_BEGIN: &str = "/* DESKFORGE-THEME-START */";
+const VENCORD_END: &str = "/* DESKFORGE-THEME-END */";
+
+pub fn vencord_css_targets() -> Vec<(&'static str, PathBuf)> {
+    let mut out = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let base = PathBuf::from(appdata);
+        for (name, rel) in [
+            ("Vencord", "Vencord\\settings"),
+            ("Vesktop", "vesktop\\settings"),
+            ("Equicord", "Equicord\\settings"),
+        ] {
+            let dir = base.join(rel);
+            if dir.is_dir() {
+                out.push((name, dir.join("quickCss.css")));
+            }
+        }
+    }
+    out
+}
+
+pub fn build_vencord_css_block(theme: &ThemePalette) -> String {
+    let light = is_light_palette(theme);
+    let (bg_r, bg_g, bg_b) = parse_surface_rgb(&theme.surface);
+    let bg_hex = if light {
+        format!("#{:02x}{:02x}{:02x}", bg_r.max(236), bg_g.max(236), bg_b.max(238))
+    } else {
+        format!("#{:02x}{:02x}{:02x}", bg_r.min(26), bg_g.min(26), bg_b.min(32))
+    };
+    let bg_sec = if light {
+        format!("#{:02x}{:02x}{:02x}", bg_r.saturating_sub(8), bg_g.saturating_sub(8), bg_b.saturating_sub(6))
+    } else {
+        format!("#{:02x}{:02x}{:02x}", bg_r.saturating_add(7).min(38), bg_g.saturating_add(7).min(38), bg_b.saturating_add(9).min(44))
+    };
+    format!(
+        "{VENCORD_BEGIN}\n:root, .theme-dark, .theme-light {{\n  --brand-experiment: {accent};\n  --brand-500: {accent};\n  --brand-560: {accent2};\n  --background-primary: {bg_hex};\n  --background-secondary: {bg_sec};\n  --background-tertiary: {bg_hex};\n  --text-normal: {fg};\n}}\n{VENCORD_END}\n",
+        accent = theme.accent,
+        accent2 = theme.accent_2,
+        fg = theme.fg,
+    )
+}
+
+pub fn merge_marked_block(existing: &str, block: &str) -> String {
+    if let (Some(s), Some(e)) = (existing.find(VENCORD_BEGIN), existing.find(VENCORD_END)) {
+        if e >= s {
+            let after = &existing[e + VENCORD_END.len()..];
+            let before = existing[..s].trim_end();
+            if before.is_empty() {
+                return format!("{}{}", block, after.trim_start_matches('\n'));
+            }
+            return format!("{}\n\n{}{}", before, block, after.trim_start_matches('\n'));
+        }
+    }
+    if existing.trim().is_empty() {
+        block.to_string()
+    } else {
+        format!("{}\n\n{}", existing.trim_end(), block)
+    }
+}
+
+pub fn strip_marked_block(existing: &str) -> String {
+    if let (Some(s), Some(e)) = (existing.find(VENCORD_BEGIN), existing.find(VENCORD_END)) {
+        if e >= s {
+            let before = existing[..s].trim_end();
+            let after = existing[e + VENCORD_END.len()..].trim_start();
+            return match (before.is_empty(), after.is_empty()) {
+                (true, true) => String::new(),
+                (true, false) => format!("{}\n", after),
+                (false, true) => format!("{}\n", before),
+                (false, false) => format!("{}\n\n{}\n", before, after),
+            };
+        }
+    }
+    existing.to_string()
+}
+
+pub fn apply_discord_all(theme: &ThemePalette) -> Result<usize, String> {
+    let targets = vencord_css_targets();
+    let block = build_vencord_css_block(theme);
+    let mut count = 0;
+    for (_, path) in targets {
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let next = merge_marked_block(&existing, &block);
+        atomic_write_string(&path, &next)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+pub fn reset_discord_all() -> Result<usize, String> {
+    let mut count = 0;
+    for (_, path) in vencord_css_targets() {
+        if let Ok(existing) = fs::read_to_string(&path) {
+            if existing.contains(VENCORD_BEGIN) {
+                let cleaned = strip_marked_block(&existing);
+                atomic_write_string(&path, &cleaned)?;
+                count += 1;
+            }
+        }
+    }
+    Ok(count)
+}
+
+pub fn spicetify_themes_dir() -> Option<PathBuf> {
+    let appdata = std::env::var("APPDATA").ok()?;
+    let dir = PathBuf::from(appdata).join("spicetify").join("Themes");
+    if dir.is_dir() { Some(dir) } else { None }
+}
+
+pub fn build_spicetify_color_ini(theme: &ThemePalette) -> String {
+    let clean = |hex: &str| hex.trim().trim_start_matches('#').to_string();
+    let (r, g, b) = parse_surface_rgb(&theme.surface);
+    let main_bg = format!("{:02x}{:02x}{:02x}", r, g, b);
+    let sidebar = format!("{:02x}{:02x}{:02x}", r.saturating_sub(4), g.saturating_sub(4), b.saturating_sub(4));
+    let card = format!("{:02x}{:02x}{:02x}", r.saturating_add(10).min(255), g.saturating_add(10).min(255), b.saturating_add(12).min(255));
+    let accent = clean(&theme.accent);
+    let fg = clean(&theme.fg);
+    format!(
+        "[DeskForge]\ntext               = {fg}\nsubtext            = a0a8ba\nmain               = {main_bg}\nsidebar            = {sidebar}\nplayer             = {sidebar}\ncard               = {card}\nshadow             = 000000\nselected-row       = {card}\nbutton             = {accent}\nbutton-active      = {accent}\nbutton-disabled    = 4b5563\ntab-active         = {accent}\nnotification       = {accent}\nnotification-error = f87171\n"
+    )
+}
+
+pub fn apply_spicetify_theme(theme: &ThemePalette) -> Result<bool, String> {
+    let Some(themes_dir) = spicetify_themes_dir() else {
+        return Ok(false);
+    };
+    let df_dir = themes_dir.join("DeskForge");
+    fs::create_dir_all(&df_dir).map_err(|e| e.to_string())?;
+    atomic_write_string(&df_dir.join("color.ini"), &build_spicetify_color_ini(theme))?;
+    Ok(true)
+}
+
+pub fn reset_spicetify_theme() -> Result<bool, String> {
+    let Some(themes_dir) = spicetify_themes_dir() else {
+        return Ok(false);
+    };
+    let df_dir = themes_dir.join("DeskForge");
+    if df_dir.is_dir() {
+        fs::remove_dir_all(&df_dir).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+// ---------------------------------------------------------------------------
 
 pub fn sync_enabled_adapters(
     app_root: &Path,
@@ -1091,6 +1239,12 @@ pub fn sync_enabled_adapters(
     }
     if sync_cfg.yazi {
         let _ = apply_yazi_theme(app_root, theme);
+    }
+    if sync_cfg.discord {
+        let _ = apply_discord_all(theme);
+    }
+    if sync_cfg.spicetify {
+        let _ = apply_spicetify_theme(theme);
     }
 }
 
@@ -1196,6 +1350,50 @@ pub fn adapter_statuses(app_root: &Path, sync_cfg: &SyncConfig) -> Vec<AdapterSt
         },
     });
 
+    // 7. Discord (Vencord / Vesktop)
+    let disc_targets = vencord_css_targets();
+    let disc_names: Vec<&str> = disc_targets.iter().map(|(n, _)| *n).collect();
+    let disc_has_block = disc_targets.iter().any(|(_, p)| {
+        fs::read_to_string(p)
+            .map(|s| s.contains(VENCORD_BEGIN))
+            .unwrap_or(false)
+    });
+    out.push(AdapterStatus {
+        id: "discord".into(),
+        name: if disc_names.is_empty() {
+            "Discord (Vencord / Vesktop)".into()
+        } else {
+            format!("Discord ({})", disc_names.join(" · "))
+        },
+        installed: !disc_targets.is_empty(),
+        enabled: sync_cfg.discord,
+        has_backup: disc_has_block,
+        detail: if disc_targets.is_empty() {
+            "Kein Vencord / Vesktop gefunden".into()
+        } else {
+            "quickCss.css Marken-Block live synchronisiert".into()
+        },
+    });
+
+    // 8. Spotify (Spicetify)
+    let spice_dir = spicetify_themes_dir();
+    let spice_has = spice_dir
+        .as_ref()
+        .map(|d| d.join("DeskForge").join("color.ini").is_file())
+        .unwrap_or(false);
+    out.push(AdapterStatus {
+        id: "spicetify".into(),
+        name: "Spotify (Spicetify)".into(),
+        installed: spice_dir.is_some(),
+        enabled: sync_cfg.spicetify,
+        has_backup: spice_has,
+        detail: if spice_dir.is_some() {
+            "Themes/DeskForge/color.ini live synchronisiert".into()
+        } else {
+            "Spicetify nicht installiert".into()
+        },
+    });
+
     out
 }
 
@@ -1224,6 +1422,14 @@ pub fn reset_adapter_by_id(app_root: &Path, id: &str) -> Result<String, String> 
         "yazi" => {
             reset_yazi_theme(app_root)?;
             Ok("Yazi theme.toml zurückgesetzt.".into())
+        }
+        "discord" => {
+            let n = reset_discord_all()?;
+            Ok(format!("DeskForge CSS-Block in {} Discord-Konfig(s) entfernt.", n))
+        }
+        "spicetify" => {
+            let _ = reset_spicetify_theme()?;
+            Ok("Spicetify DeskForge-Theme entfernt.".into())
         }
         _ => Err(format!("Reset für Adapter '{}' nicht unterstützt.", id)),
     }
@@ -1392,5 +1598,26 @@ mod tests {
         assert_eq!(restored, "# User custom theme\n");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vencord_block_merges_and_strips_preserving_user_css() {
+        let theme = resolve_theme("nord");
+        let block = build_vencord_css_block(&theme);
+        let user_css = ".my-custom { color: red; }\n";
+        let merged = merge_marked_block(user_css, &block);
+        assert!(merged.contains(".my-custom { color: red; }"));
+        assert!(merged.contains(VENCORD_BEGIN));
+        assert!(merged.contains(&theme.accent));
+        let stripped = strip_marked_block(&merged);
+        assert_eq!(stripped.trim(), ".my-custom { color: red; }");
+    }
+
+    #[test]
+    fn spicetify_color_ini_contains_deskforge_section_and_accent() {
+        let theme = resolve_theme("nord");
+        let ini = build_spicetify_color_ini(&theme);
+        assert!(ini.starts_with("[DeskForge]\n"));
+        assert!(ini.contains(theme.accent.trim_start_matches('#')));
     }
 }

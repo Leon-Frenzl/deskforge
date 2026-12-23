@@ -3758,6 +3758,8 @@ fn main() {
                                 "terminal" => c.sync.terminal = enabled,
                                 "browser" => c.sync.browser = enabled,
                                 "yazi" => c.sync.yazi = enabled,
+                                "discord" => c.sync.discord = enabled,
+                                "spicetify" => c.sync.spicetify = enabled,
                                 _ => {}
                             }
                             let _ = c.save(&app_root);
@@ -3781,6 +3783,8 @@ fn main() {
                                 "obsidian" => c.sync.obsidian = false,
                                 "browser" => c.sync.browser = false,
                                 "yazi" => c.sync.yazi = false,
+                                "discord" => c.sync.discord = false,
+                                "spicetify" => c.sync.spicetify = false,
                                 _ => {}
                             }
                             let _ = c.save(&app_root);

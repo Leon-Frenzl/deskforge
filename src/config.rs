@@ -112,6 +112,10 @@ pub struct SyncConfig {
     pub browser: bool,
     #[serde(default = "default_true")]
     pub yazi: bool,
+    #[serde(default = "default_true")]
+    pub discord: bool,
+    #[serde(default = "default_true")]
+    pub spicetify: bool,
 }
 
 impl Default for SyncConfig {
@@ -123,6 +127,8 @@ impl Default for SyncConfig {
             terminal: true,
             browser: true,
             yazi: true,
+            discord: true,
+            spicetify: true,
         }
     }
 }

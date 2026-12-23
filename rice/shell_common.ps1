@@ -22,8 +22,59 @@ if ($Host.Name -eq 'ConsoleHost' -and $env:TERM -ne 'dumb' -and (Get-Command sta
     Invoke-Expression (&starship init powershell)
 }
 
-function ll { Get-ChildItem -Force @args | Format-Table Mode, LastWriteTime, Length, Name -AutoSize }
-function la { Get-ChildItem -Force @args }
+# Zoxide smart cd (`z <dir>`, `zi` interactive)
+if (Get-Command zoxide -ErrorAction SilentlyContinue) {
+    Invoke-Expression (& { (zoxide init powershell | Out-String) })
+}
+
+# FZF Obsidian defaults (Ctrl+R fuzzy history via PSReadLine if available, plus `fz` file finder)
+$env:FZF_DEFAULT_OPTS = "--height 45% --layout=reverse --border=rounded --margin=1 --padding=1 --color=bg+:#1f2330,spinner:#f472b6,hl:#f472b6,fg:#e5e9f0,header:#94a3b8,info:#c084fc,pointer:#f472b6,marker:#34d399,fg+:#ffffff,prompt:#f472b6,hl+:#f472b6"
+if ($Host.Name -eq 'ConsoleHost' -and (Get-Command fzf -ErrorAction SilentlyContinue) -and (Get-Module -ListAvailable PSReadLine)) {
+    try {
+        Set-PSReadLineKeyHandler -Chord 'Ctrl+r' -ScriptBlock {
+            $histFile = (Get-PSReadLineOption).HistorySavePath
+            if (-not (Test-Path $histFile)) { return }
+            $lines = Get-Content $histFile -ErrorAction SilentlyContinue
+            [Array]::Reverse($lines)
+            $sel = ($lines | Select-Object -Unique) | fzf --no-sort --prompt='󰋚 History ❯ '
+            if ($sel) {
+                [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
+                [Microsoft.PowerShell.PSConsoleReadLine]::Insert($sel)
+            }
+        }
+    } catch {}
+}
+
+# Modern CLI wrappers with clean native fallbacks: eza (ls/ll/la/lt), bat (cat), fzf (fz)
+$__dfHasEza = [bool](Get-Command eza -ErrorAction SilentlyContinue)
+$__dfHasBat = [bool](Get-Command bat -ErrorAction SilentlyContinue)
+
+if ($__dfHasEza) {
+    Remove-Item Alias:ls -Force -ErrorAction SilentlyContinue
+    function ls { & eza --icons=auto --group-directories-first @args }
+    function ll { & eza -la --icons=auto --group-directories-first --git --time-style=relative @args }
+    function la { & eza -a --icons=auto --group-directories-first @args }
+    function lt { & eza --tree --level=2 --icons=auto --group-directories-first @args }
+} else {
+    function ll { Get-ChildItem -Force @args | Format-Table Mode, LastWriteTime, Length, Name -AutoSize }
+    function la { Get-ChildItem -Force @args }
+}
+
+if ($__dfHasBat) {
+    Remove-Item Alias:cat -Force -ErrorAction SilentlyContinue
+    function cat { & bat --style=plain --paging=never @args }
+}
+
+function fz {
+    if (-not (Get-Command fzf -ErrorAction SilentlyContinue)) {
+        Write-Host "fzf nicht gefunden." -ForegroundColor Yellow
+        return
+    }
+    $preview = if (Get-Command bat -ErrorAction SilentlyContinue) { "bat --style=numbers --color=always --line-range :120 {}" } else { "type {}" }
+    $pick = fzf --preview $preview --prompt='󰍉 File ❯ '
+    if ($pick) { Write-Output $pick }
+}
+
 function .. { Set-Location .. }
 function ... { Set-Location ..\.. }
 function which {
