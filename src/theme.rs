@@ -695,20 +695,26 @@ pub fn theme_apply_js(theme: &ThemePalette) -> String {
     format!(
         r#"(() => {{
   const t = {payload};
-  const r = document.documentElement;
-  if (r && r.style) {{
-    r.style.setProperty('--kg-fg', t.fg);
-    r.style.setProperty('--kg-fg-muted', t.fg_muted);
-    r.style.setProperty('--kg-accent', t.accent);
-    r.style.setProperty('--kg-accent-fg', '{accent_fg}');
-    r.style.setProperty('--kg-accent-2', t.accent_2);
-    r.style.setProperty('--kg-accent-glow', t.accent_glow);
-    r.style.setProperty('--kg-line', t.line);
-    r.style.setProperty('--kg-shadow', t.shadow);
-    r.style.setProperty('--kg-surface', t.surface);
-  }}
   window.__kagamiTheme = t;
-  window.dispatchEvent(new CustomEvent('kagami:theme', {{ detail: t }}));
+  const apply = () => {{
+    const r = document.documentElement;
+    if (r && r.style) {{
+      r.style.setProperty('--kg-fg', t.fg);
+      r.style.setProperty('--kg-fg-muted', t.fg_muted);
+      r.style.setProperty('--kg-accent', t.accent);
+      r.style.setProperty('--kg-accent-fg', '{accent_fg}');
+      r.style.setProperty('--kg-accent-2', t.accent_2);
+      r.style.setProperty('--kg-accent-glow', t.accent_glow);
+      r.style.setProperty('--kg-line', t.line);
+      r.style.setProperty('--kg-shadow', t.shadow);
+      r.style.setProperty('--kg-surface', t.surface);
+    }}
+    window.dispatchEvent(new CustomEvent('kagami:theme', {{ detail: t }}));
+  }};
+  apply();
+  if (document.readyState === 'loading') {{
+    window.addEventListener('DOMContentLoaded', apply, {{ once: true }});
+  }}
 }})();"#
     )
 }

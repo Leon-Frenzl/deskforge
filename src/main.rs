@@ -2251,6 +2251,7 @@ fn main() {
                     );
                     let fjs = font_apply_js(&font_family);
                     let _ = spotlight_webview.evaluate_script(&fjs);
+                    let _ = osd_webview.evaluate_script(&fjs);
                     for w in active_widgets.values() {
                         let _ = w.webview.evaluate_script(&fjs);
                     }

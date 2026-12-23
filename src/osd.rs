@@ -8,11 +8,14 @@ pub const OSD_HTML: &str = r#"<!doctype html>
   :root {
     --kg-fg: #f4f6fa;
     --kg-fg-muted: rgba(244, 246, 250, 0.62);
-    --kg-accent: #c59659;
-    --kg-accent-glow: rgba(197, 150, 89, 0.42);
+    --kg-accent: #7dd3fc;
+    --kg-accent-2: #a5b4fc;
+    --kg-accent-glow: rgba(125, 211, 252, 0.34);
     --kg-line: rgba(255, 255, 255, 0.14);
-    --mono: "JetBrainsMono NF", "JetBrainsMono Nerd Font", "Cascadia Code", Consolas, monospace;
-    --sans: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --kg-shadow: rgba(0, 0, 0, 0.45);
+    --kg-surface: rgba(14, 16, 20, 0.78);
+    --mono: var(--kg-font, "GeistMono NF", "JetBrainsMono NF", "Cascadia Code", Consolas, monospace);
+    --sans: var(--kg-font, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif);
   }
 
   *, *::before, *::after { box-sizing: border-box; }
@@ -30,6 +33,7 @@ pub const OSD_HTML: &str = r#"<!doctype html>
   }
 
   .pill {
+    position: relative;
     width: 100%;
     height: 100%;
     display: flex;
@@ -37,13 +41,29 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     gap: 14px;
     padding: 0 18px;
     border-radius: 8px;
-    background: linear-gradient(180deg, rgba(16, 17, 21, 0.72) 0%, rgba(11, 12, 16, 0.64) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.13);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--kg-surface) 38%, rgba(255, 255, 255, 0.05)) 0%,
+      color-mix(in srgb, var(--kg-surface) 24%, transparent) 100%
+    );
+    border: 1px solid var(--kg-line);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
     color: var(--kg-fg);
     opacity: 0;
     transform: translateY(6px) scale(0.97);
     transition: opacity 0.16s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    overflow: hidden;
+  }
+  .pill::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 18px;
+    right: 18px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--kg-accent), transparent);
+    opacity: 0.45;
+    pointer-events: none;
   }
   .pill.visible {
     opacity: 1;
@@ -110,7 +130,7 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     width: 100%;
     height: 5px;
     border-radius: 99px;
-    background: rgba(255, 255, 255, 0.13);
+    background: var(--kg-line);
     overflow: hidden;
   }
   .track.hidden {
@@ -120,32 +140,30 @@ pub const OSD_HTML: &str = r#"<!doctype html>
     height: 100%;
     width: 0%;
     border-radius: 99px;
-    background: var(--kg-accent);
+    background: linear-gradient(90deg, var(--kg-accent), var(--kg-accent-2, var(--kg-accent)));
     box-shadow: 0 0 10px var(--kg-accent-glow);
     transition: width 0.08s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .pill.muted .fill {
-    background: rgba(255, 255, 255, 0.30);
+    background: var(--kg-fg-muted);
     box-shadow: none;
   }
 
   /* Light Porcelain Mode (auto-applied on bright/white wallpapers) */
   body.light-theme .pill {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.80) 0%, rgba(246, 248, 252, 0.72) 100%);
-    border-color: rgba(20, 22, 26, 0.12);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--kg-surface) 76%, rgba(255, 255, 255, 0.35)) 0%,
+      color-mix(in srgb, var(--kg-surface) 64%, rgba(246, 248, 252, 0.25)) 100%
+    );
+    border-color: var(--kg-line);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
   }
   body.light-theme .ico {
     filter: none;
   }
-  body.light-theme .track {
-    background: rgba(20, 22, 26, 0.12);
-  }
   body.light-theme .fill {
     box-shadow: none;
-  }
-  body.light-theme .pill.muted .fill {
-    background: rgba(20, 22, 26, 0.28);
   }
 
   @media (prefers-reduced-motion: reduce) {
