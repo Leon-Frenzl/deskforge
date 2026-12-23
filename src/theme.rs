@@ -158,10 +158,8 @@ pub fn extract_theme_from_image(img: &image::DynamicImage) -> ThemePalette {
         let rl = rel_lum(r, g, b);
 
         // Widgets live primarily along the left/right 28% and top 20% margins
-        let in_perimeter = x < (W * 28 / 100)
-            || x >= (W * 72 / 100)
-            || y < (H * 20 / 100)
-            || y >= (H * 85 / 100);
+        let in_perimeter = !((W * 28 / 100)..(W * 72 / 100)).contains(&x)
+            || !((H * 20 / 100)..(H * 85 / 100)).contains(&y);
         let region_w = if in_perimeter { 3.0 } else { 1.0 };
 
         bg_lum_sum += rl * region_w;
@@ -252,10 +250,10 @@ pub fn extract_theme_from_image(img: &image::DynamicImage) -> ThemePalette {
 
     let mut best2 = (best1 + 4) % 24;
     let mut best2_score = -1.0f64;
-    for i in 0..24 {
+    for (i, &score) in bucket_score.iter().enumerate() {
         let dist = ((i as i32 - best1 as i32).abs()).min(24 - (i as i32 - best1 as i32).abs());
-        if dist >= 3 && bucket_score[i] > best2_score {
-            best2_score = bucket_score[i];
+        if dist >= 3 && score > best2_score {
+            best2_score = score;
             best2 = i;
         }
     }
@@ -298,6 +296,7 @@ pub fn extract_theme_from_image(img: &image::DynamicImage) -> ThemePalette {
     build_wallpaper_palette(bg_r, bg_g, bg_b, is_light_bg, c1, c2, dark_r, dark_g, dark_b, dark_count)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_wallpaper_palette(
     bg_r: u8,
     bg_g: u8,
@@ -370,6 +369,7 @@ fn build_wallpaper_palette(
 /// `(x, y, w, h)` on its monitor. Keeps the global accent hue cohesive across the entire desktop,
 /// while flipping local text/lines (`fg`, `fg_muted`, `line`, `shadow`) and accent lightness
 /// whenever a widget sits over a contrasting patch (e.g. Haiku over a dark subject on a white wallpaper).
+#[allow(clippy::too_many_arguments)]
 pub fn adapt_palette_for_widget_rect(
     base: &ThemePalette,
     wp_small: &image::RgbaImage,
@@ -853,8 +853,8 @@ fn sync_browser_assets(app_root: &std::path::Path, theme: &ThemePalette) {
         #[cfg(windows)]
         {
             let mons = crate::win_desktop::list_monitors();
-            if let Some(primary) = mons.first() {
-                if let Ok(wp_path) = crate::win_desktop::get_wallpaper_for_monitor(primary) {
+            if let Some(primary) = mons.first()
+                && let Ok(wp_path) = crate::win_desktop::get_wallpaper_for_monitor(primary) {
                     let dst_wp = ntp_dir.join("wallpaper.jpg");
                     let sig_path = ntp_dir.join(".wallpaper.src");
                     let cur_sig = std::fs::metadata(&wp_path)
@@ -885,7 +885,6 @@ fn sync_browser_assets(app_root: &std::path::Path, theme: &ThemePalette) {
                         has_wallpaper = true;
                     }
                 }
-            }
         }
 
         let bg_hex = crate::browser_sync::browser_frame_hex(theme);
@@ -1109,14 +1108,13 @@ pub(crate) fn update_wt_settings_json(
             .and_then(|v| v.as_str())
             .map(|n| n == "DeskForge Obsidian")
             .unwrap_or(false);
-        if is_df {
-            if let Some(obj) = scheme.as_object_mut() {
+        if is_df
+            && let Some(obj) = scheme.as_object_mut() {
                 for (k, v) in &built {
                     obj.insert(k.clone(), v.clone());
                 }
                 found = true;
             }
-        }
     }
     if !found {
         schemes.push(serde_json::Value::Object(built));
@@ -1129,13 +1127,11 @@ pub(crate) fn update_wt_settings_json(
         .and_then(|p| p.get_mut("defaults"))
         .and_then(|d| d.as_object_mut())
     {
-        if let Some(font_obj) = defaults_obj.get_mut("font").and_then(|f| f.as_object_mut()) {
-            if let Some(cur_face) = font_obj.get("face").and_then(|v| v.as_str()) {
-                if let Some(fixed) = crate::migrate::normalize_legacy_font_name(cur_face) {
+        if let Some(font_obj) = defaults_obj.get_mut("font").and_then(|f| f.as_object_mut())
+            && let Some(cur_face) = font_obj.get("face").and_then(|v| v.as_str())
+                && let Some(fixed) = crate::migrate::normalize_legacy_font_name(cur_face) {
                     font_obj.insert("face".into(), serde_json::Value::String(fixed));
                 }
-            }
-        }
         let is_df_profile = defaults_obj
             .get("colorScheme")
             .and_then(|v| v.as_str())
@@ -1196,14 +1192,13 @@ fn sync_windows_terminal_theme(theme: &ThemePalette, font_family: Option<&str>) 
         let Ok(raw) = std::fs::read_to_string(&settings_path) else {
             continue;
         };
-        if let Some(updated) = update_wt_settings_json(&raw, theme, font_family) {
-            if updated != raw {
+        if let Some(updated) = update_wt_settings_json(&raw, theme, font_family)
+            && updated != raw {
                 let tmp_path = settings_path.with_extension("json.df-tmp");
                 if std::fs::write(&tmp_path, updated).is_ok() {
                     let _ = std::fs::rename(&tmp_path, &settings_path);
                 }
             }
-        }
     }
 }
 
@@ -1220,14 +1215,13 @@ pub fn sync_terminal_font(font_family: &str) {
         let Ok(mut root) = serde_json::from_str::<serde_json::Value>(&raw) else {
             continue;
         };
-        if update_wt_font_in_root(&mut root, font_family) {
-            if let Ok(updated) = serde_json::to_string_pretty(&root) {
+        if update_wt_font_in_root(&mut root, font_family)
+            && let Ok(updated) = serde_json::to_string_pretty(&root) {
                 let tmp_path = settings_path.with_extension("json.df-tmp");
                 if std::fs::write(&tmp_path, updated).is_ok() {
                     let _ = std::fs::rename(&tmp_path, &settings_path);
                 }
             }
-        }
     }
 }
 

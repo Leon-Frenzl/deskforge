@@ -170,11 +170,10 @@ pub fn switch_wallpaper_for_profile(app_root: &Path, wallpaper_id: &str) -> bool
 
 fn read_widget_data(widget_dir: &Path) -> Map<String, Value> {
     let path = widget_dir.join("data.json");
-    if let Ok(raw) = fs::read_to_string(&path) {
-        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) {
+    if let Ok(raw) = fs::read_to_string(&path)
+        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) {
             return map;
         }
-    }
     Map::new()
 }
 
@@ -281,8 +280,8 @@ pub fn list_profiles(app_root: &Path) -> Vec<WallpaperProfileSummary> {
         if p.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        if let Ok(raw) = fs::read_to_string(&p) {
-            if let Ok(prof) = serde_json::from_str::<WallpaperProfile>(&raw) {
+        if let Ok(raw) = fs::read_to_string(&p)
+            && let Ok(prof) = serde_json::from_str::<WallpaperProfile>(&raw) {
                 if !is_valid_profile_id(&prof.wallpaper_id) {
                     continue;
                 }
@@ -300,11 +299,12 @@ pub fn list_profiles(app_root: &Path) -> Vec<WallpaperProfileSummary> {
                     thumbnail_data_url: prof.thumbnail_data_url,
                 });
             }
-        }
     }
-    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    out.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
     out
 }
+
+pub type AppliedWidgetData = Vec<(String, Map<String, Value>)>;
 
 /// Applies a saved `WallpaperProfile` to `AppConfig` and every matching widget's `widget.toml`
 /// and `data.json`. Returns `(widget_id, data_map)` for live WebView settings push.
@@ -313,7 +313,7 @@ pub fn apply_profile_to_disk(
     widgets_root: &Path,
     cfg: &mut AppConfig,
     profile: &WallpaperProfile,
-) -> Result<Vec<(String, Map<String, Value>)>, String> {
+) -> Result<AppliedWidgetData, String> {
     cfg.theme = profile.theme.clone();
     cfg.font_family = profile.font_family.clone();
     cfg.grid_snap = profile.grid_snap.min(64);
@@ -398,9 +398,11 @@ mod tests {
         d.insert("depth_tone".into(), Value::from("dark"));
         write_widget_data(&clock_dir, &d).unwrap();
 
-        let mut cfg = AppConfig::default();
-        cfg.theme = "wallpaper".into();
-        cfg.font_family = "JetBrainsMono NF".into();
+        let mut cfg = AppConfig {
+            theme: "wallpaper".into(),
+            font_family: "JetBrainsMono NF".into(),
+            ..Default::default()
+        };
 
         let wp_id = "a1b2c3d4e5f60718";
         let prof = capture_current_profile(&widgets, &cfg, wp_id, Some("White Oni"));

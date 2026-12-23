@@ -691,11 +691,10 @@ impl AppIndex {
                         "data:image/png;base64,{}",
                         base64::engine::general_purpose::STANDARD.encode(&png_bytes)
                     );
-                    if let Ok(mut guard) = shared.lock() {
-                        if let Some(entry) = guard.entries.iter_mut().find(|e| e.id == id) {
+                    if let Ok(mut guard) = shared.lock()
+                        && let Some(entry) = guard.entries.iter_mut().find(|e| e.id == id) {
                             entry.icon_data_url = Some(data_url);
                         }
-                    }
                 }
             }
         });
@@ -784,14 +783,16 @@ fn extract_shell_icon_png(path: &Path) -> Option<Vec<u8>> {
         if got_bmp && bmp.bmWidth > 0 && bmp.bmHeight > 0 {
             let w = bmp.bmWidth as u32;
             let h = bmp.bmHeight as u32;
-            let mut bi = BITMAPINFO::default();
-            bi.bmiHeader = BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w as i32,
-                biHeight: -(h as i32), // top-down DIB
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
+            let mut bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w as i32,
+                    biHeight: -(h as i32), // top-down DIB
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
 

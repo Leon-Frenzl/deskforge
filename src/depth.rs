@@ -156,7 +156,7 @@ impl DepthService {
                 })
                 .collect();
             if alphas.len() > 12 {
-                alphas.sort_by(|a, b| b.0.cmp(&a.0));
+                alphas.sort_by_key(|item| std::cmp::Reverse(item.0));
                 for (_, old_alpha) in alphas.into_iter().skip(12) {
                     let old_fg = old_alpha
                         .to_string_lossy()
@@ -350,13 +350,11 @@ impl DepthService {
 
     fn ensure_model_downloaded(&self) -> Result<PathBuf, String> {
         let model_path = self.models_dir.join(BIREFNET_MODEL_FILE);
-        if model_path.is_file() {
-            if let Ok(meta) = std::fs::metadata(&model_path) {
-                if meta.len() > 50 * 1024 * 1024 {
+        if model_path.is_file()
+            && let Ok(meta) = std::fs::metadata(&model_path)
+                && meta.len() > 50 * 1024 * 1024 {
                     return Ok(model_path);
                 }
-            }
-        }
 
         std::fs::create_dir_all(&self.models_dir).map_err(|e| e.to_string())?;
         println!(

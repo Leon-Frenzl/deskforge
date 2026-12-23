@@ -526,19 +526,98 @@ fn route_request_path(raw_req: &str) -> &str {
     path.split('?').next().unwrap_or("/")
 }
 
+fn extract_header<'a>(raw_req: &'a str, name: &str) -> Option<&'a str> {
+    for line in raw_req.lines().skip(1) {
+        let trimmed = line.trim_end_matches('\r');
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':')
+            && k.trim().eq_ignore_ascii_case(name) {
+                return Some(v.trim());
+            }
+    }
+    None
+}
+
+fn is_allowed_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    h == format!("127.0.0.1:{}", NEWTAB_PORT)
+        || h == format!("localhost:{}", NEWTAB_PORT)
+        || h == format!("[::1]:{}", NEWTAB_PORT)
+}
+
+fn allowed_cors_origin(raw_req: &str) -> Option<&str> {
+    let origin = extract_header(raw_req, "origin")?;
+    let lower = origin.to_ascii_lowercase();
+    if lower == format!("http://127.0.0.1:{}", NEWTAB_PORT)
+        || lower == format!("http://localhost:{}", NEWTAB_PORT)
+        || lower.starts_with("chrome-extension://")
+        || lower.starts_with("moz-extension://")
+    {
+        Some(origin)
+    } else {
+        None
+    }
+}
+
+// [SECURITY-HYPOTHESIS] CWE-350 (DNS Rebinding) / CWE-22 (Path Traversal):
+// Any website open in the user's browser could target 127.0.0.1:47321 via DNS rebinding
+// or cross-origin requests to exfiltrate the user's wallpaper or theme metadata.
+// [SECURITY-VERIFIED] Enforces GET/HEAD-only methods, strict Host header allowlist
+// (`127.0.0.1:47321` / `localhost:47321` / `[::1]:47321`), no wildcard CORS, and fixed route matching.
+fn validate_loopback_request(raw_req: &str) -> Result<&str, (&'static str, &'static str)> {
+    let first_line = raw_req.lines().next().unwrap_or("");
+    let method = first_line.split_whitespace().next().unwrap_or("");
+    if method != "GET" && method != "HEAD" {
+        return Err(("405 Method Not Allowed", "Only GET and HEAD are allowed"));
+    }
+    match extract_header(raw_req, "host") {
+        Some(host) if is_allowed_host(host) => {}
+        _ => return Err(("403 Forbidden", "Forbidden Host header")),
+    }
+    let path = route_request_path(raw_req);
+    if path.contains("..") || path.contains('\\') {
+        return Err(("404 Not Found", "Invalid path"));
+    }
+    Ok(path)
+}
+
 fn write_http_response(
     stream: &mut TcpStream,
     status: &str,
     content_type: &str,
     body: &[u8],
+    cors_origin: Option<&str>,
 ) {
+    let cors_hdr = match cors_origin {
+        Some(o) if !o.contains(['\r', '\n']) => format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\n"),
+        _ => String::new(),
+    };
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n{cors_hdr}Connection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
     let _ = stream.flush();
+}
+
+fn write_problem_response(stream: &mut TcpStream, status: &str, status_code: u16, detail: &str) {
+    let body = serde_json::json!({
+        "type": "about:blank",
+        "title": status,
+        "status": status_code,
+        "detail": detail,
+    })
+    .to_string();
+    write_http_response(
+        stream,
+        status,
+        "application/problem+json; charset=utf-8",
+        body.as_bytes(),
+        None,
+    );
 }
 
 fn handle_client(mut stream: TcpStream, app_root: &Path) {
@@ -550,27 +629,34 @@ fn handle_client(mut stream: TcpStream, app_root: &Path) {
         _ => return,
     };
     let req_str = String::from_utf8_lossy(&buf[..n]);
-    let path = route_request_path(&req_str);
+    let path = match validate_loopback_request(&req_str) {
+        Ok(p) => p,
+        Err((status, detail)) => {
+            let code = status
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(403);
+            write_problem_response(&mut stream, status, code, detail);
+            return;
+        }
+    };
+    let cors = allowed_cors_origin(&req_str);
     let ntp_dir = app_root.join("chrome-newtab");
 
     match path {
         "/" | "/newtab" | "/index.html" => {
             if let Ok(bytes) = fs::read(ntp_dir.join("newtab.html")) {
-                write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes);
+                write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes, cors);
             } else {
-                write_http_response(
-                    &mut stream,
-                    "404 Not Found",
-                    "text/plain; charset=utf-8",
-                    b"chrome-newtab/newtab.html not found",
-                );
+                write_problem_response(&mut stream, "404 Not Found", 404, "newtab.html not found");
             }
         }
         "/newtab.css" => {
             if let Ok(bytes) = fs::read(ntp_dir.join("newtab.css")) {
-                write_http_response(&mut stream, "200 OK", "text/css; charset=utf-8", &bytes);
+                write_http_response(&mut stream, "200 OK", "text/css; charset=utf-8", &bytes, cors);
             } else {
-                write_http_response(&mut stream, "404 Not Found", "text/plain", b"not found");
+                write_problem_response(&mut stream, "404 Not Found", 404, "Not found");
             }
         }
         "/newtab.js" => {
@@ -580,9 +666,10 @@ fn handle_client(mut stream: TcpStream, app_root: &Path) {
                     "200 OK",
                     "application/javascript; charset=utf-8",
                     &bytes,
+                    cors,
                 );
             } else {
-                write_http_response(&mut stream, "404 Not Found", "text/plain", b"not found");
+                write_problem_response(&mut stream, "404 Not Found", 404, "Not found");
             }
         }
         "/theme.js" => {
@@ -592,6 +679,7 @@ fn handle_client(mut stream: TcpStream, app_root: &Path) {
                     "200 OK",
                     "application/javascript; charset=utf-8",
                     &bytes,
+                    cors,
                 );
             } else {
                 write_http_response(
@@ -599,6 +687,7 @@ fn handle_client(mut stream: TcpStream, app_root: &Path) {
                     "200 OK",
                     "application/javascript; charset=utf-8",
                     b"window.DESKFORGE_LIVE_THEME = null;",
+                    cors,
                 );
             }
         }
@@ -613,17 +702,18 @@ fn handle_client(mut stream: TcpStream, app_root: &Path) {
                 "200 OK",
                 "application/json; charset=utf-8",
                 &json_bytes,
+                cors,
             );
         }
         "/wallpaper.jpg" => {
             if let Ok(bytes) = fs::read(ntp_dir.join("wallpaper.jpg")) {
-                write_http_response(&mut stream, "200 OK", "image/jpeg", &bytes);
+                write_http_response(&mut stream, "200 OK", "image/jpeg", &bytes, cors);
             } else {
-                write_http_response(&mut stream, "404 Not Found", "text/plain", b"no wallpaper");
+                write_problem_response(&mut stream, "404 Not Found", 404, "No wallpaper");
             }
         }
         _ => {
-            write_http_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
+            write_problem_response(&mut stream, "404 Not Found", 404, "Route not found");
         }
     }
 }
@@ -688,5 +778,55 @@ mod tests {
         assert_eq!(route_request_path("GET /wallpaper.jpg?v=42 HTTP/1.1\r\n"), "/wallpaper.jpg");
         assert_eq!(route_request_path("GET /theme.json HTTP/1.1\r\n"), "/theme.json");
         assert_eq!(route_request_path("GET /newtab HTTP/1.1\r\n"), "/newtab");
+    }
+
+    #[test]
+    fn loopback_guard_blocks_dns_rebinding_traversal_and_mutating_methods() {
+        // Valid loopback Host passes
+        assert_eq!(
+            validate_loopback_request("GET /newtab HTTP/1.1\r\nHost: 127.0.0.1:47321\r\n\r\n"),
+            Ok("/newtab")
+        );
+        assert_eq!(
+            validate_loopback_request("GET /theme.json HTTP/1.1\r\nHost: localhost:47321\r\n\r\n"),
+            Ok("/theme.json")
+        );
+        // Foreign Host (DNS rebinding) rejected with 403
+        assert_eq!(
+            validate_loopback_request("GET /theme.json HTTP/1.1\r\nHost: evil.com:47321\r\n\r\n")
+                .unwrap_err()
+                .0,
+            "403 Forbidden"
+        );
+        // Missing Host rejected with 403
+        assert_eq!(
+            validate_loopback_request("GET /theme.json HTTP/1.1\r\n\r\n")
+                .unwrap_err()
+                .0,
+            "403 Forbidden"
+        );
+        // POST rejected with 405
+        assert_eq!(
+            validate_loopback_request("POST /newtab HTTP/1.1\r\nHost: 127.0.0.1:47321\r\n\r\n")
+                .unwrap_err()
+                .0,
+            "405 Method Not Allowed"
+        );
+        // Path traversal rejected with 404
+        assert_eq!(
+            validate_loopback_request("GET /../../etc/passwd HTTP/1.1\r\nHost: 127.0.0.1:47321\r\n\r\n")
+                .unwrap_err()
+                .0,
+            "404 Not Found"
+        );
+        // CORS allows only loopback/extensions, never foreign web origins
+        assert_eq!(
+            allowed_cors_origin("GET /theme.json HTTP/1.1\r\nOrigin: https://evil.com\r\n\r\n"),
+            None
+        );
+        assert_eq!(
+            allowed_cors_origin("GET /theme.json HTTP/1.1\r\nOrigin: chrome-extension://abcdef\r\n\r\n"),
+            Some("chrome-extension://abcdef")
+        );
     }
 }

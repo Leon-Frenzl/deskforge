@@ -138,12 +138,10 @@ fn execute_media_command(
                 } else {
                     s.TryPlayAsync().and_then(|op| op.get()).unwrap_or(false)
                 };
-                if res {
-                    handled = true;
-                } else if s
-                    .TryTogglePlayPauseAsync()
-                    .and_then(|op| op.get())
-                    .unwrap_or(false)
+                if res
+                    || s.TryTogglePlayPauseAsync()
+                        .and_then(|op| op.get())
+                        .unwrap_or(false)
                 {
                     handled = true;
                 }

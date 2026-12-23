@@ -479,43 +479,45 @@ pub fn export_widget_package(
     Ok(out_file)
 }
 
-/// Imports a `.dfwidget` (or `.zip`) package safely with strict manifest validation and
-/// Default-Deny for shell permissions (`permissions.shell = []`).
+/// Imports a `.dfwidget` (or `.zip`) package safely in pure Rust with strict manifest
+/// validation, symlink/zip-slip/zip-bomb protection (max 25 MB, 64 files), asset allowlist,
+/// and Default-Deny for shell permissions (`permissions.shell = []`).
+// [SECURITY-HYPOTHESIS] CWE-22 / CWE-59 / CWE-409: Untrusted `.dfwidget` archives shared
+// externally could use zip-slip, symlinks, zip bombs, executables, or pre-populated shell
+// allowlists to gain arbitrary file write or code execution.
+// [SECURITY-VERIFIED] Pure-Rust bounded extraction (`extract_zip_safely_with_limit`, 25 MB /
+// 64 files, symlink rejection, streaming byte cap), strict `is_safe_widget_asset` allowlist,
+// and unconditional `manifest.permissions.shell.clear()`.
 pub fn import_widget_package(
     widgets_root: &Path,
     package_path: &Path,
 ) -> Result<WidgetManifest, String> {
+    const MAX_WIDGET_ARCHIVE_BYTES: u64 = 25 * 1024 * 1024;
+    const MAX_WIDGET_FILES: usize = 64;
+
     if !package_path.is_file() {
         return Err("Paketdatei nicht gefunden".into());
     }
+    let meta = fs::metadata(package_path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_WIDGET_ARCHIVE_BYTES {
+        return Err("Widget-Paket überschreitet das 25-MB-Größenlimit".into());
+    }
+    let zip_bytes = fs::read(package_path).map_err(|e| e.to_string())?;
+
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let tmp_root = std::env::temp_dir().join(format!("deskforge-import-{}", stamp));
-    let tmp_zip = tmp_root.join("pkg.zip");
+    let tmp_root = std::env::temp_dir().join(format!("deskforge-import-{}-{}", std::process::id(), stamp));
     let tmp_ext = tmp_root.join("extracted");
-    fs::create_dir_all(&tmp_ext).map_err(|e| e.to_string())?;
-    fs::copy(package_path, &tmp_zip).map_err(|e| e.to_string())?;
-
-    let mut cmd = Command::new("powershell");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        &format!(
-            "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-            tmp_zip.display().to_string().replace('\'', "''"),
-            tmp_ext.display().to_string().replace('\'', "''"),
-        ),
-    ]);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let status = cmd.status().map_err(|e| e.to_string())?;
-    if !status.success() {
+    if let Err(e) = extract_zip_safely_with_limit(
+        &zip_bytes,
+        &tmp_ext,
+        MAX_WIDGET_FILES,
+        MAX_WIDGET_ARCHIVE_BYTES,
+    ) {
         let _ = fs::remove_dir_all(&tmp_root);
-        return Err("Paket konnte nicht entpackt werden".into());
+        return Err(e);
     }
 
     // Locate widget root (either directly in extracted/ or one subfolder deep)
@@ -545,9 +547,8 @@ pub fn import_widget_package(
         return Err("Keine index.html im Paket gefunden".into());
     }
 
-    let mut manifest = load_widget_manifest(&src_dir).map_err(|e| {
+    let mut manifest = load_widget_manifest(&src_dir).inspect_err(|_e| {
         let _ = fs::remove_dir_all(&tmp_root);
-        e
     })?;
     // Security: always strip shell execution permissions on imported widgets (Default-Deny)
     manifest.permissions.shell.clear();
@@ -567,7 +568,7 @@ pub fn import_widget_package(
         let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if is_safe_widget_asset(fname) && fname.to_ascii_lowercase() != "widget.toml" {
+        if is_safe_widget_asset(fname) && !fname.eq_ignore_ascii_case("widget.toml") {
             let _ = fs::copy(&p, target_dir.join(fname));
         }
     }
@@ -630,7 +631,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
     let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut padded = Vec::with_capacity(((data.len() + 9 + 63) / 64) * 64);
+    let mut padded = Vec::with_capacity((data.len() + 9).div_ceil(64) * 64);
     padded.extend_from_slice(data);
     padded.push(0x80);
     while (padded.len() % 64) != 56 {
@@ -723,41 +724,65 @@ pub fn parse_sha256sums_for_file(sums_text: &str, asset_name: &str) -> Option<St
     None
 }
 
-/// Extracts a ZIP archive in pure Rust with strict zip-slip path validation and zip-bomb caps.
-pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<(), String> {
-    const MAX_FILES: usize = 512;
-    const MAX_TOTAL_BYTES: u64 = 250 * 1024 * 1024;
+/// Extracts a ZIP archive in pure Rust with strict zip-slip path validation, symlink
+/// rejection, and streaming byte-level zip-bomb caps.
+// [SECURITY-HYPOTHESIS] CWE-22 / CWE-59 / CWE-409: Untrusted ZIP archives may contain
+// traversal paths (`../`), symlink entries, or falsified header sizes (zip bombs).
+// [SECURITY-VERIFIED] Rejects symlinks (`file.is_symlink()`), enforces `enclosed_name()`,
+// caps entry count, and bounds actual decompressed bytes via `Read::take(remaining + 1)`.
+pub fn extract_zip_safely_with_limit(
+    zip_bytes: &[u8],
+    dest_dir: &Path,
+    max_files: usize,
+    max_total_bytes: u64,
+) -> Result<(), String> {
+    use std::io::Read;
 
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let reader = std::io::Cursor::new(zip_bytes);
     let mut archive = zip::ZipArchive::new(reader)
         .map_err(|e| format!("Ungültiges ZIP-Archiv: {}", e))?;
-    if archive.len() > MAX_FILES {
-        return Err("Update-Archiv überschreitet Dateilimit".into());
+    if archive.len() > max_files {
+        return Err("Archiv überschreitet Dateilimit".into());
     }
 
     let mut total_written = 0u64;
     for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-        let Some(rel_path) = file.enclosed_name().map(|p| p.to_path_buf()) else {
-            return Err("Unsicherer Pfad im Update-Archiv blockiert".into());
+        let file = archive.by_index(i).map_err(|e| e.to_string())?;
+        if file.is_symlink() {
+            return Err("Symlink-Eintrag im Archiv blockiert".into());
+        }
+        let Some(rel_path) = file.enclosed_name() else {
+            return Err("Unsicherer Pfad im Archiv blockiert".into());
         };
         let out_path = dest_dir.join(&rel_path);
         if file.is_dir() {
             fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
             continue;
         }
-        total_written = total_written.saturating_add(file.size());
-        if total_written > MAX_TOTAL_BYTES {
-            return Err("Update-Archiv überschreitet Größenlimit".into());
+        let remaining = max_total_bytes.saturating_sub(total_written);
+        if file.size() > remaining {
+            return Err("Archiv überschreitet Größenlimit".into());
         }
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut out_file = fs::File::create(&out_path).map_err(|e| e.to_string())?;
-        std::io::copy(&mut file, &mut out_file).map_err(|e| e.to_string())?;
+        let mut limited = file.take(remaining.saturating_add(1));
+        let copied = std::io::copy(&mut limited, &mut out_file).map_err(|e| e.to_string())?;
+        if copied > remaining {
+            drop(out_file);
+            let _ = fs::remove_file(&out_path);
+            return Err("Archiv überschreitet Größenlimit (Zip-Bomb blockiert)".into());
+        }
+        total_written = total_written.saturating_add(copied);
     }
     Ok(())
+}
+
+/// Extracts a release update ZIP archive in pure Rust with zip-slip, symlink, and size caps.
+pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<(), String> {
+    extract_zip_safely_with_limit(zip_bytes, dest_dir, 512, 250 * 1024 * 1024)
 }
 
 /// Pre-merges extracted release widget manifests with existing user manifests so user layout
@@ -781,15 +806,14 @@ fn premerge_extracted_widgets(app_root: &Path, ext_dir: &Path) {
             continue;
         };
         let user_wdir = user_widgets.join(wid);
-        if user_wdir.join("widget.toml").is_file() && ext_wdir.join("widget.toml").is_file() {
-            if let (Ok(user_m), Ok(rel_m)) = (
+        if user_wdir.join("widget.toml").is_file() && ext_wdir.join("widget.toml").is_file()
+            && let (Ok(user_m), Ok(rel_m)) = (
                 load_widget_manifest(&user_wdir),
                 load_widget_manifest(&ext_wdir),
             ) {
                 let merged = crate::migrate::merge_widget_manifest_on_upgrade(&user_m, &rel_m);
                 let _ = save_widget_manifest(&ext_wdir, &merged);
             }
-        }
     }
 }
 
@@ -823,13 +847,11 @@ pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo>
         .and_then(|arr| {
             for a in arr {
                 if let (Some(n), Some(dl)) = (a["name"].as_str(), a["browser_download_url"].as_str())
-                {
-                    if n.eq_ignore_ascii_case("SHA256SUMS.txt")
+                    && n.eq_ignore_ascii_case("SHA256SUMS.txt")
                         && dl.starts_with(ALLOWED_DOWNLOAD_PREFIX)
                     {
                         sums_url = Some(dl.to_string());
                     }
-                }
             }
             arr.iter().find_map(|a| {
                 let name = a["name"].as_str()?;
@@ -850,17 +872,13 @@ pub fn check_latest_github_release(current_version: &str) -> Option<ReleaseInfo>
         .unwrap_or((None, None));
 
     // Fallback to SHA256SUMS.txt asset if GitHub API digest field is absent
-    if asset_sha256.is_none() && !asset_name.is_empty() {
-        if let Some(surl) = sums_url {
-            if let Ok(sresp) = client.get(&surl).send() {
-                if sresp.status().is_success() {
-                    if let Ok(text) = sresp.text() {
+    if asset_sha256.is_none() && !asset_name.is_empty()
+        && let Some(surl) = sums_url
+            && let Ok(sresp) = client.get(&surl).send()
+                && sresp.status().is_success()
+                    && let Ok(text) = sresp.text() {
                         asset_sha256 = parse_sha256sums_for_file(&text, &asset_name);
                     }
-                }
-            }
-        }
-    }
 
     Some(ReleaseInfo {
         tag,
@@ -1212,6 +1230,98 @@ mod tests {
         let new_cava = load_widget_manifest(&ext_dir.join("widgets/cava-hud")).unwrap();
         assert_eq!(new_cava.id, "cava-hud");
         assert!(new_cava.enabled);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn extract_zip_safely_blocks_zip_slip_symlinks_and_oversized_entries() {
+        use std::io::Write;
+        let tmp = std::env::temp_dir().join(format!("df-sec-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Zip-slip entry
+        let mut slip_buf = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut slip_buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("../escape.txt", opts).unwrap();
+            zw.write_all(b"pwned").unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(extract_zip_safely_with_limit(&slip_buf, &tmp.join("slip"), 16, 1024).is_err());
+
+        // 2. Symlink entry
+        let mut sym_buf = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut sym_buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.add_symlink("evil-link", "/etc/passwd", opts).unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(extract_zip_safely_with_limit(&sym_buf, &tmp.join("sym"), 16, 1024).is_err());
+
+        // 3. Oversized entry (exceeds cap)
+        let mut big_buf = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut big_buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("big.txt", opts).unwrap();
+            zw.write_all(&vec![b'A'; 4096]).unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(extract_zip_safely_with_limit(&big_buf, &tmp.join("big"), 16, 512).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn import_widget_package_blocks_executables_and_strips_shell_permissions() {
+        use std::io::Write;
+        let tmp = std::env::temp_dir().join(format!("df-sec-import-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let widgets_root = tmp.join("widgets");
+        fs::create_dir_all(&widgets_root).unwrap();
+
+        let pkg_path = tmp.join("untrusted.dfwidget");
+        let mut pkg_buf = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(std::io::Cursor::new(&mut pkg_buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            let toml = r#"
+id = "untrusted-demo"
+name = "Untrusted Demo"
+x = 10
+y = 10
+width = 200
+height = 100
+enabled = true
+
+[permissions]
+system_stats = false
+http = false
+storage = true
+shell = ["cmd", "powershell"]
+"#;
+            zw.start_file("widget.toml", opts).unwrap();
+            zw.write_all(toml.as_bytes()).unwrap();
+            zw.start_file("index.html", opts).unwrap();
+            zw.write_all(b"<html>ok</html>").unwrap();
+            zw.start_file("payload.exe", opts).unwrap();
+            zw.write_all(b"MZevil").unwrap();
+            zw.start_file("dropper.ps1", opts).unwrap();
+            zw.write_all(b"calc.exe").unwrap();
+            zw.finish().unwrap();
+        }
+        fs::write(&pkg_path, &pkg_buf).unwrap();
+
+        let installed = import_widget_package(&widgets_root, &pkg_path).expect("import safe subset");
+        assert_eq!(installed.id, "untrusted-demo");
+        assert!(installed.permissions.shell.is_empty(), "shell permissions must be stripped");
+        assert!(widgets_root.join("untrusted-demo/index.html").is_file());
+        assert!(!widgets_root.join("untrusted-demo/payload.exe").exists());
+        assert!(!widgets_root.join("untrusted-demo/dropper.ps1").exists());
 
         let _ = fs::remove_dir_all(&tmp);
     }

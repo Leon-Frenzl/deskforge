@@ -1,8 +1,10 @@
 [package]
 name = "deskforge"
-version = "0.14.0"
+version = "1.0.0"
 edition = "2024"
-description = "AI-powered Windows Desktop Widget System in Rust using WebView2"
+license = "GPL-3.0-only"
+repository = "https://github.com/Leon-Frenzl/deskforge"
+description = "Frameless Windows desktop widget, Spotlight launcher, and live wallpaper theme-sync system in Rust"
 
 [dependencies]
 tao = "0.32"
@@ -18,7 +20,7 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
 ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

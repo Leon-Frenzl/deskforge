@@ -7,6 +7,7 @@ mod bridge;
 mod browser_sync;
 mod config;
 mod depth;
+mod diagnostics;
 mod launcher_ui;
 mod layout;
 mod media;
@@ -93,9 +94,9 @@ fn serve_deskforge_protocol(
             .unwrap();
     }
     if let Some(widget_id) = path.strip_prefix("/depth-mask/") {
-        if is_valid_widget_id(widget_id) {
-            if let Ok(store) = depth_mask_store().lock() {
-                if let Some(bytes) = store.get(widget_id) {
+        if is_valid_widget_id(widget_id)
+            && let Ok(store) = depth_mask_store().lock()
+                && let Some(bytes) = store.get(widget_id) {
                     return wry::http::Response::builder()
                         .status(200)
                         .header("Content-Type", "image/png")
@@ -103,8 +104,6 @@ fn serve_deskforge_protocol(
                         .body(std::borrow::Cow::Owned(bytes.clone()))
                         .unwrap();
                 }
-            }
-        }
         return wry::http::Response::builder()
             .status(404)
             .header("Content-Type", "text/plain; charset=utf-8")
@@ -263,16 +262,13 @@ fn resolve_app_root() -> PathBuf {
     if let Some(exe_dir) = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-    {
-        if exe_dir.join("widgets").is_dir() {
+        && exe_dir.join("widgets").is_dir() {
             return exe_dir;
         }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join("widgets").exists() || cwd.join("Cargo.toml").exists() {
+    if let Ok(cwd) = std::env::current_dir()
+        && (cwd.join("widgets").exists() || cwd.join("Cargo.toml").exists()) {
             return cwd;
         }
-    }
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
@@ -1087,6 +1083,7 @@ fn scale_apply_js(scale: f64) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_widget_instance(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: EventLoopProxy<UserEvent>,
@@ -1369,6 +1366,7 @@ fn format_spotlight_resolve(req_id: u64, ok: bool, payload: &Value) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_widgets(
     event_loop: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     proxy: &EventLoopProxy<UserEvent>,
@@ -1390,11 +1388,10 @@ fn sync_widgets(
     // Remove disabled or deleted widgets
     let existing_ids: Vec<String> = active.keys().cloned().collect();
     for id in existing_ids {
-        if !wanted.contains_key(&id) {
-            if let Some(removed) = active.remove(&id) {
+        if !wanted.contains_key(&id)
+            && let Some(removed) = active.remove(&id) {
                 window_to_widget.remove(&removed.window.id());
             }
-        }
     }
 
     let mut wp_cache: HashMap<usize, Option<image::RgbaImage>> = HashMap::new();
@@ -1495,6 +1492,7 @@ fn sync_widgets(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_widget_palette(
     base: &ThemePalette,
     widget_id: &str,
@@ -1562,6 +1560,7 @@ fn main() {
         return;
     };
     let app_root = resolve_app_root();
+    diagnostics::init_logging_and_panic_hook(app_root.clone());
     let widgets_root = app_root.join("widgets");
     let _ = fs::create_dir_all(&widgets_root);
 
@@ -1870,14 +1869,12 @@ fn main() {
     // then spawn widgets on `StartCause::Init` so the event loop is active for every startup IPC.
     {
         let should_auto = app_config.lock().unwrap().auto_wallpaper_profiles;
-        if should_auto {
-            if let Some(wp_id) = profiles::current_wallpaper_id() {
-                if let Some(prof) = profiles::load_profile(&app_root, &wp_id) {
+        if should_auto
+            && let Some(wp_id) = profiles::current_wallpaper_id()
+                && let Some(prof) = profiles::load_profile(&app_root, &wp_id) {
                     let mut cfg = app_config.lock().unwrap();
                     let _ = profiles::apply_profile_to_disk(&app_root, &widgets_root, &mut cfg, &prof);
                 }
-            }
-        }
     }
 
     println!("[deskforge] Running! Press Ctrl+Alt+W or double-click the tray icon to open DeskForge.");
@@ -1982,8 +1979,8 @@ fn main() {
                     )));
                     return;
                 }
-                if let Some(ref rel) = pending_release {
-                    if let Some(ref asset_url) = rel.asset_url {
+                if let Some(ref rel) = pending_release
+                    && let Some(ref asset_url) = rel.asset_url {
                         update_in_progress = true;
                         let url = asset_url.clone();
                         let tag = rel.tag.clone();
@@ -2009,7 +2006,6 @@ fn main() {
                         });
                         return;
                     }
-                }
                 let _ = proxy.send_event(UserEvent::ShowOsd(osd::OsdPayload::update_status(
                     "DESKFORGE UPDATE",
                     "PRÜFE GITHUB…",
@@ -2179,11 +2175,10 @@ fn main() {
                         .webview
                         .evaluate_script(&edit_mode_apply_js(edit_mode, &w.manifest.name));
                 }
-                if launcher_visible {
-                    if let Some((_, ref lwv)) = launcher_instance {
+                if launcher_visible
+                    && let Some((_, ref lwv)) = launcher_instance {
                         let _ = lwv.evaluate_script("loadDesign && loadDesign();");
                     }
-                }
             }
             Event::UserEvent(UserEvent::MonitorOcclusionChanged(next_occ)) => {
                 for w in active_widgets.values() {
@@ -2223,9 +2218,9 @@ fn main() {
                     Vec::new();
                 let mut applied_profile = false;
                 let auto_profiles = app_config.lock().unwrap().auto_wallpaper_profiles;
-                if auto_profiles {
-                    if let Some(wp_id) = profiles::current_wallpaper_id() {
-                        if let Some(prof) = profiles::load_profile(&app_root, &wp_id) {
+                if auto_profiles
+                    && let Some(wp_id) = profiles::current_wallpaper_id()
+                        && let Some(prof) = profiles::load_profile(&app_root, &wp_id) {
                             let mut cfg = app_config.lock().unwrap();
                             if let Ok(data_list) = profiles::apply_profile_to_disk(
                                 &app_root,
@@ -2237,8 +2232,6 @@ fn main() {
                                 applied_profile = true;
                             }
                         }
-                    }
-                }
 
                 let (theme_id, font_family) = {
                     let cfg = app_config.lock().unwrap();
@@ -2319,11 +2312,10 @@ fn main() {
                         );
                     }
                 }
-                if launcher_visible {
-                    if let Some((_, ref lwv)) = launcher_instance {
+                if launcher_visible
+                    && let Some((_, ref lwv)) = launcher_instance {
                         let _ = lwv.evaluate_script("loadDesign && loadDesign();");
                     }
-                }
             }
             Event::UserEvent(UserEvent::MediaChanged(snap)) => {
                 if let Some(w) = active_widgets.get("media-visualizer") {
@@ -2331,15 +2323,14 @@ fn main() {
                     let mon_idx = win_desktop::monitor_for_hwnd(w.hwnd).index;
                     #[cfg(not(windows))]
                     let mon_idx = w.manifest.monitor.unwrap_or(0);
-                    if !*monitor_occluded.get(&mon_idx).unwrap_or(&false) {
-                        if let Ok(encoded) = serde_json::to_string(&snap) {
+                    if !*monitor_occluded.get(&mon_idx).unwrap_or(&false)
+                        && let Ok(encoded) = serde_json::to_string(&snap) {
                             let push = format!(
                                 "window.dispatchEvent(new CustomEvent('deskforge:media', {{ detail: {} }}));",
                                 encoded
                             );
                             let _ = w.webview.evaluate_script(&push);
                         }
-                    }
                 }
             }
             Event::UserEvent(UserEvent::ToggleTaskbar) => {
@@ -2350,11 +2341,10 @@ fn main() {
                     cfg.hide_taskbar
                 };
                 win_desktop::set_taskbar_visible(!new_hidden);
-                if launcher_visible {
-                    if let Some((_, ref lwv)) = launcher_instance {
+                if launcher_visible
+                    && let Some((_, ref lwv)) = launcher_instance {
                         let _ = lwv.evaluate_script("loadDesign && loadDesign();");
                     }
-                }
             }
             Event::UserEvent(UserEvent::OpenSpotlight) => {
                 if spotlight_closed_by_blur_at
@@ -2366,13 +2356,11 @@ fn main() {
                 spotlight_closed_by_blur_at = None;
                 spotlight_visible = true;
                 win_desktop::set_spotlight_open_state(true);
-                if !f24_close_registered {
-                    if let Some(ref mgr) = hotkey_manager {
-                        if mgr.register(spotlight_f24_close_hotkey).is_ok() {
+                if !f24_close_registered
+                    && let Some(ref mgr) = hotkey_manager
+                        && mgr.register(spotlight_f24_close_hotkey).is_ok() {
                             f24_close_registered = true;
                         }
-                    }
-                }
                 let fg = win_desktop::current_foreground_hwnd();
                 #[cfg(windows)]
                 if fg != 0 && fg != spotlight_window.hwnd() {
@@ -2596,11 +2584,10 @@ fn main() {
                                 #[cfg(windows)]
                                 win_desktop::force_foreground_window(spotlight_window.hwnd());
                                 spotlight_window.set_focus();
-                                if launcher_visible {
-                                    if let Some((_, ref lwv)) = launcher_instance {
+                                if launcher_visible
+                                    && let Some((_, ref lwv)) = launcher_instance {
                                         let _ = lwv.evaluate_script("loadDesign && loadDesign();");
                                     }
-                                }
                                 let js = format_spotlight_resolve(
                                     req.id,
                                     true,
@@ -2653,8 +2640,8 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::ToggleLauncher) => {
-                if launcher_instance.is_none() {
-                    if let Ok(inst) = create_launcher_window(
+                if launcher_instance.is_none()
+                    && let Ok(inst) = create_launcher_window(
                         event_loop_target,
                         proxy.clone(),
                         &mut web_context,
@@ -2662,7 +2649,6 @@ fn main() {
                     ) {
                         launcher_instance = Some(inst);
                     }
-                }
                 if let Some((ref lwin, ref lwv)) = launcher_instance {
                     launcher_visible = !launcher_visible;
                     lwin.set_visible(launcher_visible);
@@ -2803,8 +2789,8 @@ fn main() {
                             (other.manifest.x, other.manifest.y, ow as i32, oh as i32)
                         })
                         .collect();
-                    if let Some(w) = active_widgets.values_mut().find(|w| w.hwnd == hwnd_raw) {
-                        if let Ok(pos) = w.window.outer_position() {
+                    if let Some(w) = active_widgets.values_mut().find(|w| w.hwnd == hwnd_raw)
+                        && let Ok(pos) = w.window.outer_position() {
                             let (sw, sh) = w.manifest.scaled_size();
                             let (sx, sy) = layout::snap_to_neighbors(
                                 pos.x,
@@ -2847,7 +2833,6 @@ fn main() {
                             );
                             let _ = w.webview.evaluate_script(&js);
                         }
-                    }
                 }
                 #[cfg(not(windows))]
                 {
@@ -2996,11 +2981,10 @@ fn main() {
 
                             // Keep full-res bitmaps hot for 12s while user drags/tunes sliders, then drop ~70 MB
                             std::thread::sleep(std::time::Duration::from_secs(12));
-                            if MASK_NONCE.load(Ordering::Relaxed) == my_gen {
-                                if let Ok(mut guard) = svc.lock() {
+                            if MASK_NONCE.load(Ordering::Relaxed) == my_gen
+                                && let Ok(mut guard) = svc.lock() {
                                     guard.release_in_memory_caches();
                                 }
-                            }
                         });
                     }
                     "getTheme" => {
@@ -3308,11 +3292,10 @@ fn main() {
                             let persist = req.params["persist"].as_bool().unwrap_or(true);
                             match apply_active_widget_scale(w, raw_scale, persist) {
                                 Ok(scale) => {
-                                    if persist && launcher_visible {
-                                        if let Some((_, ref lwv)) = launcher_instance {
+                                    if persist && launcher_visible
+                                        && let Some((_, ref lwv)) = launcher_instance {
                                             let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
                                         }
-                                    }
                                     format_js_resolve(req.id, true, &json!({ "scale": scale }))
                                 }
                                 Err(e) => format_js_resolve(req.id, false, &json!(e)),
@@ -3356,11 +3339,10 @@ fn main() {
                             w.manifest.locked = locked;
                             match save_widget_manifest(&w.dir, &w.manifest) {
                                 Ok(()) => {
-                                    if launcher_visible {
-                                        if let Some((_, ref lwv)) = launcher_instance {
+                                    if launcher_visible
+                                        && let Some((_, ref lwv)) = launcher_instance {
                                             let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
                                         }
-                                    }
                                     format_js_resolve(req.id, true, &json!({ "locked": locked }))
                                 }
                                 Err(e) => format_js_resolve(req.id, false, &json!(e)),
@@ -3422,11 +3404,10 @@ fn main() {
                                     new_x, new_y, target_mon.index
                                 );
                                 let _ = w.webview.evaluate_script(&push);
-                                if launcher_visible {
-                                    if let Some((_, ref lwv)) = launcher_instance {
+                                if launcher_visible
+                                    && let Some((_, ref lwv)) = launcher_instance {
                                         let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
                                     }
-                                }
                                 format_js_resolve(req.id, true, &json!({ "monitor": target_mon.index }))
                             } else {
                                 format_js_resolve(req.id, false, &json!("Invalid monitor index"))
@@ -3472,11 +3453,10 @@ fn main() {
                             w.manifest.enabled = false;
                             let _ = save_widget_manifest(&w.dir, &w.manifest);
                             let _ = proxy.send_event(UserEvent::SyncWidgets);
-                            if launcher_visible {
-                                if let Some((_, ref lwv)) = launcher_instance {
+                            if launcher_visible
+                                && let Some((_, ref lwv)) = launcher_instance {
                                     let _ = lwv.evaluate_script("refreshWidgets && refreshWidgets();");
                                 }
-                            }
                         } else {
                             let js = format_js_resolve(req.id, false, &json!("Edit mode inactive"));
                             let _ = w.webview.evaluate_script(&js);
@@ -3519,6 +3499,31 @@ fn main() {
                                 .spawn();
                         }
                         let js = format_launcher_resolve(req.id, true, &json!(true));
+                        let _ = launcher_webview.evaluate_script(&js);
+                    }
+                    "exportDiagnostics" => {
+                        let cfg_snap = app_config.lock().unwrap().clone();
+                        let res = diagnostics::export_diagnostics_bundle(
+                            &app_root,
+                            &widgets_root,
+                            &cfg_snap,
+                        );
+                        let js = match res {
+                            Ok(path) => {
+                                #[cfg(windows)]
+                                {
+                                    let _ = std::process::Command::new("explorer")
+                                        .arg(format!("/select,{}", path.display()))
+                                        .spawn();
+                                }
+                                format_launcher_resolve(
+                                    req.id,
+                                    true,
+                                    &json!({ "path": path.display().to_string() }),
+                                )
+                            }
+                            Err(e) => format_launcher_resolve(req.id, false, &json!(e)),
+                        };
                         let _ = launcher_webview.evaluate_script(&js);
                     }
                     "openWidgetFolder" => {
@@ -4256,8 +4261,8 @@ fn main() {
                         let target_idx = req.params["monitor"].as_u64().unwrap_or(0) as usize;
                         let monitors = win_desktop::list_monitors();
                         let grid = app_config.lock().unwrap().grid_snap;
-                        if is_valid_widget_id(id) {
-                            if let Some(target_mon) = monitors.get(target_idx) {
+                        if is_valid_widget_id(id)
+                            && let Some(target_mon) = monitors.get(target_idx) {
                                 let dir = widgets_root.join(id);
                                 if let Ok(mut m) = load_widget_manifest(&dir) {
                                     let cur_mon = win_desktop::monitor_for_rect(
@@ -4298,7 +4303,6 @@ fn main() {
                                     }
                                 }
                             }
-                        }
                         let js = format_launcher_resolve(req.id, true, &json!(true));
                         let _ = launcher_webview.evaluate_script(&js);
                     }
@@ -4449,12 +4453,11 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if let Some((ref lwin, _)) = launcher_instance {
-                    if window_id == lwin.id() {
+                if let Some((ref lwin, _)) = launcher_instance
+                    && window_id == lwin.id() {
                         launcher_visible = false;
                         lwin.set_visible(false);
                     }
-                }
                 if window_id == spotlight_win_id {
                     let _ = proxy.send_event(UserEvent::CloseSpotlight);
                 }
@@ -4504,12 +4507,11 @@ fn main() {
                 ..
             } => {
                 // Keep in-memory coordinates fresh; final grid snap & manifest write happen on WM_EXITSIZEMOVE
-                if let Some(widget_id) = window_to_widget.get(&window_id).cloned() {
-                    if let Some(w) = active_widgets.get_mut(&widget_id) {
+                if let Some(widget_id) = window_to_widget.get(&window_id).cloned()
+                    && let Some(w) = active_widgets.get_mut(&widget_id) {
                         w.manifest.x = pos.x;
                         w.manifest.y = pos.y;
                     }
-                }
             }
             _ => {}
         }

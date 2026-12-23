@@ -1,8 +1,11 @@
 param(
+    [switch]$CoreOnly,
+    [switch]$All,
     [switch]$RemapWinKey,
     [switch]$SkipWinKeyPrompt,
     [switch]$FullRice,
     [switch]$SkipRicePrompt,
+    [switch]$SkipBrowserPrompt,
     [switch]$Upgrade,
     [switch]$ToolsOnly,
     [switch]$NoLaunch
@@ -76,7 +79,7 @@ if (-not $ToolsOnly.IsPresent) {
             }
         }
 
-        foreach ($doc in @("install.ps1", "uninstall.ps1", "README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md", "enable-win-to-f24.reg", "restore-win-key.reg")) {
+        foreach ($doc in @("install.ps1", "uninstall.ps1", "README.md", "WIDGET_SDK.md", "LICENSE", "SECURITY.md", "enable-win-to-f24.reg", "restore-win-key.reg")) {
             $p = Join-Path $src $doc
             if (Test-Path $p) { Copy-Item $p (Join-Path $dst $doc) -Force }
         }
@@ -121,20 +124,37 @@ function Add-UserPathDir {
     }
 }
 
+function Assert-FileSha256 {
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$ExpectedSha256,
+        [string]$Label = "Download"
+    )
+    $actual = (Get-FileHash -Algorithm SHA256 -Path $Path).Hash.ToLowerInvariant()
+    $expected = $ExpectedSha256.Trim().ToLowerInvariant()
+    if ($actual -ne $expected) {
+        Remove-Item -Force -Path $Path -ErrorAction SilentlyContinue
+        throw "SHA256-Pruefsumme fuer $Label stimmt nicht ueberein (erwartet: $expected, erhalten: $actual). Abbruch zum Schutz des Systems."
+    }
+}
+
 function Install-GitHubZipBinary {
-    param([string]$CmdName, [string]$ExeName, [string]$ZipUrl, [string]$BinDir, [string]$Label)
+    param([string]$CmdName, [string]$ExeName, [string]$ZipUrl, [string]$ExpectedSha256, [string]$BinDir, [string]$Label)
     if ((Get-Command $CmdName -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $BinDir $ExeName))) {
         Add-UserPathDir $BinDir
         Write-Host "  [OK] $Label ist bereits installiert." -ForegroundColor DarkGray
         return $true
     }
-    Write-Host "  [+] Lade $Label direkt von GitHub (kein Admin/winget noetig)..." -ForegroundColor Cyan
+    Write-Host "  [+] Lade $Label direkt von GitHub (SHA256-geprueft)..." -ForegroundColor Cyan
     $tmp = Join-Path $env:TEMP ("deskforge-tool-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
     try {
         $zip = Join-Path $tmp "pkg.zip"
         Invoke-WebRequest -Uri $ZipUrl -OutFile $zip -UseBasicParsing -TimeoutSec 45
+        if ($ExpectedSha256) {
+            Assert-FileSha256 -Path $zip -ExpectedSha256 $ExpectedSha256 -Label $Label
+        }
         Expand-Archive -Path $zip -DestinationPath $tmp -Force
         $found = Get-ChildItem $tmp -Recurse -Filter $ExeName | Select-Object -First 1
         if (-not $found) { throw "$ExeName im Archiv nicht gefunden" }
@@ -288,10 +308,15 @@ function Configure-WindowsTerminalRice {
 }
 
 $hasExistingRice = (Test-Path (Join-Path $dst "bin")) -or (Test-Path (Join-Path $dst "clink")) -or (Test-Path (Join-Path $env:USERPROFILE ".config\starship.toml"))
-$doRice = $FullRice.IsPresent -or $ToolsOnly.IsPresent -or $hasExistingRice
-if (-not $doRice -and -not $SkipRicePrompt.IsPresent -and -not $Upgrade.IsPresent) {
-    $ansRice = Read-Host "Kompletten Ricing-Stack mitinstallieren (Windows Terminal 88% Flat, JetBrainsMono NF, Starship, Fastfetch & Yazi)? [J/n]"
-    $doRice = [string]::IsNullOrWhiteSpace($ansRice) -or $ansRice -match '^(j|y)'
+$doRice = if ($CoreOnly.IsPresent) {
+    $false
+} elseif ($All.IsPresent -or $FullRice.IsPresent -or $ToolsOnly.IsPresent -or ($Upgrade.IsPresent -and $hasExistingRice)) {
+    $true
+} elseif (-not $SkipRicePrompt.IsPresent -and -not $Upgrade.IsPresent) {
+    $ansRice = Read-Host "[Baustein 2/4] Terminal-Ricing-Stack installieren (Windows Terminal, JetBrainsMono NF, Starship, Fastfetch, Yazi, Clink)? [J/n]"
+    [string]::IsNullOrWhiteSpace($ansRice) -or $ansRice -match '^(j|y)'
+} else {
+    $false
 }
 if ($doRice) {
     Write-Host "Richte DeskForge Ricing-Stack ein..." -ForegroundColor Cyan
@@ -305,16 +330,17 @@ if ($doRice) {
     } else {
         Write-Host "  [OK] Windows Terminal ist bereits installiert." -ForegroundColor DarkGray
     }
-    $null = Install-GitHubZipBinary -CmdName "starship" -ExeName "starship.exe" -ZipUrl "https://github.com/starship/starship/releases/latest/download/starship-x86_64-pc-windows-msvc.zip" -BinDir $binDir -Label "Starship Prompt"
-    $null = Install-GitHubZipBinary -CmdName "fastfetch" -ExeName "fastfetch.exe" -ZipUrl "https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-windows-amd64.zip" -BinDir $binDir -Label "Fastfetch"
+    $null = Install-GitHubZipBinary -CmdName "starship" -ExeName "starship.exe" -ZipUrl "https://github.com/starship/starship/releases/download/v1.28.1/starship-x86_64-pc-windows-msvc.zip" -ExpectedSha256 "902e7e321b0021e88a27d4faabd0d04798346a18721b857f139ef62e2d532601" -BinDir $binDir -Label "Starship Prompt v1.28.1"
+    $null = Install-GitHubZipBinary -CmdName "fastfetch" -ExeName "fastfetch.exe" -ZipUrl "https://github.com/fastfetch-cli/fastfetch/releases/download/2.73.1/fastfetch-windows-amd64.zip" -ExpectedSha256 "1fa6d2e258d128c4853aa28e1adaa66e67aaa407efa87b30a4d742c71f3e593c" -BinDir $binDir -Label "Fastfetch 2.73.1"
     if (-not ((Get-Command "yazi" -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $binDir "yazi.exe")))) {
-        Write-Host "  [+] Lade Yazi (Terminal File Manager) direkt von GitHub..." -ForegroundColor Cyan
+        Write-Host "  [+] Lade Yazi v26.9.1 (SHA256-geprueft)..." -ForegroundColor Cyan
         $tmpYazi = Join-Path $env:TEMP ("deskforge-yazi-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Force -Path $tmpYazi | Out-Null
         New-Item -ItemType Directory -Force -Path $binDir | Out-Null
         try {
             $yzip = Join-Path $tmpYazi "yazi.zip"
-            Invoke-WebRequest -Uri "https://github.com/sxyazi/yazi/releases/latest/download/yazi-x86_64-pc-windows-msvc.zip" -OutFile $yzip -UseBasicParsing -TimeoutSec 60
+            Invoke-WebRequest -Uri "https://github.com/sxyazi/yazi/releases/download/v26.9.1/yazi-x86_64-pc-windows-msvc.zip" -OutFile $yzip -UseBasicParsing -TimeoutSec 60
+            Assert-FileSha256 -Path $yzip -ExpectedSha256 "7c033e5f2de6355fd03d865319053fc97db780275974ed17653c057f5d0f8d21" -Label "Yazi v26.9.1"
             Expand-Archive -Path $yzip -DestinationPath $tmpYazi -Force
             $yaziExe = Get-ChildItem $tmpYazi -Recurse -Filter "yazi.exe" | Select-Object -First 1
             $yaExe = Get-ChildItem $tmpYazi -Recurse -Filter "ya.exe" | Select-Object -First 1
@@ -336,19 +362,16 @@ if ($doRice) {
     $clinkDir = Join-Path $dst "clink"
     $clinkBat = Join-Path $clinkDir "clink.bat"
     if (-not (Test-Path $clinkBat)) {
-        Write-Host "  [+] Lade Clink fuer Command Prompt (Starship + Aliase in cmd.exe)..." -ForegroundColor Cyan
+        Write-Host "  [+] Lade Clink v1.9.37 fuer Command Prompt (SHA256-geprueft)..." -ForegroundColor Cyan
         $tmpClink = Join-Path $env:TEMP ("deskforge-clink-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Force -Path $tmpClink | Out-Null
         try {
-            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/chrisant996/clink/releases/latest" -Headers @{ "User-Agent" = "DeskForge" } -TimeoutSec 20
-            $asset = $rel.assets | Where-Object { $_.name -match '\.zip$' -and $_.name -notmatch 'symbols' } | Select-Object -First 1
-            if ($asset) {
-                $czip = Join-Path $tmpClink "clink.zip"
-                Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $czip -UseBasicParsing -TimeoutSec 45
-                New-Item -ItemType Directory -Force -Path $clinkDir | Out-Null
-                Expand-Archive -Path $czip -DestinationPath $clinkDir -Force
-                Write-Host "  [OK] Clink installiert nach $clinkDir." -ForegroundColor Green
-            }
+            $czip = Join-Path $tmpClink "clink.zip"
+            Invoke-WebRequest -Uri "https://github.com/chrisant996/clink/releases/download/v1.9.37/clink.1.9.37.7ac257.zip" -OutFile $czip -UseBasicParsing -TimeoutSec 45
+            Assert-FileSha256 -Path $czip -ExpectedSha256 "89cb2deccad968e5569eb039baca51a27add52d90e71a37d4f60de19265380d5" -Label "Clink v1.9.37"
+            New-Item -ItemType Directory -Force -Path $clinkDir | Out-Null
+            Expand-Archive -Path $czip -DestinationPath $clinkDir -Force
+            Write-Host "  [OK] Clink installiert nach $clinkDir." -ForegroundColor Green
         } catch {
             Write-Host "  [!] Clink Download fehlgeschlagen: $($_.Exception.Message)" -ForegroundColor Yellow
         } finally {
@@ -420,17 +443,34 @@ if ($doRice) {
     Configure-WindowsTerminalRice
 }
 
-# Optional: map Left Windows key -> F24 so solo Win opens DeskForge Spotlight (no Start Menu)
-# while DeskForge keeps Win+Shift+S, Win+L, Win+E, Win+V, Win+D, Win+Tab, Win+Arrows working.
+# [Baustein 3/4] Optional Browser-Sync Opt-In on fresh installations
+$cfgLocal = Join-Path $dst "config.local.toml"
+if (-not $ToolsOnly.IsPresent -and -not $Upgrade.IsPresent -and -not $isExistingInstall -and -not (Test-Path $cfgLocal)) {
+    $enableBrowser = if ($CoreOnly.IsPresent) {
+        $false
+    } elseif ($All.IsPresent -or $SkipBrowserPrompt.IsPresent) {
+        $true
+    } else {
+        $ansBrowser = Read-Host "[Baustein 3/4] Browser-Theme-Sync (Chrome/Edge/Brave/Firefox + Live-NewTab) aktivieren? [J/n]"
+        [string]::IsNullOrWhiteSpace($ansBrowser) -or $ansBrowser -match '^(j|y)'
+    }
+    if (-not $enableBrowser) {
+        Set-Content -Path $cfgLocal -Value "theme = `"wallpaper`"`r`n`r`n[sync]`r`nbrowser = false`r`n" -Encoding UTF8
+        Write-Host "  [OK] Browser-Sync deaktiviert (jederzeit in Ctrl+Alt+W aktivierbar)." -ForegroundColor DarkGray
+    }
+}
+
+# [Baustein 4/4] Optional: map Left Windows key -> F24 so solo Win opens DeskForge Spotlight (no Start Menu)
+# Default is NO on public installs so foreign users never remap their Windows key accidentally.
 $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout"
 $existingMap = (Get-ItemProperty -Path $regPath -Name "Scancode Map" -ErrorAction SilentlyContinue)."Scancode Map"
 $regFile = Join-Path $dst "enable-win-to-f24.reg"
 $needsReboot = $false
-if (-not $ToolsOnly.IsPresent -and -not $Upgrade.IsPresent -and -not $existingMap -and (Test-Path $regFile)) {
-    $apply = $RemapWinKey.IsPresent
+if (-not $ToolsOnly.IsPresent -and -not $Upgrade.IsPresent -and -not $CoreOnly.IsPresent -and -not $existingMap -and (Test-Path $regFile)) {
+    $apply = $RemapWinKey.IsPresent -or $All.IsPresent
     if (-not $apply -and -not $SkipWinKeyPrompt.IsPresent) {
-        $ans = Read-Host "Linke Windows-Taste auf DeskForge Spotlight umlegen (Win+Shift+S, Win+L, Win+E bleiben erhalten)? [J/n]"
-        $apply = [string]::IsNullOrWhiteSpace($ans) -or $ans -match '^(j|y)'
+        $ans = Read-Host "[Baustein 4/4] Linke Windows-Taste auf DeskForge Spotlight umlegen (erfordert Admin + Neustart; Win+Shift+S/L/E bleiben erhalten)? [j/N]"
+        $apply = $ans -match '^(j|y)'
     }
     if ($apply) {
         Write-Host "Applying Left Win -> F24 Scancode Map (UAC prompt)..." -ForegroundColor Cyan

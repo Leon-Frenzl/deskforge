@@ -149,9 +149,9 @@ pub fn export_bundle_to_path(
         .or_else(profiles::current_wallpaper_path);
 
     let mut wp_jpeg_bytes: Option<Vec<u8>> = None;
-    if let Some(ref wp) = wp_path {
-        if let Ok(reader) = image::ImageReader::open(wp).and_then(|r| r.with_guessed_format()) {
-            if let Ok(img) = reader.decode() {
+    if let Some(ref wp) = wp_path
+        && let Ok(reader) = image::ImageReader::open(wp).and_then(|r| r.with_guessed_format())
+            && let Ok(img) = reader.decode() {
                 let bounded = if img.width() > 3840 || img.height() > 2160 {
                     img.thumbnail(3840, 2160)
                 } else {
@@ -164,8 +164,6 @@ pub fn export_bundle_to_path(
                     wp_jpeg_bytes = Some(buf);
                 }
             }
-        }
-    }
 
     let home = user_home_override
         .map(PathBuf::from)
@@ -332,6 +330,9 @@ pub fn import_bundle_from_path(
         let entry = archive
             .by_index(i)
             .map_err(|e| format!("Archiv-Eintrag {} unlesbar: {}", i, e))?;
+        if entry.is_symlink() {
+            return Err("Symlink-Eintrag im Archiv blockiert".into());
+        }
         let Some(safe_path) = entry.enclosed_name() else {
             return Err("Unsicherer Pfad im Archiv erkannt (Zip-Slip blockiert)".into());
         };
@@ -451,21 +452,19 @@ pub fn import_bundle_from_path(
     if let Some(ref h) = home {
         if let Some(ref st) = starship_bytes {
             // Verify valid UTF-8 TOML before writing
-            if let Ok(txt) = std::str::from_utf8(st) {
-                if toml::from_str::<toml::Value>(txt).is_ok()
+            if let Ok(txt) = std::str::from_utf8(st)
+                && toml::from_str::<toml::Value>(txt).is_ok()
                     && backup_and_write_dotfile(&user_starship_path(h), st).is_ok()
                 {
                     restored_starship = true;
                 }
-            }
         }
-        if let Some(ref ff) = fastfetch_bytes {
-            if serde_json::from_slice::<Value>(ff).is_ok()
+        if let Some(ref ff) = fastfetch_bytes
+            && serde_json::from_slice::<Value>(ff).is_ok()
                 && backup_and_write_dotfile(&user_fastfetch_path(h), ff).is_ok()
             {
                 restored_fastfetch = true;
             }
-        }
     }
 
     Ok(ImportResult {
@@ -559,11 +558,13 @@ mod tests {
             .save(&wp_src)
             .unwrap();
 
-        let mut src_cfg = AppConfig::default();
-        src_cfg.theme = "nord".into();
-        src_cfg.font_family = "JetBrainsMono Nerd Font".into();
-        src_cfg.grid_snap = 24;
-        src_cfg.osd_enabled = true;
+        let src_cfg = AppConfig {
+            theme: "nord".into(),
+            font_family: "JetBrainsMono Nerd Font".into(),
+            grid_snap: 24,
+            osd_enabled: true,
+            ..Default::default()
+        };
 
         let bundle_file = base.join("my-rice.deskforge-rice");
         let exp = export_bundle_to_path(

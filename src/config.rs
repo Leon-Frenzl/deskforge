@@ -197,11 +197,10 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn load(root: &Path) -> Self {
         let path = root.join("config.local.toml");
-        if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(cfg) = toml::from_str::<AppConfig>(&raw) {
+        if let Ok(raw) = fs::read_to_string(&path)
+            && let Ok(cfg) = toml::from_str::<AppConfig>(&raw) {
                 return cfg;
             }
-        }
         Self::default()
     }
 

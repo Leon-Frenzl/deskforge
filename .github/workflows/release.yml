@@ -17,12 +17,16 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run tests
-        run: cargo test --locked
+      - name: Run tests & Clippy
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
 
       - name: Build release binary
         run: cargo build --release --locked
@@ -50,7 +54,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path $wd | Out-Null
             Get-ChildItem $_.FullName -File | Where-Object { $_.Name -ne "data.json" } | ForEach-Object { Copy-Item $_.FullName $wd -Force }
           }
-          foreach ($f in @("install.ps1", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg", "README.md", "WIDGET_SDK.md", "AI_WIDGET_GUIDE.md")) {
+          foreach ($f in @("install.ps1", "uninstall.ps1", "enable-win-to-f24.reg", "restore-win-key.reg", "README.md", "WIDGET_SDK.md", "LICENSE", "SECURITY.md", "TRADEMARK.md")) {
             if (Test-Path $f) { Copy-Item $f $stage -Force }
           }
           foreach ($d in @("chrome-theme", "chrome-newtab", "rice")) {

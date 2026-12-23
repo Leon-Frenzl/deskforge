@@ -427,7 +427,7 @@ mod nvml {
             let get_power: Option<FnGetPower> = if p_power.is_null() {
                 None
             } else {
-                Some(std::mem::transmute(p_power))
+                Some(std::mem::transmute::<*const c_void, FnGetPower>(p_power))
             };
 
             if f_init() != 0 {

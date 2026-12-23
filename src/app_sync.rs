@@ -760,11 +760,10 @@ pub fn apply_obsidian_vault(
         let arr = obj
             .entry("enabledCssSnippets")
             .or_insert_with(|| Value::Array(Vec::new()));
-        if let Some(list) = arr.as_array_mut() {
-            if !list.iter().any(|v| v.as_str() == Some(OBSIDIAN_SNIPPET_NAME)) {
+        if let Some(list) = arr.as_array_mut()
+            && !list.iter().any(|v| v.as_str() == Some(OBSIDIAN_SNIPPET_NAME)) {
                 list.push(Value::String(OBSIDIAN_SNIPPET_NAME.to_string()));
             }
-        }
         if let Ok(pretty) = serde_json::to_string_pretty(&root) {
             atomic_write_string(&app_json_path, &pretty)?;
         }
@@ -780,8 +779,8 @@ pub fn reset_obsidian_vault(vault_dir: &Path) -> Result<(), String> {
     let _ = fs::remove_file(&snippet_path);
 
     let app_json_path = obs_dir.join("appearance.json");
-    if let Ok(raw) = fs::read_to_string(&app_json_path) {
-        if let Ok(mut root) = serde_json::from_str::<Value>(&raw) {
+    if let Ok(raw) = fs::read_to_string(&app_json_path)
+        && let Ok(mut root) = serde_json::from_str::<Value>(&raw) {
             if let Some(list) = root
                 .get_mut("enabledCssSnippets")
                 .and_then(|v| v.as_array_mut())
@@ -792,7 +791,6 @@ pub fn reset_obsidian_vault(vault_dir: &Path) -> Result<(), String> {
                 let _ = atomic_write_string(&app_json_path, &pretty);
             }
         }
-    }
     Ok(())
 }
 
@@ -837,11 +835,10 @@ pub fn is_yazi_installed(app_root: &Path) -> bool {
     if app_root.join("bin").join("yazi.exe").is_file() {
         return true;
     }
-    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
-        if PathBuf::from(la).join("DeskForge").join("bin").join("yazi.exe").is_file() {
+    if let Some(la) = std::env::var_os("LOCALAPPDATA")
+        && PathBuf::from(la).join("DeskForge").join("bin").join("yazi.exe").is_file() {
             return true;
         }
-    }
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
             if dir.join("yazi.exe").is_file() || dir.join("yazi").is_file() {
@@ -1014,13 +1011,11 @@ pub fn apply_yazi_theme_at(
     let theme_path = cfg_dir.join("theme.toml");
     let bak_path = backups_dir(app_root).join("yazi-theme.toml");
 
-    if !bak_path.exists() && theme_path.is_file() {
-        if let Ok(existing) = fs::read_to_string(&theme_path) {
-            if !existing.starts_with(YAZI_MANAGED_HEADER) {
+    if !bak_path.exists() && theme_path.is_file()
+        && let Ok(existing) = fs::read_to_string(&theme_path)
+            && !existing.starts_with(YAZI_MANAGED_HEADER) {
                 let _ = atomic_write_string(&bak_path, &existing);
             }
-        }
-    }
 
     let toml_out = build_yazi_theme_toml(theme);
     atomic_write_string(&theme_path, &toml_out)?;
@@ -1119,8 +1114,8 @@ pub fn build_vencord_css_block(theme: &ThemePalette) -> String {
 }
 
 pub fn merge_marked_block(existing: &str, block: &str) -> String {
-    if let (Some(s), Some(e)) = (existing.find(VENCORD_BEGIN), existing.find(VENCORD_END)) {
-        if e >= s {
+    if let (Some(s), Some(e)) = (existing.find(VENCORD_BEGIN), existing.find(VENCORD_END))
+        && e >= s {
             let after = &existing[e + VENCORD_END.len()..];
             let before = existing[..s].trim_end();
             if before.is_empty() {
@@ -1128,7 +1123,6 @@ pub fn merge_marked_block(existing: &str, block: &str) -> String {
             }
             return format!("{}\n\n{}{}", before, block, after.trim_start_matches('\n'));
         }
-    }
     if existing.trim().is_empty() {
         block.to_string()
     } else {
@@ -1137,8 +1131,8 @@ pub fn merge_marked_block(existing: &str, block: &str) -> String {
 }
 
 pub fn strip_marked_block(existing: &str) -> String {
-    if let (Some(s), Some(e)) = (existing.find(VENCORD_BEGIN), existing.find(VENCORD_END)) {
-        if e >= s {
+    if let (Some(s), Some(e)) = (existing.find(VENCORD_BEGIN), existing.find(VENCORD_END))
+        && e >= s {
             let before = existing[..s].trim_end();
             let after = existing[e + VENCORD_END.len()..].trim_start();
             return match (before.is_empty(), after.is_empty()) {
@@ -1148,7 +1142,6 @@ pub fn strip_marked_block(existing: &str) -> String {
                 (false, false) => format!("{}\n\n{}\n", before, after),
             };
         }
-    }
     existing.to_string()
 }
 
@@ -1168,13 +1161,12 @@ pub fn apply_discord_all(theme: &ThemePalette) -> Result<usize, String> {
 pub fn reset_discord_all() -> Result<usize, String> {
     let mut count = 0;
     for (_, path) in vencord_css_targets() {
-        if let Ok(existing) = fs::read_to_string(&path) {
-            if existing.contains(VENCORD_BEGIN) {
+        if let Ok(existing) = fs::read_to_string(&path)
+            && existing.contains(VENCORD_BEGIN) {
                 let cleaned = strip_marked_block(&existing);
                 atomic_write_string(&path, &cleaned)?;
                 count += 1;
             }
-        }
     }
     Ok(count)
 }
@@ -1190,7 +1182,7 @@ pub fn build_spicetify_color_ini(theme: &ThemePalette) -> String {
     let (r, g, b) = parse_surface_rgb(&theme.surface);
     let main_bg = format!("{:02x}{:02x}{:02x}", r, g, b);
     let sidebar = format!("{:02x}{:02x}{:02x}", r.saturating_sub(4), g.saturating_sub(4), b.saturating_sub(4));
-    let card = format!("{:02x}{:02x}{:02x}", r.saturating_add(10).min(255), g.saturating_add(10).min(255), b.saturating_add(12).min(255));
+    let card = format!("{:02x}{:02x}{:02x}", r.saturating_add(10), g.saturating_add(10), b.saturating_add(12));
     let accent = clean(&theme.accent);
     let fg = clean(&theme.fg);
     format!(

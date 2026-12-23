@@ -69,14 +69,13 @@ where
 fn find_desktop_host_hwnd() -> Option<HWND> {
     unsafe {
         let progman = FindWindowW(w!("Progman"), None).ok();
-        if let Some(pm) = progman {
-            if FindWindowExW(pm, None, w!("SHELLDLL_DefView"), None)
+        if let Some(pm) = progman
+            && FindWindowExW(pm, None, w!("SHELLDLL_DefView"), None)
                 .map(|h| !h.0.is_null())
                 .unwrap_or(false)
             {
                 return Some(pm);
             }
-        }
 
         let mut worker = HWND::default();
         loop {
@@ -136,15 +135,12 @@ unsafe extern "system" fn desktop_pin_proc(
                 }
             }
         }
-    } else if msg == WM_EXITSIZEMOVE {
-        if let Some(slot) = ON_DRAG_END.get() {
-            if let Ok(guard) = slot.lock() {
-                if let Some(cb) = guard.as_ref() {
+    } else if msg == WM_EXITSIZEMOVE
+        && let Some(slot) = ON_DRAG_END.get()
+            && let Ok(guard) = slot.lock()
+                && let Some(cb) = guard.as_ref() {
                     cb(hwnd.0 as isize);
                 }
-            }
-        }
-    }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
@@ -199,19 +195,11 @@ fn monitor_info_from_handle(hmon: HMONITOR, index: usize) -> Option<MonitorRect>
     }
     let rc = info.monitorInfo.rcMonitor;
     let is_primary = (info.monitorInfo.dwFlags & 1) != 0;
-    let name_len = info
-        .szDevice
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(info.szDevice.len());
-    let device = String::from_utf16_lossy(&info.szDevice[..name_len]);
 
     Some(MonitorRect {
         index,
         name: if is_primary {
             format!("Monitor {} (Haupt)", index + 1)
-        } else if device.is_empty() {
-            format!("Monitor {}", index + 1)
         } else {
             format!("Monitor {}", index + 1)
         },
@@ -345,8 +333,7 @@ pub fn get_wallpaper_for_monitor(mon: &MonitorRect) -> Result<PathBuf, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         if let Ok(dw) = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL)
-        {
-            if let Ok(count) = dw.GetMonitorDevicePathCount() {
+            && let Ok(count) = dw.GetMonitorDevicePathCount() {
                 for i in 0..count {
                     if let Ok(mon_id) = dw.GetMonitorDevicePathAt(i) {
                         let matched = dw
@@ -377,7 +364,6 @@ pub fn get_wallpaper_for_monitor(mon: &MonitorRect) -> Result<PathBuf, String> {
                     }
                 }
             }
-        }
     }
 
     // Fallback: SPI_GETDESKWALLPAPER (global / TranscodedWallpaper)
@@ -449,13 +435,11 @@ static TASKBAR_HIDE_DESIRED: AtomicBool = AtomicBool::new(false);
 fn apply_taskbar_visibility(visible: bool, only_if_needed: bool) {
     let cmd = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
     unsafe {
-        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
-            if !tray.0.is_null() {
-                if !only_if_needed || IsWindowVisible(tray).as_bool() != visible {
+        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None)
+            && !tray.0.is_null()
+                && (!only_if_needed || IsWindowVisible(tray).as_bool() != visible) {
                     let _ = ShowWindow(tray, cmd);
                 }
-            }
-        }
         let mut sec = HWND::default();
         loop {
             match FindWindowExW(None, sec, w!("Shell_SecondaryTrayWnd"), None) {
@@ -748,9 +732,12 @@ pub fn set_glass_blur_tone(hwnd_raw: isize, light: bool) {
 
     let hwnd_ptr = hwnd_raw as *mut core::ffi::c_void;
     unsafe {
-        let user32 = GetModuleHandleA(b"user32.dll\0".as_ptr());
+        let user32 = GetModuleHandleA(c"user32.dll".as_ptr().cast::<u8>());
         if !user32.is_null() {
-            let proc = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr());
+            let proc = GetProcAddress(
+                user32,
+                c"SetWindowCompositionAttribute".as_ptr().cast::<u8>(),
+            );
             if !proc.is_null() {
                 type SetWcaFn = unsafe extern "system" fn(
                     *mut core::ffi::c_void,
@@ -960,11 +947,10 @@ fn restore_saved_windows(store: &mut Vec<SavedPeekWindow>) {
 
 #[cfg(windows)]
 pub fn restore_desktop_peek() {
-    if let Ok(mut store) = peek_store().lock() {
-        if !store.is_empty() {
+    if let Ok(mut store) = peek_store().lock()
+        && !store.is_empty() {
             restore_saved_windows(&mut store);
         }
-    }
 }
 
 #[cfg(not(windows))]
@@ -1030,9 +1016,10 @@ pub enum OsdKeyEvent {
     Media(&'static str),
 }
 
+type OsdKeyCallback = std::sync::Arc<dyn Fn(OsdKeyEvent) + Send + Sync>;
+
 static OSD_ENABLED: AtomicBool = AtomicBool::new(true);
-static OSD_KEY_CB: OnceLock<Mutex<Option<std::sync::Arc<dyn Fn(OsdKeyEvent) + Send + Sync>>>> =
-    OnceLock::new();
+static OSD_KEY_CB: OnceLock<Mutex<Option<OsdKeyCallback>>> = OnceLock::new();
 static OSD_LAST_SELF_VOL_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
@@ -1209,13 +1196,11 @@ where
 
     #[inline]
     fn enqueue(action: HookAction) {
-        if let Some(slot) = ACTION_TX.get() {
-            if let Ok(guard) = slot.try_lock() {
-                if let Some(tx) = guard.as_ref() {
+        if let Some(slot) = ACTION_TX.get()
+            && let Ok(guard) = slot.try_lock()
+                && let Some(tx) = guard.as_ref() {
                     let _ = tx.send(action);
                 }
-            }
-        }
     }
 
     unsafe extern "system" fn f24_hook_proc(
@@ -1592,15 +1577,13 @@ where
 
         let check_and_emit = |cb: &F| {
             let cur = monitor_occlusion_map();
-            if let Some(slot) = LAST_OCC.get() {
-                if let Ok(mut guard) = slot.lock() {
-                    if *guard != cur {
+            if let Some(slot) = LAST_OCC.get()
+                && let Ok(mut guard) = slot.lock()
+                    && *guard != cur {
                         *guard = cur.clone();
                         drop(guard);
                         cb(cur);
                     }
-                }
-            }
         };
 
         // Initial snapshot
@@ -1815,8 +1798,10 @@ pub fn list_installed_nerd_fonts() -> Vec<String> {
     unsafe {
         let hdc = GetDC(HWND::default());
         if !hdc.0.is_null() {
-            let mut lf = LOGFONTW::default();
-            lf.lfCharSet = DEFAULT_CHARSET;
+            let lf = LOGFONTW {
+                lfCharSet: DEFAULT_CHARSET,
+                ..Default::default()
+            };
             EnumFontFamiliesExW(
                 hdc,
                 &lf,
@@ -2299,14 +2284,12 @@ pub fn list_audio_output_devices() -> Vec<AudioDeviceEntry> {
                 }
 
                 let mut friendly = String::new();
-                if let Ok(store) = dev.OpenPropertyStore(STGM_READ) {
-                    if let Ok(pv) = store.GetValue(&PKEY_Device_FriendlyName) {
-                        if let Ok(pw_name) = PropVariantToStringAlloc(&pv) {
+                if let Ok(store) = dev.OpenPropertyStore(STGM_READ)
+                    && let Ok(pv) = store.GetValue(&PKEY_Device_FriendlyName)
+                        && let Ok(pw_name) = PropVariantToStringAlloc(&pv) {
                             friendly = pw_name.to_string().unwrap_or_default();
                             CoTaskMemFree(Some(pw_name.0 as *const core::ffi::c_void));
                         }
-                    }
-                }
                 if friendly.trim().is_empty() {
                     friendly = format!("Ausgabegerät {}", idx + 1);
                 }
@@ -2700,11 +2683,10 @@ pub fn set_windows_volume_osd_suppressed(suppressed: bool) {
                     HWND::default(),
                     PCWSTR(dui_cls.as_ptr()),
                     PCWSTR::null(),
-                ) {
-                    if !child.is_invalid() {
+                )
+                    && !child.is_invalid() {
                         let _ = ShowWindow(hwnd, SW_HIDE);
                     }
-                }
             }
         }
     }

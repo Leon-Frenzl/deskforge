@@ -146,19 +146,16 @@ fn migrate_saved_wallpaper_profiles(app_root: &Path) {
             continue;
         };
         let mut changed = false;
-        if let Some(obj) = val.as_object_mut() {
-            if let Some(font) = obj.get("font_family").and_then(|v| v.as_str()) {
-                if let Some(fixed) = normalize_legacy_font_name(font) {
+        if let Some(obj) = val.as_object_mut()
+            && let Some(font) = obj.get("font_family").and_then(|v| v.as_str())
+                && let Some(fixed) = normalize_legacy_font_name(font) {
                     obj.insert("font_family".into(), Value::String(fixed));
                     changed = true;
                 }
-            }
-        }
-        if changed {
-            if let Ok(pretty) = serde_json::to_string_pretty(&val) {
+        if changed
+            && let Ok(pretty) = serde_json::to_string_pretty(&val) {
                 let _ = fs::write(&p, pretty);
             }
-        }
     }
 }
 
@@ -218,8 +215,8 @@ fn ensure_user_path_contains(bin_dir: &Path) {
             Some(&mut size_bytes),
         );
 
-        let cur = if size_bytes >= 2 && size_bytes <= 65536 {
-            let mut buf = vec![0u16; (size_bytes as usize + 1) / 2];
+        let cur = if (2..=65536).contains(&size_bytes) {
+            let mut buf = vec![0u16; (size_bytes as usize).div_ceil(2)];
             if RegGetValueW(
                 hkey,
                 None,
@@ -484,14 +481,13 @@ pub fn run_startup_migrations(app_root: &Path, cfg: &mut AppConfig) {
 
     // 3. Auto-sync bundled Clink Lua scripts (starship.lua + deskforge_aliases.lua)
     let clink_src = app_root.join("rice").join("clink");
-    if clink_src.is_dir() {
-        if let Some(la) = std::env::var_os("LOCALAPPDATA") {
+    if clink_src.is_dir()
+        && let Some(la) = std::env::var_os("LOCALAPPDATA") {
             let clink_user = PathBuf::from(la).join("clink");
             if clink_user.is_dir() || app_root.join("clink").is_dir() {
                 let _ = sync_clink_lua_dir(&clink_src, &clink_user);
             }
         }
-    }
 
     // 4. Terminal & Unified Shell migrations (PowerShell 5.1/7 profiles, Starship/Fastfetch seed, conhost de-blueing)
     if cfg.sync.terminal {

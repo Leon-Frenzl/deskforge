@@ -135,6 +135,10 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
     color: var(--text);
     border-color: var(--border);
   }
+  .icon-btn:focus-visible, .btn:focus-visible, .pill:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   .topbar-right { display: flex; align-items: center; gap: 4px; }
 
   .body {
@@ -362,7 +366,10 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       </div>
 
       <div class="topbar-right">
-        <button class="icon-btn" title="Widgets-Ordner öffnen" onclick="call('openWidgetsFolder')">
+        <button class="icon-btn" title="Diagnose-Bundle exportieren (deskforge-diag.zip)" aria-label="Diagnose-Bundle exportieren" onclick="exportDiagnostics()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+        </button>
+        <button class="icon-btn" title="Widgets-Ordner öffnen" aria-label="Widgets-Ordner öffnen" onclick="call('openWidgetsFolder')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         </button>
         <button class="icon-btn" title="Schließen (Esc)" onclick="call('hideLauncher')">
@@ -1185,6 +1192,15 @@ async function checkUpdateOnce(manual = false) {
       b.textContent = '↻ Update';
     }
     if (manual) flashDesign('Update-Prüfung fehlgeschlagen (Netzwerk prüfen).');
+  }
+}
+
+async function exportDiagnostics() {
+  try {
+    const res = await call('exportDiagnostics');
+    flashDesign(`Diagnose-Bundle gespeichert: ${res.path}`);
+  } catch (e) {
+    flashDesign(`Diagnose-Export fehlgeschlagen: ${e.message || e}`);
   }
 }
 

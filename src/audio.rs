@@ -130,7 +130,7 @@ fn compute_bands(samples: &[f32; FFT_SIZE], sample_rate: u32) -> (f32, [f32; NUM
     let mut out = [0.0f32; NUM_BANDS];
     let norm = 2.0 / FFT_SIZE as f32;
 
-    for b in 0..NUM_BANDS {
+    for (b, slot) in out.iter_mut().enumerate() {
         let f0 = min_hz * ratio.powi(b as i32);
         let f1 = f0 * ratio;
         let i0 = ((f0 / bin_hz).floor() as usize).clamp(1, FFT_SIZE / 2 - 1);
@@ -146,7 +146,7 @@ fn compute_bands(samples: &[f32; FFT_SIZE], sample_rate: u32) -> (f32, [f32; NUM
         // Perceptual tilt + log compression for crisp visualizers
         let tilt = 1.0 + (b as f32 / NUM_BANDS as f32) * 1.6;
         let scaled = ((peak * tilt * 18.0).ln_1p() / 2.2).clamp(0.0, 1.0);
-        out[b] = scaled;
+        *slot = scaled;
     }
 
     (rms, out)
@@ -356,8 +356,8 @@ mod tests {
         let sr = 48_000u32;
         let freq = 440.0f32;
         let mut samples = [0.0f32; FFT_SIZE];
-        for i in 0..FFT_SIZE {
-            samples[i] = (2.0 * PI * freq * i as f32 / sr as f32).sin() * 0.6;
+        for (i, sample) in samples.iter_mut().enumerate() {
+            *sample = (2.0 * PI * freq * i as f32 / sr as f32).sin() * 0.6;
         }
         let (rms, bands) = compute_bands(&samples, sr);
         assert!(rms > 0.35);
