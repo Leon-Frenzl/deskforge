@@ -61,7 +61,7 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 #[cfg(windows)]
-const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-features=SitePerProcess,Translate,BackForwardCache,MediaRouter --disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-spell-checking --disable-notifications --no-pings --disk-cache-size=1 --media-cache-size=1 --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=32";
+const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=SitePerProcess,Translate,BackForwardCache,MediaRouter --disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-spell-checking --disable-notifications --no-pings --disk-cache-size=1 --media-cache-size=1 --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=32";
 
 #[cfg(windows)]
 fn set_webview_low_memory(wv: &WebView, low: bool) {
@@ -75,6 +75,13 @@ fn set_webview_low_memory(wv: &WebView, low: bool) {
 
 #[cfg(not(windows))]
 fn set_webview_low_memory(_wv: &WebView, _low: bool) {}
+
+/// Computes milliseconds until the next wall-clock minute boundary (+50ms),
+/// capped at 5s so sleep/hibernation or manual clock sync recovers quickly.
+fn next_clock_tick_delay_ms(now_ms: u128) -> u64 {
+    let rem_ms = 60_000u64.saturating_sub((now_ms % 60_000) as u64);
+    rem_ms.saturating_add(50).clamp(100, 5_000)
+}
 
 fn depth_mask_store() -> &'static DepthMaskStore {
     static STORE: OnceLock<DepthMaskStore> = OnceLock::new();
@@ -172,6 +179,7 @@ enum UserEvent {
     ToggleEditMode,
     DragEnded(isize),
     MonitorOcclusionChanged(HashMap<usize, bool>),
+    ClockMinuteTick,
     WallpaperChanged,
     MediaChanged(MediaSnapshot),
     Quit,
@@ -1883,6 +1891,31 @@ fn main() {
             let _ = proxy_wp.send_event(UserEvent::WallpaperChanged);
         });
     }
+    // Native wall-clock minute notifier: immune to WebView2 background throttling and
+    // automatically recovers within <=5s after Windows sleep/hibernation or clock sync.
+    {
+        let proxy_clock = proxy.clone();
+        std::thread::spawn(move || {
+            let now_ms = || {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            };
+            let mut last_minute = now_ms() / 60_000;
+            loop {
+                let wait_ms = next_clock_tick_delay_ms(now_ms());
+                std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+                let cur_minute = now_ms() / 60_000;
+                if cur_minute != last_minute {
+                    last_minute = cur_minute;
+                    if proxy_clock.send_event(UserEvent::ClockMinuteTick).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
 
     // Apply any matching local wallpaper profile before entering the event loop,
     // then spawn widgets on `StartCause::Init` so the event loop is active for every startup IPC.
@@ -2229,6 +2262,13 @@ fn main() {
                         })
                     });
                 audio_service.set_paused(!has_visible_audio_widget);
+            }
+            Event::UserEvent(UserEvent::ClockMinuteTick) => {
+                for w in active_widgets.values() {
+                    let _ = w
+                        .webview
+                        .evaluate_script("window.dispatchEvent(new CustomEvent('kagami:clock-tick'));");
+                }
             }
             Event::UserEvent(UserEvent::WallpaperChanged) => {
                 // If auto-profiles are enabled and a local profile exists for the new wallpaper,
@@ -4604,7 +4644,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{edit_mode_apply_js, normalize_widget_scale};
+    use super::{edit_mode_apply_js, next_clock_tick_delay_ms, normalize_widget_scale};
+
+    #[test]
+    fn clock_tick_delay_targets_next_minute_and_caps_for_sleep_recovery() {
+        // 58.200s into a minute -> 1850ms until :00 + 50ms
+        assert_eq!(next_clock_tick_delay_ms(58_200), 1_850);
+        // 10.000s into a minute -> capped at 5000ms so sleep/resume heals quickly
+        assert_eq!(next_clock_tick_delay_ms(10_000), 5_000);
+        // Exactly at minute boundary -> 5000ms cap (next minute is 60_050ms away)
+        assert_eq!(next_clock_tick_delay_ms(120_000), 5_000);
+        // 59.990s -> clamped to at least 100ms
+        assert_eq!(next_clock_tick_delay_ms(59_990), 100);
+    }
 
     #[test]
     fn normalize_widget_scale_clamps_and_rounds() {
