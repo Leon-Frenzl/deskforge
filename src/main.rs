@@ -3635,6 +3635,53 @@ fn main() {
                             });
                         });
                     }
+                    "fetchWidgetCatalog" => {
+                        let root = widgets_root.clone();
+                        let proxy_bg = proxy.clone();
+                        let req_id = req.id;
+                        std::thread::spawn(move || {
+                            let (ok, payload) = match widget_sdk::fetch_widget_catalog(&root) {
+                                Ok(reg) => {
+                                    (true, serde_json::to_value(reg).unwrap_or(Value::Null))
+                                }
+                                Err(e) => (false, json!(e)),
+                            };
+                            let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
+                    "installCatalogWidget" => {
+                        let root = widgets_root.clone();
+                        let proxy_bg = proxy.clone();
+                        let req_id = req.id;
+                        let id = req.params["id"].as_str().unwrap_or("").to_string();
+                        let url = req.params["download_url"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string();
+                        let sha = req.params["sha256"].as_str().unwrap_or("").to_string();
+                        std::thread::spawn(move || {
+                            let (ok, payload) =
+                                match widget_sdk::install_catalog_widget(&root, &id, &url, &sha) {
+                                    Ok(manifest) => {
+                                        let _ = proxy_bg.send_event(UserEvent::SyncWidgets);
+                                        (
+                                            true,
+                                            serde_json::to_value(manifest).unwrap_or(Value::Null),
+                                        )
+                                    }
+                                    Err(e) => (false, json!(e)),
+                                };
+                            let _ = proxy_bg.send_event(UserEvent::LauncherReply {
+                                req_id,
+                                ok,
+                                payload,
+                            });
+                        });
+                    }
                     "checkUpdate" => {
                         let proxy_bg = proxy.clone();
                         let req_id = req.id;

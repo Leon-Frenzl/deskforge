@@ -29,7 +29,7 @@ DeskForge turns a standard Windows desktop into a fast, cohesive Linux-style ric
 - **Spotlight HUD & Quake Terminal:** Instant app launcher, power controls, taskbar toggle (`Alt+Space`), and slide-down Quake terminal (`Alt+\``) with frosted acrylic glass.
 - **Wallpaper-Driven Live Theme Sync:** Extracts dominant and focal-pop accent colors from your wallpaper and synchronizes them across all widgets, Windows Terminal, Starship, Fastfetch, Yazi, Chrome/Edge/Brave, Discord (Vencord/Vesktop), and Spotify (Spicetify).
 - **Per-Wallpaper Profiles & `.dfrice` Bundles:** Automatically remembers widget layouts per wallpaper and exports/imports complete setups as portable `.dfrice` archives.
-- **Standardized Widget SDK:** Build, scale, and share custom `.dfwidget` packages using clean HTML/CSS/JS and automatic theme tokens (`/sdk/base.css`). See [WIDGET_SDK.md](WIDGET_SDK.md).
+- **Standardized Widget SDK & Live Catalog:** Browse and install SHA256-verified community and official widgets with 1 click inside DeskForge Studio (`Ctrl+Alt+W → Entdecken`) from [Leon-Frenzl/deskforge-widgets](https://github.com/Leon-Frenzl/deskforge-widgets), or build custom `.dfwidget` packages using [WIDGET_SDK.md](WIDGET_SDK.md).
 - **Low Resource Overhead:** Native Rust host, shared WebView2 environment, single-pass telemetry, and automatic pause during fullscreen apps or screen lock.
 - **Diagnostics & 1-Click Auto-Update:** Built-in GitHub release checker, rotating structured `logfmt` logs, and 1-click privacy-safe `deskforge-diag.zip` export in DeskForge Studio.
 

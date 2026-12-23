@@ -339,6 +339,76 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
     accent-color: var(--accent);
     cursor: pointer;
   }
+
+  /* Widget Catalog */
+  .catalog-toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .catalog-search {
+    flex: 1;
+    min-width: 180px;
+    background: rgba(0,0,0,0.38);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-family: inherit;
+    outline: none;
+  }
+  .catalog-search:focus { border-color: var(--accent); }
+  .catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .cat-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .cat-name { font-weight: 600; font-size: 13px; color: var(--text); }
+  .cat-tag {
+    font-size: 10px;
+    color: var(--accent-2);
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .cat-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.4; }
+  .cat-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .cat-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cat-badge {
+    font-size: 10px;
+    color: var(--text-3);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-family: ui-monospace, Consolas, monospace;
+  }
 </style>
 </head>
 <body>
@@ -363,6 +433,7 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       <div class="nav-pills">
         <button class="pill active" data-tab="design">Design</button>
         <button class="pill" data-tab="widgets">Widgets</button>
+        <button class="pill" data-tab="catalog">Entdecken</button>
       </div>
 
       <div class="topbar-right">
@@ -569,6 +640,25 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
         <div id="widgetStatus" class="banner ok" style="margin-top:0;margin-bottom:10px;"></div>
         <div id="widgetList" class="widget-list"></div>
       </div>
+
+      <!-- CATALOG VIEW -->
+      <div id="view-catalog" class="view">
+        <div class="section-head">
+          <span class="hint">Offizielle DeskForge Widget-Library — SHA256-geprüfter 1-Klick-Install (<code>permissions.shell = []</code>)</span>
+          <button class="btn sm" onclick="loadCatalog(true)">Aktualisieren</button>
+        </div>
+        <div class="catalog-toolbar">
+          <input id="catalogSearch" class="catalog-search" type="search" placeholder="Widgets durchsuchen (Name, Tag, Kategorie)…" oninput="renderCatalog()" />
+          <div class="seg" id="catalogCatSeg">
+            <button class="active" data-cat="all" onclick="pickCatalogCat('all')">Alle</button>
+            <button data-cat="productivity" onclick="pickCatalogCat('productivity')">Produktivität</button>
+            <button data-cat="ricing" onclick="pickCatalogCat('ricing')">Ricing</button>
+            <button data-cat="dev" onclick="pickCatalogCat('dev')">Dev &amp; Daten</button>
+          </div>
+        </div>
+        <div id="catalogStatus" class="banner ok" style="margin-top:0;margin-bottom:10px;"></div>
+        <div id="catalogGrid" class="catalog-grid"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -607,6 +697,7 @@ document.querySelectorAll('.pill').forEach(btn => {
     document.getElementById('view-' + btn.dataset.tab).classList.add('active');
     if (btn.dataset.tab === 'widgets') refreshWidgets();
     if (btn.dataset.tab === 'design') loadDesign();
+    if (btn.dataset.tab === 'catalog') loadCatalog(false);
   });
 });
 
@@ -1201,6 +1292,115 @@ async function exportDiagnostics() {
     flashDesign(`Diagnose-Bundle gespeichert: ${res.path}`);
   } catch (e) {
     flashDesign(`Diagnose-Export fehlgeschlagen: ${e.message || e}`);
+  }
+}
+
+let catalogWidgets = [];
+let catalogLoaded = false;
+let catalogCategory = 'all';
+
+function flashCatalog(msg, isErr = false) {
+  const el = document.getElementById('catalogStatus');
+  if (!el) return;
+  el.textContent = msg;
+  el.className = 'banner show ' + (isErr ? 'err' : 'ok');
+  clearTimeout(window.__catalogStatusTimer);
+  window.__catalogStatusTimer = setTimeout(() => { el.className = 'banner ok'; }, 4000);
+}
+
+function pickCatalogCat(cat) {
+  catalogCategory = cat;
+  document.querySelectorAll('#catalogCatSeg button').forEach(b => b.classList.toggle('active', b.dataset.cat === cat));
+  renderCatalog();
+}
+
+async function loadCatalog(force = false) {
+  if (catalogLoaded && !force) {
+    renderCatalog();
+    return;
+  }
+  const grid = document.getElementById('catalogGrid');
+  if (grid) grid.innerHTML = '<div class="hint" style="grid-column:1/-1;padding:12px 2px;">Lade Widget-Katalog von GitHub…</div>';
+  try {
+    const reg = await call('fetchWidgetCatalog');
+    catalogWidgets = Array.isArray(reg && reg.widgets) ? reg.widgets : [];
+    catalogLoaded = true;
+    renderCatalog();
+  } catch (e) {
+    if (grid) grid.innerHTML = '';
+    flashCatalog(`Katalog konnte nicht geladen werden: ${e.message || e}`, true);
+  }
+}
+
+function renderCatalog() {
+  const grid = document.getElementById('catalogGrid');
+  if (!grid) return;
+  const q = (document.getElementById('catalogSearch')?.value || '').trim().toLowerCase();
+  const list = catalogWidgets.filter(w => {
+    if (catalogCategory !== 'all' && w.category !== catalogCategory) return false;
+    if (!q) return true;
+    const hay = `${w.name} ${w.id} ${w.description} ${(w.tags || []).join(' ')}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (!list.length) {
+    grid.innerHTML = '<div class="hint" style="grid-column:1/-1;padding:12px 2px;">Keine passenden Widgets gefunden.</div>';
+    return;
+  }
+
+  grid.innerHTML = list.map(w => {
+    const perms = [];
+    if (w.permissions && w.permissions.system_stats) perms.push('Stats');
+    if (w.permissions && w.permissions.http) perms.push('HTTP');
+    if (w.permissions && w.permissions.storage) perms.push('Storage');
+    if (!perms.length) perms.push('Offline');
+    perms.push(`${w.width || 320}×${w.height || 160}`);
+    const badgesHtml = perms.map(p => `<span class="cat-badge">${escapeHtml(p)}</span>`).join('');
+    const btnLabel = w.installed ? 'Installiert ✓' : 'Installieren';
+    const btnStyle = w.installed
+      ? 'color:var(--green);border-color:rgba(52,211,153,0.35);'
+      : 'background:var(--accent);color:#fff;border-color:transparent;font-weight:600;';
+    return `
+      <div class="cat-card">
+        <div>
+          <div class="cat-top">
+            <span class="cat-name">${escapeHtml(w.name)}</span>
+            <span class="cat-tag">${escapeHtml(w.category_label || w.category)}</span>
+          </div>
+          <div class="cat-desc" style="margin-top:5px;">${escapeHtml(w.description)}</div>
+        </div>
+        <div class="cat-foot">
+          <div class="cat-badges">${badgesHtml}</div>
+          <button class="btn sm" id="catBtn-${escapeHtml(w.id)}" style="${btnStyle}" onclick='installFromCatalog(${JSON.stringify(w.id)})'>${btnLabel}</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function installFromCatalog(id) {
+  const item = catalogWidgets.find(w => w.id === id);
+  if (!item) return;
+  const btn = document.getElementById('catBtn-' + id);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Prüft SHA256…';
+  }
+  try {
+    const m = await call('installCatalogWidget', {
+      id: item.id,
+      download_url: item.download_url,
+      sha256: item.sha256,
+    });
+    item.installed = true;
+    renderCatalog();
+    await refreshWidgets();
+    flashCatalog(`Widget „${m.name}“ (${m.id}) SHA256-geprüft installiert & live gestartet.`);
+  } catch (e) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = item.installed ? 'Installiert ✓' : 'Installieren';
+    }
+    flashCatalog(`Installation fehlgeschlagen: ${e.message || e}`, true);
   }
 }
 

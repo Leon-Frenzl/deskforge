@@ -1055,6 +1055,186 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     parse_semver(remote) > parse_semver(current)
 }
 
+/// Official DeskForge Widget Library registry URL.
+pub const CATALOG_REGISTRY_URL: &str =
+    "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/registry.json";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+pub struct CatalogPermissions {
+    #[serde(default)]
+    pub system_stats: bool,
+    #[serde(default)]
+    pub http: bool,
+    #[serde(default)]
+    pub storage: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CatalogWidget {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    #[serde(default)]
+    pub category_label: String,
+    pub description: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default = "default_catalog_width")]
+    pub width: u32,
+    #[serde(default = "default_catalog_height")]
+    pub height: u32,
+    #[serde(default)]
+    pub permissions: CatalogPermissions,
+    pub download_url: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub installed: bool,
+}
+
+fn default_catalog_width() -> u32 {
+    340
+}
+
+fn default_catalog_height() -> u32 {
+    180
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CatalogRegistry {
+    #[serde(default)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub repository: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub widgets: Vec<CatalogWidget>,
+}
+
+/// Validates that a catalog widget download URL points strictly to the official
+/// `Leon-Frenzl/deskforge-widgets` repository over HTTPS without traversal segments.
+pub fn is_allowed_catalog_download_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('@')
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    let allowed_prefix = trimmed
+        .starts_with("https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/")
+        || trimmed.starts_with("https://github.com/Leon-Frenzl/deskforge-widgets/");
+    allowed_prefix && trimmed.ends_with(".dfwidget")
+}
+
+/// Fetches the official widget library registry from GitHub and flags widgets
+/// that are already present in `widgets_root`.
+pub fn fetch_widget_catalog(widgets_root: &Path) -> Result<CatalogRegistry, String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent(format!("DeskForge/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+
+    let resp = client
+        .get(CATALOG_REGISTRY_URL)
+        .send()
+        .map_err(|e| format!("Katalog nicht erreichbar: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Katalog-HTTP-Fehler {}", resp.status()));
+    }
+    let body = resp
+        .text()
+        .map_err(|e| format!("Katalog-Antwort ungültig: {e}"))?;
+    let mut reg: CatalogRegistry =
+        serde_json::from_str(&body).map_err(|e| format!("Katalog-JSON ungültig: {e}"))?;
+
+    reg.widgets.retain(|w| {
+        is_valid_widget_id(&w.id)
+            && is_allowed_catalog_download_url(&w.download_url)
+            && w.sha256.len() == 64
+            && w.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+    });
+    for w in &mut reg.widgets {
+        w.installed = widgets_root.join(&w.id).join("widget.toml").is_file();
+    }
+    Ok(reg)
+}
+
+/// Downloads a catalog `.dfwidget` archive, verifies its SHA256 digest before extraction,
+/// and installs it through the hardened pure-Rust `import_widget_package` seam.
+pub fn install_catalog_widget(
+    widgets_root: &Path,
+    id: &str,
+    download_url: &str,
+    expected_sha256: &str,
+) -> Result<WidgetManifest, String> {
+    const MAX_CATALOG_BYTES: usize = 10 * 1024 * 1024;
+
+    if !is_valid_widget_id(id) {
+        return Err("Ungültige Widget-ID".into());
+    }
+    if !is_allowed_catalog_download_url(download_url) {
+        return Err("Download-URL liegt außerhalb des offiziellen Katalogs".into());
+    }
+    let expected = expected_sha256.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Ungültige SHA256-Prüfsumme im Katalog".into());
+    }
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent(format!("DeskForge/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+
+    let resp = client
+        .get(download_url)
+        .send()
+        .map_err(|e| format!("Widget-Download fehlgeschlagen: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download-HTTP-Fehler {}", resp.status()));
+    }
+    if let Some(len) = resp.content_length()
+        && len as usize > MAX_CATALOG_BYTES
+    {
+        return Err("Widget-Paket überschreitet das 10-MB-Limit".into());
+    }
+    let bytes = resp
+        .bytes()
+        .map_err(|e| format!("Download-Stream fehlgeschlagen: {e}"))?;
+    if bytes.len() > MAX_CATALOG_BYTES {
+        return Err("Widget-Paket überschreitet das 10-MB-Limit".into());
+    }
+
+    let actual = sha256_hex(&bytes);
+    if actual != expected {
+        return Err(format!(
+            "SHA256-Prüfsumme stimmt nicht überein (erwartet {}…, erhalten {}…)",
+            &expected[..12],
+            &actual[..12]
+        ));
+    }
+
+    let tmp_pkg = std::env::temp_dir().join(format!(
+        "deskforge-catalog-{}-{}.dfwidget",
+        id,
+        std::process::id()
+    ));
+    fs::write(&tmp_pkg, &bytes).map_err(|e| format!("Temp-Datei fehlgeschlagen: {e}"))?;
+    let res = import_widget_package(widgets_root, &tmp_pkg);
+    let _ = fs::remove_file(&tmp_pkg);
+    res
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1324,5 +1504,24 @@ shell = ["cmd", "powershell"]
         assert!(!widgets_root.join("untrusted-demo/dropper.ps1").exists());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn catalog_url_allowlist_blocks_untrusted_hosts_and_traversal() {
+        assert!(is_allowed_catalog_download_url(
+            "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/dist/quick-notes.dfwidget"
+        ));
+        assert!(!is_allowed_catalog_download_url(
+            "http://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/dist/quick-notes.dfwidget"
+        ));
+        assert!(!is_allowed_catalog_download_url(
+            "https://evil.example.com/quick-notes.dfwidget"
+        ));
+        assert!(!is_allowed_catalog_download_url(
+            "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/../other/x.dfwidget"
+        ));
+        assert!(!is_allowed_catalog_download_url(
+            "https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/main/dist/x.exe"
+        ));
     }
 }
