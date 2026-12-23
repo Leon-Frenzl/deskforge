@@ -1097,6 +1097,10 @@ pub struct CatalogWidget {
     pub size_bytes: u64,
     #[serde(default)]
     pub installed: bool,
+    #[serde(default)]
+    pub installed_version: Option<String>,
+    #[serde(default)]
+    pub update_available: bool,
 }
 
 fn default_catalog_width() -> u32 {
@@ -1182,7 +1186,21 @@ pub fn fetch_widget_catalog(widgets_root: &Path) -> Result<CatalogRegistry, Stri
             && w.sha256.bytes().all(|b| b.is_ascii_hexdigit())
     });
     for w in &mut reg.widgets {
-        w.installed = widgets_root.join(&w.id).join("widget.toml").is_file();
+        let wdir = widgets_root.join(&w.id);
+        let is_installed = wdir.join("widget.toml").is_file();
+        w.installed = is_installed;
+        if is_installed {
+            let inst_ver = fs::read_to_string(wdir.join(".catalog-version"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "1.0.0".to_string());
+            w.update_available = !w.version.trim().is_empty() && is_newer_semver(&w.version, &inst_ver);
+            w.installed_version = Some(inst_ver);
+        } else {
+            w.installed_version = None;
+            w.update_available = false;
+        }
         if !is_allowed_catalog_preview_url(&w.preview_url) {
             w.preview_url.clear();
         }
@@ -1191,12 +1209,14 @@ pub fn fetch_widget_catalog(widgets_root: &Path) -> Result<CatalogRegistry, Stri
 }
 
 /// Downloads a catalog `.kgwidget` archive, verifies its SHA256 digest before extraction,
-/// and installs it through the hardened pure-Rust `import_widget_package` seam.
+/// installs or updates it through the hardened pure-Rust `import_widget_package` seam,
+/// preserves the user's existing position/scale on update, and records `.catalog-version`.
 pub fn install_catalog_widget(
     widgets_root: &Path,
     id: &str,
     download_url: &str,
     expected_sha256: &str,
+    catalog_version: Option<&str>,
 ) -> Result<WidgetManifest, String> {
     const MAX_CATALOG_BYTES: usize = 10 * 1024 * 1024;
 
@@ -1245,15 +1265,52 @@ pub fn install_catalog_widget(
         ));
     }
 
+    // Preserve user position/scale/monitor if updating an already-installed widget
+    let existing = load_widget_manifest(&widgets_root.join(id)).ok();
+
     let tmp_pkg = std::env::temp_dir().join(format!(
         "kagami-catalog-{}-{}.kgwidget",
         id,
         std::process::id()
     ));
     fs::write(&tmp_pkg, &bytes).map_err(|e| format!("Temp-Datei fehlgeschlagen: {e}"))?;
-    let res = import_widget_package(widgets_root, &tmp_pkg);
+    let mut res = import_widget_package(widgets_root, &tmp_pkg);
     let _ = fs::remove_file(&tmp_pkg);
+
+    if let Ok(ref mut manifest) = res {
+        let target_dir = widgets_root.join(&manifest.id);
+        if let Some(prev) = existing {
+            manifest.x = prev.x;
+            manifest.y = prev.y;
+            manifest.scale = prev.scale;
+            manifest.locked = prev.locked;
+            manifest.monitor = prev.monitor;
+            let _ = save_widget_manifest(&target_dir, manifest);
+        }
+        if let Some(ver) = catalog_version.map(str::trim).filter(|v| !v.is_empty()) {
+            let _ = fs::write(target_dir.join(".catalog-version"), ver);
+        }
+    }
     res
+}
+
+/// Safely uninstalls a widget directory from `widgets_root` after strict ID and path validation.
+pub fn uninstall_widget(widgets_root: &Path, id: &str) -> Result<(), String> {
+    // [SECURITY-HYPOTHESIS] CWE-22: Untrusted widget ID from Studio IPC could traverse outside widgets_root.
+    if !is_valid_widget_id(id) {
+        return Err("Ungültige Widget-ID".into());
+    }
+    let target = widgets_root.join(id);
+    if !target.is_dir() {
+        return Err("Widget ist nicht installiert".into());
+    }
+    let canon_root = fs::canonicalize(widgets_root).map_err(|e| e.to_string())?;
+    let canon_target = fs::canonicalize(&target).map_err(|e| e.to_string())?;
+    if canon_target == canon_root || !canon_target.starts_with(&canon_root) {
+        return Err("Ungültiger Widget-Pfad außerhalb von widgets/".into());
+    }
+    // [SECURITY-VERIFIED] ID is strictly [a-z0-9_-]{1,48} and canonicalized path is strictly inside widgets_root.
+    fs::remove_dir_all(&canon_target).map_err(|e| format!("Widget konnte nicht entfernt werden: {e}"))
 }
 
 #[cfg(test)]
@@ -1544,5 +1601,22 @@ shell = ["cmd", "powershell"]
         assert!(!is_allowed_catalog_download_url(
             "https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/main/dist/x.exe"
         ));
+    }
+
+    #[test]
+    fn uninstall_widget_removes_valid_dir_and_blocks_traversal() {
+        let tmp = std::env::temp_dir().join(format!("kg-uninstall-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let widgets_root = tmp.join("widgets");
+        let wdir = widgets_root.join("demo-widget");
+        fs::create_dir_all(&wdir).unwrap();
+        fs::write(wdir.join("index.html"), b"<html></html>").unwrap();
+
+        assert!(uninstall_widget(&widgets_root, "../escape").is_err());
+        assert!(uninstall_widget(&widgets_root, "missing-id").is_err());
+        uninstall_widget(&widgets_root, "demo-widget").expect("valid widget uninstall");
+        assert!(!wdir.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

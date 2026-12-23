@@ -38,6 +38,32 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
+      - name: Sign kagami.exe (Authenticode, optional)
+        shell: pwsh
+        env:
+          CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
+          CODESIGN_PASSWORD: ${{ secrets.CODESIGN_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CODESIGN_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:CODESIGN_PASSWORD)) {
+            Write-Host "Skipping Authenticode signing: CODESIGN_PFX_BASE64 / CODESIGN_PASSWORD secrets not configured."
+            exit 0
+          }
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) {
+            Write-Error "signtool.exe not found in Windows SDK."
+            exit 1
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "kagami-codesign.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CODESIGN_PFX_BASE64.Trim()))
+            & $signtool.FullName sign /f $pfxPath /p $env:CODESIGN_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "target\release\kagami.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $signtool.FullName verify /pa "target\release\kagami.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            if (Test-Path $pfxPath) { Remove-Item -Force $pfxPath -ErrorAction SilentlyContinue }
+          }
+
       - name: Package release archive & SHA256SUMS
         shell: pwsh
         run: |

@@ -659,16 +659,17 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
       <!-- CATALOG VIEW -->
       <div id="view-catalog" class="view">
         <div class="section-head">
-          <span class="hint">Offizielle Kagami Widget-Library — SHA256-geprüfter 1-Klick-Install (<code>permissions.shell = []</code>)</span>
+          <span class="hint" id="catalogSummary">Offizielle Kagami Widget-Library — SHA256-geprüfter 1-Klick-Paketmanager (<code>permissions.shell = []</code>)</span>
           <button class="btn sm" onclick="loadCatalog(true)">Aktualisieren</button>
         </div>
         <div class="catalog-toolbar">
           <input id="catalogSearch" class="catalog-search" type="search" placeholder="Widgets durchsuchen (Name, Tag, Kategorie)…" oninput="renderCatalog()" />
           <div class="seg" id="catalogCatSeg">
             <button class="active" data-cat="all" onclick="pickCatalogCat('all')">Alle</button>
+            <button data-cat="starter" onclick="pickCatalogCat('starter')">Starter</button>
             <button data-cat="productivity" onclick="pickCatalogCat('productivity')">Produktivität</button>
             <button data-cat="ricing" onclick="pickCatalogCat('ricing')">Ricing</button>
-            <button data-cat="dev" onclick="pickCatalogCat('dev')">Dev &amp; Daten</button>
+            <button data-cat="dev" onclick="pickCatalogCat('dev')">Dev</button>
           </div>
         </div>
         <div id="catalogStatus" class="banner ok" style="margin-top:0;margin-bottom:10px;"></div>
@@ -1350,11 +1351,20 @@ async function loadCatalog(force = false) {
 function renderCatalog() {
   const grid = document.getElementById('catalogGrid');
   if (!grid) return;
+  const installedCount = catalogWidgets.filter(w => w.installed).length;
+  const updateCount = catalogWidgets.filter(w => w.update_available).length;
+  const sumEl = document.getElementById('catalogSummary');
+  if (sumEl && catalogWidgets.length) {
+    sumEl.textContent = `${catalogWidgets.length} Widgets · ${installedCount} installiert` + (updateCount > 0 ? ` · ${updateCount} Update${updateCount === 1 ? '' : 's'} verfügbar` : ' · SHA256-verifiziert');
+  }
+
   const q = (document.getElementById('catalogSearch')?.value || '').trim().toLowerCase();
   const list = catalogWidgets.filter(w => {
-    if (catalogCategory !== 'all' && w.category !== catalogCategory) return false;
+    const tags = Array.isArray(w.tags) ? w.tags : [];
+    if (catalogCategory === 'starter' && !tags.includes('starter')) return false;
+    if (catalogCategory !== 'all' && catalogCategory !== 'starter' && w.category !== catalogCategory) return false;
     if (!q) return true;
-    const hay = `${w.name} ${w.id} ${w.description} ${(w.tags || []).join(' ')}`.toLowerCase();
+    const hay = `${w.name} ${w.id} ${w.description} ${tags.join(' ')}`.toLowerCase();
     return hay.includes(q);
   });
 
@@ -1369,12 +1379,24 @@ function renderCatalog() {
     if (w.permissions && w.permissions.http) perms.push('HTTP');
     if (w.permissions && w.permissions.storage) perms.push('Storage');
     if (!perms.length) perms.push('Offline');
-    perms.push(`${w.width || 320}×${w.height || 160}`);
+    perms.push(`v${w.version || '1.0.0'}`);
     const badgesHtml = perms.map(p => `<span class="cat-badge">${escapeHtml(p)}</span>`).join('');
-    const btnLabel = w.installed ? 'Installiert ✓' : 'Installieren';
-    const btnStyle = w.installed
-      ? 'color:var(--green);border-color:rgba(52,211,153,0.35);'
-      : 'background:var(--accent);color:#fff;border-color:transparent;font-weight:600;';
+    let actionHtml = '';
+    if (w.installed && w.update_available) {
+      actionHtml = `
+        <div style="display:flex;gap:5px;flex-shrink:0;">
+          <button class="btn sm" id="catBtn-${escapeHtml(w.id)}" style="background:var(--green);color:#0a0f12;border-color:transparent;font-weight:700;" onclick='installFromCatalog(${JSON.stringify(w.id)})'>⬆ v${escapeHtml(w.version)}</button>
+          <button class="btn sm" title="Widget deinstallieren" style="color:#f87171;border-color:rgba(248,113,113,0.32);" onclick='uninstallFromCatalog(${JSON.stringify(w.id)})'>Entfernen</button>
+        </div>`;
+    } else if (w.installed) {
+      actionHtml = `
+        <div style="display:flex;gap:5px;flex-shrink:0;">
+          <button class="btn sm" id="catBtn-${escapeHtml(w.id)}" style="color:var(--green);border-color:rgba(52,211,153,0.35);" onclick='installFromCatalog(${JSON.stringify(w.id)})' title="Erneut laden / reparieren">Installiert ✓</button>
+          <button class="btn sm" title="Widget deinstallieren" style="color:#f87171;border-color:rgba(248,113,113,0.32);" onclick='uninstallFromCatalog(${JSON.stringify(w.id)})'>Entfernen</button>
+        </div>`;
+    } else {
+      actionHtml = `<button class="btn sm" id="catBtn-${escapeHtml(w.id)}" style="background:var(--accent);color:#fff;border-color:transparent;font-weight:600;flex-shrink:0;" onclick='installFromCatalog(${JSON.stringify(w.id)})'>Installieren</button>`;
+    }
     const previewHtml = (w.preview_url && w.preview_url.startsWith('https://raw.githubusercontent.com/Leon-Frenzl/kagami-widgets/'))
       ? `<img class="cat-preview" src="${escapeHtml(w.preview_url)}" alt="${escapeHtml(w.name)}" loading="lazy" />`
       : '';
@@ -1391,7 +1413,7 @@ function renderCatalog() {
           </div>
           <div class="cat-foot">
             <div class="cat-badges">${badgesHtml}</div>
-            <button class="btn sm" id="catBtn-${escapeHtml(w.id)}" style="${btnStyle}" onclick='installFromCatalog(${JSON.stringify(w.id)})'>${btnLabel}</button>
+            ${actionHtml}
           </div>
         </div>
       </div>`;
@@ -1411,17 +1433,36 @@ async function installFromCatalog(id) {
       id: item.id,
       download_url: item.download_url,
       sha256: item.sha256,
+      version: item.version || '1.0.0',
     });
     item.installed = true;
+    item.installed_version = item.version || '1.0.0';
+    item.update_available = false;
     renderCatalog();
     await refreshWidgets();
-    flashCatalog(`Widget „${m.name}“ (${m.id}) SHA256-geprüft installiert & live gestartet.`);
+    flashCatalog(`Widget „${m.name}“ (${m.id} v${item.installed_version}) SHA256-geprüft installiert & live gestartet.`);
   } catch (e) {
     if (btn) {
       btn.disabled = false;
       btn.textContent = item.installed ? 'Installiert ✓' : 'Installieren';
     }
     flashCatalog(`Installation fehlgeschlagen: ${e.message || e}`, true);
+  }
+}
+
+async function uninstallFromCatalog(id) {
+  const item = catalogWidgets.find(w => w.id === id);
+  if (!item) return;
+  try {
+    await call('uninstallCatalogWidget', { id });
+    item.installed = false;
+    item.installed_version = null;
+    item.update_available = false;
+    renderCatalog();
+    await refreshWidgets();
+    flashCatalog(`Widget „${item.name}“ (${id}) sauber deinstalliert.`);
+  } catch (e) {
+    flashCatalog(`Deinstallation fehlgeschlagen: ${e.message || e}`, true);
   }
 }
 

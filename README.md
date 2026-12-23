@@ -12,6 +12,8 @@ Kagami turns a standard Windows desktop into a fast, cohesive Linux-style ricing
 
 ## Showcase
 
+![Kagami Live Wallpaper Theme Sync, Spotlight HUD & 60-Widget Catalog](docs/screenshots/kagami-showcase.gif)
+
 | Depth Clock (Subject Cutout) | Frameless Desktop Widgets |
 | :---: | :---: |
 | ![Kagami Depth Clock](docs/screenshots/depth-clock.jpg) | ![Kagami Desktop Widgets](docs/screenshots/desktop-widgets.jpg) |
@@ -20,16 +22,19 @@ Kagami turns a standard Windows desktop into a fast, cohesive Linux-style ricing
 | :---: |
 | ![Kagami Spotlight HUD](docs/screenshots/spotlight-hud.jpg) |
 
+> **Explore all 60 official widgets live:** [leon-frenzl.github.io/kagami-widgets](https://leon-frenzl.github.io/kagami-widgets/)
+
 ---
 
 ## Core Features
 
 - **Frameless Desktop Widgets:** Transparent WebView2 widgets pinned behind normal windows on the Windows desktop (`Progman`/`WorkerW`) with multi-monitor support, per-widget scaling, and snap-to-grid positioning.
 - **Depth Clock (Local ONNX Cutout):** Places typography behind your wallpaper foreground subject using local U²-Net/ONNX inference with cached alpha masks. No cloud uploads.
-- **Spotlight HUD & Quake Terminal:** Instant app launcher, power controls, taskbar toggle (`Alt+Space`), and slide-down Quake terminal (`Alt+\``) with frosted acrylic glass.
-- **Wallpaper-Driven Live Theme Sync:** Extracts dominant and focal-pop accent colors from your wallpaper and synchronizes them across all widgets, Windows Terminal, Starship, Fastfetch, Yazi, Chrome/Edge/Brave, Discord (Vencord/Vesktop), and Spotify (Spicetify).
-- **Per-Wallpaper Profiles & `.kgrice` Bundles:** Automatically remembers widget layouts per wallpaper and exports/imports complete setups as portable `.kgrice` archives.
-- **Standardized Widget SDK & Live Catalog:** Browse and install SHA256-verified community and official widgets with 1 click inside Kagami Studio (`Ctrl+Alt+W → Entdecken`) from [Leon-Frenzl/kagami-widgets](https://github.com/Leon-Frenzl/kagami-widgets), or build custom `.kgwidget` packages using [WIDGET_SDK.md](WIDGET_SDK.md).
+- **Spotlight HUD, Volume OSD & Quake Terminal:** Instant app launcher, power controls, taskbar toggle (`Alt+Space`), wallpaper-synced Volume OSD, and slide-down Quake terminal (`Alt+\``) with frosted acrylic glass.
+- **Wallpaper-Driven Live Theme Sync:** Extracts dominant and focal-pop accent colors from your wallpaper and synchronizes them across all widgets, Volume OSD, Windows Terminal, Starship, Fastfetch, Yazi, Chrome/Edge/Brave, Discord (Vencord/Vesktop), and Spotify (Spicetify).
+- **Per-Wallpaper Profiles & `.kagami-rice` Bundles:** Automatically remembers widget layouts per wallpaper and exports/imports complete setups as portable `.kagami-rice` archives.
+- **60-Widget Package Manager & Live Gallery:** Browse, install, update (`⬆ vX.Y.Z`), and uninstall SHA256-verified widgets with 1 click inside Kagami Studio (`Ctrl+Alt+W → Entdecken`) or online at [leon-frenzl.github.io/kagami-widgets](https://leon-frenzl.github.io/kagami-widgets/). Build custom `.kgwidget` packages using [WIDGET_SDK.md](WIDGET_SDK.md).
+- **Steam Workshop Readiness:** Pure-Rust, GPLv3-clean Steam Workshop directory seam (`src/steam.rs`) that safely imports `.kgwidget` and `.kagami-rice` items through Kagami's hardened sandboxed extractor.
 - **Low Resource Overhead:** Native Rust host, shared WebView2 environment, single-pass telemetry, and automatic pause during fullscreen apps or screen lock.
 - **Diagnostics & 1-Click Auto-Update:** Built-in GitHub release checker, rotating structured `logfmt` logs, and 1-click privacy-safe `kagami-diag.zip` export in Kagami Studio.
 
@@ -39,10 +44,10 @@ Kagami turns a standard Windows desktop into a fast, cohesive Linux-style ricing
 
 ### Recommended: GitHub Release Zip
 
-1. Download `kagami-v1.0.0-windows-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/Leon-Frenzl/kagami/releases/latest).
+1. Download `kagami-v1.3.0-windows-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/Leon-Frenzl/kagami/releases/latest).
 2. Verify the archive hash in PowerShell:
    ```powershell
-   Get-FileHash .\kagami-v1.0.0-windows-x64.zip -Algorithm SHA256
+   Get-FileHash .\kagami-v1.3.0-windows-x64.zip -Algorithm SHA256
    ```
    Compare the output with `SHA256SUMS.txt`.
 3. Extract the archive and run the interactive installer:
@@ -110,7 +115,10 @@ cargo build --release --locked
 
 ## Documentation
 
+- [Live 60-Widget Gallery](https://leon-frenzl.github.io/kagami-widgets/) — Interactive browser catalog with previews and `.kgwidget` downloads
 - [Widget SDK Guide](WIDGET_SDK.md) — Create and package custom `.kgwidget` widgets
+- [Stage 2 Steam & Code-Signing Guide](docs/STEAM_LAUNCH.md) — Steam Workshop seam, depot template, and Authenticode setup
+- [Public Launch Kit](docs/LAUNCH_KIT.md) — Release notes and community showcase templates
 - [Security Policy](SECURITY.md) — Trust boundaries, verification, and vulnerability reporting
 - [Contributing Guide](CONTRIBUTING.md) — Local build gates and pull request rules
 - [Trademark Policy](TRADEMARK.md) — Rules for using the Kagami name and brand

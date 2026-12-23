@@ -16,6 +16,7 @@ mod osd;
 mod profiles;
 mod rice_bundle;
 mod spotlight_ui;
+mod steam;
 mod theme;
 mod watcher;
 mod widget_sdk;
@@ -1563,6 +1564,24 @@ fn main() {
     diagnostics::init_logging_and_panic_hook(app_root.clone());
     let widgets_root = app_root.join("widgets");
     let _ = fs::create_dir_all(&widgets_root);
+    if let Some(report) = steam::sync_configured_workshop_on_startup(&widgets_root) {
+        let scanned = report.scanned_items.to_string();
+        let imported = report.imported_widgets.len().to_string();
+        let skipped = report.skipped_bundles.to_string();
+        let errors = report.errors.len().to_string();
+        diagnostics::log_event(
+            "INFO",
+            "STEAM_WORKSHOP_SYNC",
+            "steam",
+            "Synced Steam Workshop packages",
+            &[
+                ("scanned", &scanned),
+                ("imported", &imported),
+                ("skipped_bundles", &skipped),
+                ("errors", &errors),
+            ],
+        );
+    }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -3664,24 +3683,41 @@ fn main() {
                             .unwrap_or("")
                             .to_string();
                         let sha = req.params["sha256"].as_str().unwrap_or("").to_string();
+                        let ver = req.params["version"]
+                            .as_str()
+                            .map(ToString::to_string);
                         std::thread::spawn(move || {
-                            let (ok, payload) =
-                                match widget_sdk::install_catalog_widget(&root, &id, &url, &sha) {
-                                    Ok(manifest) => {
-                                        let _ = proxy_bg.send_event(UserEvent::SyncWidgets);
-                                        (
-                                            true,
-                                            serde_json::to_value(manifest).unwrap_or(Value::Null),
-                                        )
-                                    }
-                                    Err(e) => (false, json!(e)),
-                                };
+                            let (ok, payload) = match widget_sdk::install_catalog_widget(
+                                &root,
+                                &id,
+                                &url,
+                                &sha,
+                                ver.as_deref(),
+                            ) {
+                                Ok(manifest) => {
+                                    let _ = proxy_bg.send_event(UserEvent::SyncWidgets);
+                                    (true, serde_json::to_value(manifest).unwrap_or(Value::Null))
+                                }
+                                Err(e) => (false, json!(e)),
+                            };
                             let _ = proxy_bg.send_event(UserEvent::LauncherReply {
                                 req_id,
                                 ok,
                                 payload,
                             });
                         });
+                    }
+                    "uninstallCatalogWidget" => {
+                        let id = req.params["id"].as_str().unwrap_or("");
+                        let (ok, payload) = match widget_sdk::uninstall_widget(&widgets_root, id) {
+                            Ok(()) => {
+                                let _ = proxy.send_event(UserEvent::SyncWidgets);
+                                (true, json!({ "id": id }))
+                            }
+                            Err(e) => (false, json!(e)),
+                        };
+                        let js = format_launcher_resolve(req.id, ok, &payload);
+                        let _ = launcher_webview.evaluate_script(&js);
                     }
                     "checkUpdate" => {
                         let proxy_bg = proxy.clone();
