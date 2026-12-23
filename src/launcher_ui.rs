@@ -370,10 +370,25 @@ pub const LAUNCHER_HTML: &str = r#"<!doctype html>
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 12px;
-    padding: 12px 14px;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+  }
+  .cat-preview {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    display: block;
+    border-bottom: 1px solid var(--border);
+    background: #1b0a12;
+  }
+  .cat-body {
+    padding: 11px 13px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    flex: 1;
     gap: 8px;
   }
   .cat-top {
@@ -1360,18 +1375,24 @@ function renderCatalog() {
     const btnStyle = w.installed
       ? 'color:var(--green);border-color:rgba(52,211,153,0.35);'
       : 'background:var(--accent);color:#fff;border-color:transparent;font-weight:600;';
+    const previewHtml = (w.preview_url && w.preview_url.startsWith('https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/'))
+      ? `<img class="cat-preview" src="${escapeHtml(w.preview_url)}" alt="${escapeHtml(w.name)}" loading="lazy" />`
+      : '';
     return `
       <div class="cat-card">
-        <div>
-          <div class="cat-top">
-            <span class="cat-name">${escapeHtml(w.name)}</span>
-            <span class="cat-tag">${escapeHtml(w.category_label || w.category)}</span>
+        ${previewHtml}
+        <div class="cat-body">
+          <div>
+            <div class="cat-top">
+              <span class="cat-name">${escapeHtml(w.name)}</span>
+              <span class="cat-tag">${escapeHtml(w.category_label || w.category)}</span>
+            </div>
+            <div class="cat-desc" style="margin-top:5px;">${escapeHtml(w.description)}</div>
           </div>
-          <div class="cat-desc" style="margin-top:5px;">${escapeHtml(w.description)}</div>
-        </div>
-        <div class="cat-foot">
-          <div class="cat-badges">${badgesHtml}</div>
-          <button class="btn sm" id="catBtn-${escapeHtml(w.id)}" style="${btnStyle}" onclick='installFromCatalog(${JSON.stringify(w.id)})'>${btnLabel}</button>
+          <div class="cat-foot">
+            <div class="cat-badges">${badgesHtml}</div>
+            <button class="btn sm" id="catBtn-${escapeHtml(w.id)}" style="${btnStyle}" onclick='installFromCatalog(${JSON.stringify(w.id)})'>${btnLabel}</button>
+          </div>
         </div>
       </div>`;
   }).join('');

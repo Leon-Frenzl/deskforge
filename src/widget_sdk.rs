@@ -1090,6 +1090,8 @@ pub struct CatalogWidget {
     #[serde(default)]
     pub permissions: CatalogPermissions,
     pub download_url: String,
+    #[serde(default)]
+    pub preview_url: String,
     pub sha256: String,
     #[serde(default)]
     pub size_bytes: u64,
@@ -1135,6 +1137,22 @@ pub fn is_allowed_catalog_download_url(raw: &str) -> bool {
     allowed_prefix && trimmed.ends_with(".dfwidget")
 }
 
+/// Validates that a catalog preview image URL points strictly to the official
+/// `Leon-Frenzl/deskforge-widgets` repository over HTTPS.
+pub fn is_allowed_catalog_preview_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains('@')
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    trimmed.starts_with("https://raw.githubusercontent.com/Leon-Frenzl/deskforge-widgets/")
+        && (trimmed.ends_with(".png") || trimmed.ends_with(".webp") || trimmed.ends_with(".jpg"))
+}
+
 /// Fetches the official widget library registry from GitHub and flags widgets
 /// that are already present in `widgets_root`.
 pub fn fetch_widget_catalog(widgets_root: &Path) -> Result<CatalogRegistry, String> {
@@ -1165,6 +1183,9 @@ pub fn fetch_widget_catalog(widgets_root: &Path) -> Result<CatalogRegistry, Stri
     });
     for w in &mut reg.widgets {
         w.installed = widgets_root.join(&w.id).join("widget.toml").is_file();
+        if !is_allowed_catalog_preview_url(&w.preview_url) {
+            w.preview_url.clear();
+        }
     }
     Ok(reg)
 }
