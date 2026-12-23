@@ -811,8 +811,8 @@ fn extract_shell_icon_png(path: &Path) -> Option<Vec<u8>> {
 
             if lines > 0 {
                 // Convert BGRA -> RGBA and handle icons without an explicit alpha channel
-                let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
-                for px in bgra.chunks_exact_mut(4) {
+                let has_alpha = bgra.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+                for px in bgra.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);
                     if !has_alpha {
                         px[3] = 255;
