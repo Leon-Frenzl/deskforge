@@ -157,8 +157,8 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
     use std::time::Duration;
     use windows::Win32::Media::Audio::{
         AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
-        IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-        WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eConsole, eRender,
+        IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+        WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eConsole, eMultimedia, eRender,
     };
     use windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
     use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
@@ -168,6 +168,21 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
 
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+
+    unsafe fn device_id_string(dev: &IMMDevice) -> Option<String> {
+        let pw = unsafe { dev.GetId().ok()? };
+        let s = unsafe { pw.to_string().ok() };
+        unsafe { CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void)) };
+        s
+    }
+
+    unsafe fn default_render_device(enumerator: &IMMDeviceEnumerator) -> windows::core::Result<IMMDevice> {
+        unsafe {
+            enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))
+        }
     }
 
     loop {
@@ -184,7 +199,7 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
                     *v *= 0.5;
                 }
             }
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(900));
         }
     }
 
@@ -195,7 +210,8 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
         unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let device = default_render_device(&enumerator)?;
+            let active_dev_id = device_id_string(&device);
             let audio_client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
 
             let mix_fmt_ptr = audio_client.GetMixFormat()?;
@@ -205,12 +221,11 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
             let bits = mix_fmt.wBitsPerSample;
             let format_tag = mix_fmt.wFormatTag as u32;
 
-            // Determine whether samples are IEEE f32 or PCM i16
+            // Determine whether samples are IEEE f32 or integer PCM (16/24/32-bit)
             let is_float = if format_tag == WAVE_FORMAT_IEEE_FLOAT {
                 true
             } else if format_tag == WAVE_FORMAT_EXTENSIBLE && bits == 32 {
                 let ext = &*(mix_fmt_ptr as *const WAVEFORMATEXTENSIBLE);
-                // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT starts with 0x00000003
                 ext.SubFormat.data1 == 3
             } else {
                 false
@@ -236,8 +251,20 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
             let mut ring_pos = 0usize;
             let mut smoothed = [0.0f32; NUM_BANDS];
             let mut silent_ticks = 0u32;
+            let mut device_check_ticks = 0u32;
+            // Cava-style automatic sensitivity (AGC) so low-volume playback (10-35%) still
+            // produces vivid full-range bars while loud playback stays unclipped.
+            let mut agc_peak = 0.35f32;
 
             loop {
+                device_check_ticks = device_check_ticks.wrapping_add(1);
+                if device_check_ticks.is_multiple_of(90)
+                    && let Ok(cur_dev) = default_render_device(&enumerator)
+                        && device_id_string(&cur_dev) != active_dev_id {
+                            let _ = audio_client.Stop();
+                            return Ok(());
+                        }
+
                 if paused.load(Ordering::Relaxed) {
                     // Drain any queued packets cheaply and sleep longer while widgets are occluded
                     while let Ok(pkt_len) = capture.GetNextPacketSize() {
@@ -260,7 +287,7 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
                     continue;
                 }
 
-                let sleep_ms = if silent_ticks >= 30 { 120 } else { 16 };
+                let sleep_ms = if silent_ticks >= 30 { 100 } else { 16 };
                 std::thread::sleep(Duration::from_millis(sleep_ms));
 
                 let mut got_audio = false;
@@ -292,6 +319,41 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
                             ring[ring_pos] = mono;
                             ring_pos = (ring_pos + 1) % FFT_SIZE;
                         }
+                    } else if !is_float && bits == 32 {
+                        got_audio = true;
+                        let slice = std::slice::from_raw_parts(
+                            data_ptr as *const i32,
+                            num_frames as usize * channels,
+                        );
+                        for frame in slice.chunks_exact(channels) {
+                            let mono = frame
+                                .iter()
+                                .map(|&s| (s as f64 / 2_147_483_648.0) as f32)
+                                .sum::<f32>()
+                                / channels as f32;
+                            ring[ring_pos] = mono;
+                            ring_pos = (ring_pos + 1) % FFT_SIZE;
+                        }
+                    } else if bits == 24 {
+                        got_audio = true;
+                        let bytes_per_frame = 3 * channels;
+                        let raw_bytes = std::slice::from_raw_parts(
+                            data_ptr as *const u8,
+                            num_frames as usize * bytes_per_frame,
+                        );
+                        for frame in raw_bytes.chunks_exact(bytes_per_frame) {
+                            let mut sum = 0.0f32;
+                            for c in 0..channels {
+                                let base = c * 3;
+                                let v = ((frame[base + 2] as i32) << 24
+                                    | (frame[base + 1] as i32) << 16
+                                    | (frame[base] as i32) << 8)
+                                    >> 8;
+                                sum += v as f32 / 8_388_608.0;
+                            }
+                            ring[ring_pos] = sum / channels as f32;
+                            ring_pos = (ring_pos + 1) % FFT_SIZE;
+                        }
                     } else if bits == 16 {
                         got_audio = true;
                         let slice = std::slice::from_raw_parts(
@@ -315,13 +377,27 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
                     ordered[i] = ring[(ring_pos + i) % FFT_SIZE];
                 }
 
-                let (rms, raw_bands) = if got_audio {
+                let (rms, mut raw_bands) = if got_audio {
                     silent_ticks = 0;
                     compute_bands(&ordered, sample_rate)
                 } else {
                     silent_ticks = silent_ticks.saturating_add(1);
                     (0.0, [0.0f32; NUM_BANDS])
                 };
+
+                // Adaptive auto-sensitivity (Cava autosens): normalize lively spectrum across volumes
+                if rms > 0.00035 {
+                    let frame_max = raw_bands.iter().copied().fold(0.0f32, f32::max);
+                    if frame_max > agc_peak {
+                        agc_peak = agc_peak * 0.60 + frame_max * 0.40;
+                    } else {
+                        agc_peak = (agc_peak * 0.985 + frame_max * 0.015).max(0.075);
+                    }
+                    let gain = (0.82 / agc_peak).clamp(1.0, 7.5);
+                    for b in &mut raw_bands {
+                        *b = (*b * gain).clamp(0.0, 1.0);
+                    }
+                }
 
                 // Smooth attack/decay
                 for i in 0..NUM_BANDS {
@@ -336,7 +412,8 @@ fn run_wasapi_loopback(latest: Arc<Mutex<AudioSnapshot>>, paused: Arc<AtomicBool
                     }
                 }
 
-                let active = rms > 0.0015 || (silent_ticks < 20 && smoothed.iter().any(|&v| v > 0.02));
+                let active =
+                    rms > 0.00035 || (silent_ticks < 20 && smoothed.iter().any(|&v| v > 0.015));
                 if let Ok(mut guard) = latest.lock() {
                     guard.active = active;
                     guard.rms = (rms * 1000.0).round() / 1000.0;

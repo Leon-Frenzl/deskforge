@@ -1359,8 +1359,13 @@ pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
         return occluded;
     }
 
+    let desktop_hwnd = find_desktop_host_hwnd();
+    let progman_hwnd = unsafe { FindWindowW(w!("Progman"), None).ok() };
+
     struct Ctx {
         my_pid: u32,
+        desktop_hwnd: Option<HWND>,
+        progman_hwnd: Option<HWND>,
         monitors: Vec<MonitorRect>,
         occluded: HashMap<usize, bool>,
     }
@@ -1368,6 +1373,15 @@ pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
         unsafe {
+            // EnumWindows walks Z-order from frontmost to backmost. Check Progman & WorkerW
+            // BEFORE WS_EX_TOOLWINDOW filtering (Progman carries WS_EX_TOOLWINDOW on Win11!):
+            // during Win+D Show Desktop, Windows raises Progman above non-minimizable fullscreen
+            // apps, so anything below Progman/WorkerW is behind the desktop and cannot occlude widgets.
+            if (ctx.progman_hwnd == Some(hwnd) || ctx.desktop_hwnd == Some(hwnd))
+                && IsWindowVisible(hwnd).as_bool()
+            {
+                return BOOL(0);
+            }
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return BOOL(1);
             }
@@ -1463,6 +1477,8 @@ pub fn monitor_occlusion_map() -> std::collections::HashMap<usize, bool> {
 
     let mut ctx = Ctx {
         my_pid: std::process::id(),
+        desktop_hwnd,
+        progman_hwnd,
         monitors,
         occluded,
     };
@@ -1487,7 +1503,7 @@ where
 {
     use std::collections::HashMap;
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetMessageW, KillTimer, MSG, SetTimer, TranslateMessage, WM_TIMER,
     };
@@ -1498,8 +1514,6 @@ where
     const EVENT_SYSTEM_MINIMIZEEND: u32 = 0x0017;
     const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
     const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
-    const TIMER_DEBOUNCE: usize = 1;
-    const TIMER_FALLBACK: usize = 2;
 
     type WinEventProc = unsafe extern "system" fn(
         h_win_event_hook: isize,
@@ -1524,6 +1538,9 @@ where
     }
 
     static DIRTY: AtomicBool = AtomicBool::new(false);
+    // Win32 SetTimer(NULL, ...) ignores nIDEvent and returns a newly allocated system timer ID;
+    // store the actual returned UINT_PTR so WM_TIMER always matches and updates occlusion live.
+    static DEBOUNCE_TIMER_ID: AtomicUsize = AtomicUsize::new(0);
     static LAST_OCC: OnceLock<std::sync::Mutex<HashMap<usize, bool>>> = OnceLock::new();
     let _ = LAST_OCC.set(std::sync::Mutex::new(HashMap::new()));
 
@@ -1537,9 +1554,8 @@ where
         _time: u32,
     ) {
         if !DIRTY.swap(true, Ordering::Relaxed) {
-            unsafe {
-                let _ = SetTimer(HWND::default(), TIMER_DEBOUNCE, 140, None);
-            }
+            let tid = unsafe { SetTimer(HWND::default(), 0, 120, None) };
+            DEBOUNCE_TIMER_ID.store(tid, Ordering::Relaxed);
         }
     }
 
@@ -1572,8 +1588,8 @@ where
             0,
             flags,
         );
-        // Gentle 4s safety-net for borderless fullscreen games that resize without foreground change
-        let _ = SetTimer(HWND::default(), TIMER_FALLBACK, 4000, None);
+        // Gentle 2.5s safety-net for Win+D, Snap Assist, and borderless fullscreen transitions
+        let fallback_timer_id = SetTimer(HWND::default(), 0, 2500, None);
 
         let check_and_emit = |cb: &F| {
             let cur = monitor_occlusion_map();
@@ -1592,11 +1608,13 @@ where
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
             if msg.message == WM_TIMER {
-                if msg.wParam.0 == TIMER_DEBOUNCE {
-                    let _ = KillTimer(HWND::default(), TIMER_DEBOUNCE);
+                let deb_id = DEBOUNCE_TIMER_ID.load(Ordering::Relaxed);
+                if deb_id != 0 && msg.wParam.0 == deb_id {
+                    let _ = KillTimer(HWND::default(), deb_id);
+                    DEBOUNCE_TIMER_ID.store(0, Ordering::Relaxed);
                     DIRTY.store(false, Ordering::Relaxed);
                     check_and_emit(&on_change);
-                } else if msg.wParam.0 == TIMER_FALLBACK {
+                } else if fallback_timer_id != 0 && msg.wParam.0 == fallback_timer_id {
                     check_and_emit(&on_change);
                 }
             } else {

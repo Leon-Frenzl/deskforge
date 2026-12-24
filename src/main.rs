@@ -61,7 +61,7 @@ use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use wry::{MemoryUsageLevel, WebViewBuilderExtWindows, WebViewExtWindows};
 
 #[cfg(windows)]
-const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=SitePerProcess,Translate,BackForwardCache,MediaRouter --disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-spell-checking --disable-notifications --no-pings --disk-cache-size=1 --media-cache-size=1 --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=32";
+const WEBVIEW_LOW_RAM_ARGS: &str = "--process-per-site --renderer-process-limit=1 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion,SitePerProcess,Translate,BackForwardCache,MediaRouter --disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-spell-checking --disable-notifications --no-pings --disk-cache-size=1 --media-cache-size=1 --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=32";
 
 #[cfg(windows)]
 fn set_webview_low_memory(wv: &WebView, low: bool) {
